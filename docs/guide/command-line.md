@@ -398,7 +398,7 @@ only listen for a moment after a reset.
 The rest of the line waits for `until`:
 
 ```text
-mash ' ' '=> '; send 'printenv\r'
+mash ' ' '=> '; send "printenv\r"
 ```
 
 The timeout, a key typed for the device, `cancel`, a detach or a lost link
@@ -425,7 +425,7 @@ comes in after it starts counts, and a text cut between two reads is still
 found. The texts take the same escapes as `send`.
 
 ```text
-send 'flash\r'; wait-for OK ERROR; send 'reset\r'
+send "flash\r"; wait-for OK ERROR; send "reset\r"
 ```
 
 A toast says which text came in. The timeout, `cancel`, a lost link or a

@@ -8,6 +8,22 @@ you says so in an "Upgrading" section.
 
 ## [Unreleased]
 
+### Added
+
+- [Scripting](https://pierre-mollard.github.io/maxicom/scripting.html): a
+  guide page on driving maxicom from your own scripts, and a Python client
+  in `examples/python/maxicom.py`, the standard library only. It follows the
+  bytes and the events as they come, waits for a regex in what the device
+  sends (`expect`), and reaches another computer's maxicom with
+  `--via 'ssh bench maxicom api'`. Three demos next to it: a boot test for
+  CI, a log watcher, and a U-Boot script.
+
+### Fixed
+
+- Two command-line examples in the guide sent a backslash and an `r`
+  instead of a carriage return: `send "flash\r"` takes the escape, single
+  quotes don't.
+
 ## [0.1.5] - 2026-11-28
 
 ### Upgrading

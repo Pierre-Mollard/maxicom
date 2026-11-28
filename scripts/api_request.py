@@ -23,9 +23,9 @@ import socket
 import sys
 from pathlib import Path
 
-# the discovery and the connection are the API client's (tools/api)
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools" / "api"))
-from maxicom_client import Connection, NotFound, pick, running  # noqa: E402
+# the discovery and the connection are the API client's (examples/python)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "examples" / "python"))
+from maxicom import Connection, NotFound, pick, running  # noqa: E402
 
 
 def line_of(arg, number):

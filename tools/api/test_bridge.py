@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 from harness import Device, Maxicom, binary, build, until
-from maxicom_client import Client, location_of
+from maxicom import Client, location_of
 
 
 def setUpModule():

@@ -24,10 +24,13 @@ import subprocess
 import tempfile
 import termios
 import threading
+import sys
 import time
 from pathlib import Path
 
-from maxicom_client import Client
+# the API client people copy, tested here (MAX-158); the tests import harness first
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "examples" / "python"))
+from maxicom import Client  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent.parent
 CONFIG = "[api]\nenabled = {}\n"

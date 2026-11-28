@@ -13,7 +13,8 @@ keywords = ["serial", "terminal", "minicom", "tui", "vt100"]
 categories = ["command-line-utilities", "hardware-support", "development-tools::debugging"]
 include = [
     "src/**/*",
-    "examples/**/*",
+    "examples/**/*.rs",
+    "examples/**/*.py",
     "profiles/*.toml",
     "Cargo.toml",
     "/README.md",

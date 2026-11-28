@@ -158,9 +158,24 @@ bar: `upload ymodem <file>` and `download ymodem` from the command line
 Kermit: detach the link and run `sz` or `rz` yourself. See
 [File transfers](file-transfers.md).
 
-### No scripts
+### No runscript
 
-There is no shell, no scripts and no modem dialing. maxicom never starts
-another program, and sends only what you type, bind to a key or arm. For boot
-prompts, use [triggers](triggers.md) and named commands on keys (`dtr`,
-`send`, `break`...), see [Command line](command-line.md).
+There is no shell, no runscript and no modem dialing. maxicom never starts
+another program, and sends only what you type, bind to a key, arm or allow
+a program to send. For boot prompts, use [triggers](triggers.md) and named
+commands on keys (`dtr`, `send`, `break`...), see
+[Command line](command-line.md).
+
+What minicom's runscript does, `send`, `expect` and their timeouts, a
+script of yours does through maxicom's API, in the language you choose: a
+shell script with `maxicom cli`, or Python with the client in maxicom's
+repository. Where runscript runs inside minicom, the script runs next to
+maxicom while you watch the session. See [Scripting](scripting.md).
+
+| runscript | maxicom |
+| --- | --- |
+| `send "text"` | `maxicom cli 'send "text\r"'`, or `client.send(b"text\r")` in Python |
+| `expect { "login:" }` | `wait-for login:` on the command line, or `client.expect("login:")` |
+| `timeout 30` | `wait-for-ms 30000 login:`, or `client.expect("login:", timeout=30)` |
+| `if`, `goto`, `gosub` | The language of your script |
+| `! command` | Your script runs it: maxicom never starts a program |

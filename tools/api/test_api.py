@@ -11,7 +11,7 @@ import threading
 import unittest
 
 from harness import Device, Maxicom, build, until
-from maxicom_client import RpcError
+from maxicom import RpcError
 
 CTRL_A = b"\x01"
 

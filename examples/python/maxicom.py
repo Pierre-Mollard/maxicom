@@ -1,29 +1,39 @@
-"""A client of maxicom's API (MAX-74, MAX-284): finds a running maxicom, sends JSON-RPC 2.0
-requests on its socket and collects what it pushes (`event`, `rx`, `tx` notifications).
+"""A client of maxicom's API (MAX-74, MAX-284, MAX-158): finds a running maxicom, sends
+JSON-RPC 2.0 requests on its socket and follows what it pushes: events and the bytes received.
 
-    from maxicom_client import Client, running
-    client = Client.connect()                 # the only maxicom running, or pid=...
-    client.call("query", {"command": "status"})
-    client.call("subscribe", {"events": ["link-lost"]})
-    client.wait_for("event", lambda params: params["kind"] == "link-lost")
+    import maxicom
+    client = maxicom.Client.connect()         # the only maxicom running, or pid=...
+    client.query("status")
+    client.watch()                            # expect() sees the bytes from here on
+    client.send(b"version\\r")
+    print(client.expect(rb"v(\\d+\\.\\d+)").group(1))
+    for event in client.events(["link-lost", "link-opened"]):
+        print(event["kind"])
 
-    client = Client.connect(socket="/tmp/bench.sock")             # a forwarded socket
-    client = Client.command(["ssh", "bench", "maxicom", "api"])   # another computer's
+    client = maxicom.Client.connect(socket="/tmp/bench.sock")             # a forwarded socket
+    client = maxicom.Client.command(["ssh", "bench", "maxicom", "api"])   # another computer's
+
+A script takes `--pid`, `--socket` or `--via 'ssh bench maxicom api'` with `add_arguments` and
+`from_arguments`, as the demos next to this file do.
 
 Newline-delimited JSON, one message a line. Python's standard library only; Linux, macOS and
-Windows (the pipe \\\\.\\pipe\\maxicom-<pid>). Used by `scripts/api_request.py` and the
-integration tests next to it (`test_api.py`, `test_bridge.py`).
+Windows (the pipe \\\\.\\pipe\\maxicom-<pid>). Copy this file next to your script, or put its
+folder on `PYTHONPATH`. `scripts/api_request.py` and the integration tests in `tools/api` use it
+too (MAX-158).
 """
 
 import base64
 import itertools
 import json
 import os
+import re
+import shlex
 import socket
 import subprocess
 import sys
 import threading
 import time
+import warnings
 from pathlib import Path
 
 # the socket to reach in place of the ones running here, as `maxicom cli` reads it (MAX-292)
@@ -31,6 +41,16 @@ SOCKET_VAR = "MAXICOM_SOCKET"
 PREFIX = "maxicom-"
 SUFFIX = ".sock"
 PIPES = "\\\\.\\pipe\\"
+# the most `raw-since` gives at once (src/commands/query.rs)
+MAX_RAW = 64 * 1024
+# the notifications that only say where a stream is now: the last one says it all
+STREAMS = ("rx", "tx", "history", "rows")
+
+
+def quote(text):
+    """`text` as one word of a command line, whatever it holds: `notify info ` + quote(text).
+    Not for a path, whose `\\` maxicom keeps as typed"""
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def socket_dir(env=None):
@@ -124,7 +144,11 @@ class Connection:
     def receive(self):
         """A line, or None when maxicom closed the connection"""
         line = self.reader.readline()
-        return line.decode(errors="replace").rstrip("\n") if line else None
+        if not line:
+            # the reader thread's file, closed by it
+            self.reader.close()
+            return None
+        return line.decode(errors="replace").rstrip("\n")
 
     def close(self):
         if self.sock is not None:
@@ -132,6 +156,7 @@ class Connection:
                 self.sock.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
+            self.file.close()
             self.sock.close()
         else:
             self.file.close()
@@ -214,7 +239,16 @@ class Client:
         self.replies = {}
         self.notifications = []
         self.closed = False
+        # expect()'s bytes: the offset of the next one to read, and those not matched yet
+        self.watched = None
+        self.buffer = bytearray()
         threading.Thread(target=self._read, daemon=True).start()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
 
     @classmethod
     def connect(cls, pid=None, env=None, timeout=10.0, socket=None):
@@ -258,13 +292,20 @@ class Client:
                 if "id" in message:
                     self.replies[message["id"]] = message
                 else:
+                    if message.get("method") in STREAMS:
+                        # only the newest of a stream is kept: a script that never reads them
+                        # doesn't fill up
+                        method = message["method"]
+                        self.notifications = [
+                            kept for kept in self.notifications if kept.get("method") != method
+                        ]
                     self.notifications.append(message)
                 self.lock.notify_all()
 
     def _wait(self, ready, timeout, what):
         """The value `ready` gives under the lock, once it gives one; `TimeoutError` past
-        `timeout`, `ConnectionError` when maxicom closed first"""
-        deadline = time.monotonic() + timeout
+        `timeout` (None: no limit), `ConnectionError` when maxicom closed first"""
+        deadline = None if timeout is None else time.monotonic() + timeout
         with self.lock:
             while True:
                 value = ready()
@@ -276,6 +317,9 @@ class Client:
                     raise ConnectionError(
                         f"maxicom closed the connection, waiting for {what}{said}"
                     )
+                if deadline is None:
+                    self.lock.wait()
+                    continue
                 left = deadline - time.monotonic()
                 if left <= 0:
                     raise TimeoutError(f"no {what} in {timeout} s")
@@ -287,7 +331,10 @@ class Client:
         message = {"jsonrpc": "2.0", "id": number, "method": method}
         if params is not None:
             message["params"] = params
-        self.connection.send(json.dumps(message))
+        try:
+            self.connection.send(json.dumps(message))
+        except OSError as error:
+            raise ConnectionError(f"maxicom closed the connection, sending {method}") from error
         return self._wait(lambda: self.replies.pop(number, None), timeout, f"reply to {method}")
 
     def call(self, method, params=None, timeout=5.0):
@@ -311,6 +358,10 @@ class Client:
         encoded = base64.b64encode(data).decode("ascii")
         return self.call("send", {"bytes": encoded}, timeout)
 
+    def notify(self, level, text):
+        """A notification of yours shown in maxicom: `level` info, success, warn or error"""
+        return self.run(f"notify {level} {quote(text)}")
+
     def wait_for(self, method, match=lambda params: True, timeout=5.0):
         """The params of the first notification `method` that `match` takes, taken off the
         ones kept; those before it stay"""
@@ -327,6 +378,114 @@ class Client:
         """The first `event` notification of `kind` that `match` takes"""
         return self.wait_for("event", lambda p: p["kind"] == kind and match(p), timeout)
 
+    def events(self, kinds=None, since=None, timeout=None):
+        """The `event` notifications' params, as they come: of `kinds` (every kind when None),
+        those after the event number `since` first. Subscribed at once, read as the loop goes.
+        The loop ends when maxicom closes the connection; `TimeoutError` after `timeout`
+        seconds without one (None: no limit)"""
+        params = {} if kinds is None else {"events": list(kinds)}
+        if since is not None:
+            params["since"] = since
+        self.call("subscribe", params)
+        wanted = None if kinds is None else set(kinds)
+
+        def one_wanted(params):
+            return wanted is None or params["kind"] in wanted
+
+        def follow():
+            while True:
+                try:
+                    yield self.wait_for("event", one_wanted, timeout)
+                except ConnectionError:
+                    return
+
+        return follow()
+
+    def rx(self, since=None, timeout=None):
+        """The bytes received, in chunks as they come: from the offset `since`, else from now.
+        Subscribed at once, read as the loop goes. The loop ends when maxicom closes the
+        connection; `TimeoutError` after `timeout` seconds without a byte (None: no limit).
+        Bytes gone before they were read (past maxicom's `rx_bytes`) are warned about"""
+        offset = self.watch_rx(since)
+
+        def follow(offset):
+            while True:
+                deadline = None if timeout is None else time.monotonic() + timeout
+                try:
+                    start, data = self._bytes_from(offset, deadline)
+                except ConnectionError:
+                    return
+                offset = start + len(data)
+                yield data
+
+        return follow(offset)
+
+    def lines(self, since=None, timeout=None):
+        """The lines received, as text without their `\\r\\n`, as they come: `rx` split on
+        `\\n`. Starting from now, the first can be the end of a line"""
+        chunks = self.rx(since, timeout)
+
+        def split():
+            rest = b""
+            for chunk in chunks:
+                *whole, rest = (rest + chunk).split(b"\n")
+                for line in whole:
+                    yield line.rstrip(b"\r").decode(errors="replace")
+
+        return split()
+
+    def watch(self, since=None):
+        """`expect` reads the bytes from now on (or from the offset `since`), the ones it had
+        left dropped. Call it before what makes the device answer, so the answer isn't
+        missed; the first `expect` calls it otherwise"""
+        self.watched = self.watch_rx(since)
+        self.buffer = bytearray()
+
+    def expect(self, pattern, timeout=10.0):
+        """The first match of `pattern` (a regex, as text or bytes) in the bytes received since
+        `watch` that no `expect` took yet: a `re.Match` on bytes. What came before it is
+        `match.string[:match.start()]`; what comes after it stays for the next `expect`.
+        `TimeoutError` past `timeout` seconds (None: no limit)"""
+        if self.watched is None:
+            self.watch()
+        regex = _bytes_regex(pattern)
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            found = regex.search(bytes(self.buffer))
+            if found:
+                del self.buffer[: found.end()]
+                return found
+            try:
+                start, data = self._bytes_from(self.watched, deadline)
+            except TimeoutError:
+                raise TimeoutError(f"{regex.pattern!r} didn't come in {timeout} s") from None
+            self.watched = start + len(data)
+            self.buffer += data
+
+    def pending(self):
+        """The bytes `expect` read and no match took yet"""
+        return bytes(self.buffer)
+
+    def watch_rx(self, since):
+        """`rx` followed, and the offset to read from: `since`, else the next byte's"""
+        newest = self.call("subscribe", {"events": ["rx"]})["rx"]
+        return newest if since is None else since
+
+    def _bytes_from(self, offset, deadline):
+        """(start, bytes) received from `offset` on, some, waited for until `deadline` (None:
+        no limit). `start` is past `offset` when those between are gone"""
+        while True:
+            page = self.query(f"raw-since {offset} {MAX_RAW}")
+            start = page["start"]
+            if start > offset:
+                warnings.warn(f"maxicom: the bytes from {offset} to {start} are gone", stacklevel=3)
+            data = base64.b64decode(page["bytes"])
+            if data:
+                return start, data
+            offset = start
+            left = None if deadline is None else max(deadline - time.monotonic(), 0)
+            self.wait_for("rx", lambda params: params["newest"] > start, left)
+
     def taken(self):
         """Every notification kept, taken off"""
         with self.lock:
@@ -335,3 +494,45 @@ class Client:
 
     def close(self):
         self.connection.close()
+
+
+def _bytes_regex(pattern):
+    """`pattern` compiled for bytes: a text one encoded in UTF-8, its flags kept"""
+    if isinstance(pattern, re.Pattern):
+        if isinstance(pattern.pattern, bytes):
+            return pattern
+        return re.compile(pattern.pattern.encode(), pattern.flags & ~re.UNICODE)
+    if isinstance(pattern, str):
+        pattern = pattern.encode()
+    return re.compile(pattern)
+
+
+def add_arguments(parser):
+    """`--pid`, `--socket` and `--via` on an argparse parser: which maxicom a script talks to"""
+    group = parser.add_argument_group("which maxicom").add_mutually_exclusive_group()
+    group.add_argument("--pid", type=int, help="the maxicom of this process id")
+    group.add_argument(
+        "--socket",
+        metavar="PATH",
+        help=f"the maxicom listening at PATH (default: ${SOCKET_VAR}, else the only one running)",
+    )
+    group.add_argument(
+        "--via",
+        metavar="COMMAND",
+        help="a command bridging another computer's maxicom: 'ssh bench maxicom api'",
+    )
+
+
+def from_arguments(args, name, timeout=2.0):
+    """The client `add_arguments`' options pick, introduced to maxicom as `name` (the name its
+    ask popup shows). `NotFound`, `OSError` or `ConnectionError` when none answers"""
+    if args.via:
+        client = Client.command(shlex.split(args.via))
+    else:
+        client = Client.connect(pid=args.pid, socket=args.socket, timeout=timeout)
+    try:
+        client.call("hello", {"client": name})
+    except BaseException:
+        client.close()
+        raise
+    return client

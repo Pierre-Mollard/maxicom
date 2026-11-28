@@ -80,11 +80,13 @@ See [File transfers](file-transfers.md#zmodem-and-kermit).
 
 ### No scripting language
 
-There are no scripts with loops or conditions. Instead:
+maxicom has no language of its own and runs no script files. Instead:
 
 - [triggers](triggers.md) answer a prompt when its text arrives;
-- [command lines](command-line.md) chain commands, with `sleep` between
-  them, and can be bound to a key.
+- [command lines](command-line.md) chain commands, with `sleep` and
+  `wait-for` between them, and can be bound to a key;
+- for loops and conditions, a script of yours drives maxicom through its
+  [API](api.md), in the shell or in Python: see [Scripting](scripting.md).
 
 ## The screen
 

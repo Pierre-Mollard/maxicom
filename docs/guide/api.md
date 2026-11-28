@@ -681,21 +681,23 @@ stops their jobs too, see
 
 ## A Python client
 
-The repository has a small client in `tools/api/maxicom_client.py`, using
-Python's standard library only. It finds the running maxicoms, connects,
-and matches replies to requests:
+maxicom's repository has a Python client, `examples/python/maxicom.py`, one
+file with Python's standard library only. It finds the running maxicoms,
+matches replies to requests, follows the bytes and the events as they come,
+and waits for a regex in what the device sends:
 
 ```python
-from maxicom_client import Client
+import maxicom
 
-client = Client.connect()                    # the only maxicom running, or pid=...
-# or, another computer's: Client.command(["ssh", "bench", "maxicom", "api"])
-print(client.call("hello", {"client": "bench"}))
-start = client.call("subscribe", {"events": ["rx"]})["rx"]
-client.send(b"version\r\n")                  # needs device = "on" or "ask"
-client.wait_for("rx", lambda params: params["newest"] > start)
-print(client.query(f"raw-since {start}"))
+# or, another computer's: maxicom.Client.command(["ssh", "bench", "maxicom", "api"])
+with maxicom.Client.connect() as client:
+    client.call("hello", {"client": "bench"})
+    client.watch()
+    client.send(b"version\r")                   # needs device = "on" or "ask"
+    print(client.expect(rb"v\d+\.\d+").group().decode())
 ```
+
+[Scripting](scripting.md) explains it, with three demo scripts next to it.
 
 `scripts/api_request.py` sends raw lines from a shell, to try things by
 hand:
