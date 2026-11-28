@@ -311,6 +311,15 @@ impl CommandSpec {
         self.args.iter().all(|arg| arg.optional)
     }
 
+    /// What it asks of the user, for a client of a headless maxicom when `headless` (MAX-293):
+    /// `quit` nothing there, as nobody could confirm it
+    pub fn asks_in(&self, headless: bool) -> Asks {
+        match self.name {
+            "quit" if headless => Asks::Never,
+            _ => self.asks,
+        }
+    }
+
     /// The name and its arguments, `<required>` and `[optional]`, for the help
     pub fn usage(&self) -> String {
         let mut usage = self.name.to_string();
@@ -387,9 +396,9 @@ impl Invocation {
     }
 
     /// Why it can't run without the user there, as its spec asks (MAX-165); none when it runs
-    /// on its own
-    pub fn asks_user(&self) -> Option<&'static str> {
-        match self.spec.asks {
+    /// on its own. `headless` for a client of a headless maxicom (MAX-293)
+    pub fn asks_user(&self, headless: bool) -> Option<&'static str> {
+        match self.spec.asks_in(headless) {
             Asks::Never => None,
             Asks::Always => Some("it opens what the user answers: only the user runs it"),
             Asks::Bare if self.args.is_empty() => Some("it waits for a key: give its argument"),

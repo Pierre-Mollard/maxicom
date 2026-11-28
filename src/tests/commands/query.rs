@@ -115,6 +115,34 @@ fn commands_shows_one_command() {
     );
 }
 
+/// MAX-293: headless, `quit` asks nothing of a client, which runs it at once, and a named
+/// command of it neither; the other commands that ask still do. With a screen, it asks.
+/// How: `quit`, a named `bye` running `quit` and `help`, with a screen then headless.
+#[test]
+fn commands_quit_asks_nothing_headless() {
+    let mut app = app();
+    app.key_resolver.commands.push(NamedCommand {
+        name: "bye".to_string(),
+        run: "quit".to_string(),
+        help: String::new(),
+        invocations: crate::commands::parse("quit").unwrap(),
+    });
+    let asks = |app: &mut App, name: &str| {
+        let lines = lines(app, &named(name));
+        lines
+            .into_iter()
+            .find(|line| line.starts_with("asks: "))
+            .unwrap()
+    };
+    for name in ["quit", "bye", "help"] {
+        assert_eq!(asks(&mut app, name), "asks: always", "{name}");
+    }
+    app.set_headless();
+    assert_eq!(asks(&mut app, "quit"), "asks: never");
+    assert_eq!(asks(&mut app, "bye"), "asks: never");
+    assert_eq!(asks(&mut app, "help"), "asks: always");
+}
+
 /// MAX-283 (step 4): bare, `get` gives every setting by name, a switch as a yes or no, the
 /// others as the settings file writes them; with a name, that setting's value alone.
 /// How: the default settings, then `mode` and `local-echo` after their toggles.

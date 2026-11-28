@@ -1,6 +1,6 @@
 use std::{
     io::{self, ErrorKind, stdout},
-    path::Path,
+    path::{Path, PathBuf},
     process::ExitCode,
     time::{Duration, Instant},
 };
@@ -48,6 +48,7 @@ mod completion;
 mod configs;
 mod event;
 mod glyphs;
+mod headless;
 mod inputs;
 mod link;
 mod notification;
@@ -211,7 +212,7 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
     if args::reset_config() {
         return Ok(reset_config(&config_path));
     }
-    let mut global = match AppConfig::load_or_create_default(&config_path) {
+    let global = match AppConfig::load_or_create_default(&config_path) {
         Ok(config) => config,
         Err(err) => {
             eprintln!("maxicom: {err}");
@@ -245,17 +246,17 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
     };
     let RuntimeConfig {
         mut settings,
-        mut theme,
+        theme,
         key_resolver,
-        mut highlight_rules,
+        highlight_rules,
         triggers,
         links,
         plots,
         warnings,
-        mut status_bar,
+        status_bar,
     } = RuntimeConfig::new(laid);
 
-    let (address, line, replay_delay, restore, capture_file) = match outcome {
+    let (address, line, replay_delay, restore, capture_file, headless) = match outcome {
         Ok(ParseOutcome::Run {
             address,
             line,
@@ -266,6 +267,7 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             encoding,
             plot,
             profiles: _,
+            headless,
         }) => {
             // minicom's `-H` and `-R`, over the settings until a reload (MAX-181)
             if display_hex {
@@ -277,7 +279,13 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             if plot.is_some() {
                 settings.plot = plot;
             }
-            (address, line, replay_delay, restore, capture_file)
+            // nobody at the screen: what the API needs, said on stderr (MAX-293)
+            if headless {
+                for change in headless::lay_settings(&mut settings) {
+                    eprintln!("maxicom: {change}");
+                }
+            }
+            (address, line, replay_delay, restore, capture_file, headless)
         }
         Ok(ParseOutcome::Help) => {
             print_help();
@@ -320,6 +328,14 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
     // how to give one (MAX-181, MAX-185)
     let (link_config, pick_from) = match address {
         Some(address) => (LinkConfig { address, line }, None),
+        // the directory waits for a pick nobody makes (MAX-293)
+        None if headless => {
+            eprintln!(
+                "maxicom: --headless needs a device: give one (maxicom --headless -D <device>), \
+                 or set `device` in [link] of config.toml."
+            );
+            return Ok(ExitCode::from(EXIT_USAGE));
+        }
         None => {
             let ports = link::serial::port_names();
             let first_link = saved.first().map(|link| link.address.as_str());
@@ -358,10 +374,12 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
         },
     };
 
-    let mut running: bool = true;
-    let mut input_buffer = vec![0u8; settings.rx_buffer_size];
+    let input_buffer = vec![0u8; settings.rx_buffer_size];
 
     let mut app = App::new(settings, key_resolver, link_config);
+    if headless {
+        app.set_headless();
+    }
     app.set_profiles(profiles);
     app.set_triggers(triggers);
     app.set_links(links);
@@ -408,42 +426,206 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             .for_each(|note| app.show_note(note));
     }
 
-    let mut guard = TerminalGuard::init()?;
-    // set from `ui.mouse` in the loop, so its toggle and a reload apply it too (MAX-113)
-    let mut mouse_captured = false;
-
+    let mut runtime = Runtime {
+        config_path,
+        global,
+        theme,
+        highlight_rules,
+        status_bar,
+        input_buffer,
+        instance: api::Instance::now(),
+        api_server: None,
+    };
     // the local API (MAX-74), as `[api] enabled` says, checked again after each reload
-    let instance = api::Instance::now();
-    let mut api_server: Option<api::Server> = None;
-    sync_api(&mut api_server, &instance, &mut app);
+    sync_api(&mut runtime.api_server, &runtime.instance, &mut app);
+    // headless, nothing else reaches it: its notice said why (MAX-293)
+    if headless && runtime.api_server.is_none() {
+        eprintln!("maxicom: --headless needs the API: nothing else could reach this maxicom");
+        return Ok(ExitCode::FAILURE);
+    }
 
-    let mut last_layout_warnings: Vec<LayoutWarning> = Vec::default();
-    let mut needs_redraw = true;
-    let mut last_draw: Option<Instant> = None;
+    if headless {
+        headless::run(&mut app, &mut runtime)?;
+    } else {
+        run_tui(&mut app, &mut runtime)?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
 
-    while running {
-        let (rx_received, link_redraw) = match app.poll_link(&mut input_buffer) {
-            Ok(turn) => (turn.rx_received, turn.redraw),
-            Err(e) => {
-                eprintln!("Serial read error: {e:?}");
-                break;
-            }
-        };
-        needs_redraw |= link_redraw;
+/// What a run holds beside the app: the config files and what is compiled from them, the
+/// link's read buffer and the API server. Its passes are shared by the loop with the UI and the
+/// headless one (MAX-293)
+struct Runtime {
+    config_path: PathBuf,
+    global: AppConfig,
+    theme: ThemeConfig,
+    highlight_rules: Vec<KeywordHighlight>,
+    status_bar: CompiledStatusBar,
+    input_buffer: Vec<u8>,
+    instance: api::Instance,
+    api_server: Option<api::Server>,
+}
+
+/// What a pass over the link gave: bytes received, something to draw
+struct LinkPass {
+    rx_received: bool,
+    redraw: bool,
+}
+
+impl Runtime {
+    /// The link read, the device's copy sent on, a profile stack due laid and the hooks run;
+    /// the link's error ends the run
+    fn poll_link(&mut self, app: &mut App) -> Result<LinkPass, LinkError> {
+        let turn = app.poll_link(&mut self.input_buffer)?;
+        let mut redraw = turn.redraw;
         if let Some(copy) = app.take_device_copy() {
-            execute_device_copy(&mut app, &copy);
-            needs_redraw = true;
+            execute_device_copy(app, &copy);
+            redraw = true;
         }
 
         // a link opened at runtime with another stack: laid over the config in use, its
         // files not read again (MAX-240)
         if let Some(profiles) = app.take_profiles_due() {
             // its failure has its dialog: no command waits for it
-            let _ = lay_profiles(&mut app, &global, &mut highlight_rules, profiles);
-            needs_redraw = true;
+            let _ = lay_profiles(app, &self.global, &mut self.highlight_rules, profiles);
+            redraw = true;
         }
         // once the link's stack is laid, so they're that stack's (MAX-9, MAX-247)
         app.run_profile_hooks();
+        Ok(LinkPass {
+            rx_received: turn.rx_received,
+            redraw,
+        })
+    }
+
+    /// The action, then the queued commands of a chain one at a time, each effect applied
+    /// before the next is built (MAX-12). `screen` is the UI's terminal, none in headless;
+    /// false once the app quits
+    fn run_chain(
+        &mut self,
+        app: &mut App,
+        first: (Caller, inputs::Action),
+        mut screen: Option<&mut DefaultTerminal>,
+    ) -> io::Result<bool> {
+        let mut next = Some(first);
+        while let Some((caller, action)) = next.take() {
+            match app.dispatch_from(&caller, action) {
+                UpdateEffect::Quit => return Ok(false),
+                // what an effect gives is reported to who started its action (MAX-165)
+                UpdateEffect::CopyToClipboard(text) => {
+                    let copied = execute_clipboard_copy(app, &text, None);
+                    app.present(&caller, copied);
+                }
+                UpdateEffect::CopyToClipboardAs { text, what } => {
+                    let copied = execute_clipboard_copy(app, &text, Some(&what));
+                    app.present(&caller, copied);
+                }
+                // `profile load` / `unload`, at once: the next command of the chain sees it
+                UpdateEffect::LayProfiles(profiles) => {
+                    let laid = lay_profiles(app, &self.global, &mut self.highlight_rules, profiles);
+                    let report = match laid {
+                        Ok(()) => Report::from(app.profiles_note()),
+                        Err(message) => Report::shown(message),
+                    };
+                    app.present(&caller, report);
+                }
+                // ratatui forgets what it drew: the next frame writes every cell (MAX-271)
+                UpdateEffect::Redraw => {
+                    if let Some(terminal) = screen.as_mut() {
+                        terminal.clear()?;
+                    }
+                }
+                // the clients dropped, the server still listening (MAX-287)
+                UpdateEffect::DisconnectClients => {
+                    let count = (self.api_server.as_mut()).map_or(0, api::Server::disconnect_all);
+                    let note = match count {
+                        1 => "Disconnected 1 API client".to_string(),
+                        n => format!("Disconnected {n} API clients"),
+                    };
+                    app.present(&caller, Report::from(vec![Note::info(note)]));
+                }
+                UpdateEffect::ReloadConfig => self.reload(app, &caller),
+                _ => {}
+            }
+            next = app.next_command_action(Instant::now());
+        }
+        Ok(true)
+    }
+
+    /// The config files read again and applied, reported to `caller`; when they don't load,
+    /// the running config stays
+    fn reload(&mut self, app: &mut App, caller: &Caller) {
+        match load_runtime_config(&self.config_path, app.profiles()) {
+            Ok((files, mut config)) => {
+                // what headless needs laid again over the files read (MAX-293)
+                if app.is_headless() {
+                    for change in headless::lay_settings(&mut config.settings) {
+                        eprintln!("maxicom: {change}");
+                    }
+                }
+                self.global = files;
+                (self.input_buffer).resize(config.settings.rx_buffer_size, 0);
+                self.theme = config.theme;
+                self.highlight_rules = config.highlight_rules;
+                app.set_triggers(config.triggers);
+                app.set_links(config.links);
+                app.set_plots(config.plots);
+                self.status_bar = config.status_bar;
+                let reloaded = app.apply_reload(config.settings, config.key_resolver);
+                app.present(caller, Report::from(reloaded));
+                sync_api(&mut self.api_server, &self.instance, app);
+                app.warn_shadowed_keys();
+                for text in config.warnings {
+                    app.emit(Event::ConfigWarning { text });
+                }
+            }
+            Err(err) => {
+                let message = format!("The config files were not applied: {err}");
+                app.open_overlay(Overlay::Error(
+                    ErrorDialog::new("Config Reload Failed", "The config files were not applied")
+                        .with_details(err),
+                ));
+                let failed = Report::shown(message);
+                app.present(caller, failed);
+            }
+        }
+    }
+
+    /// The app's time-driven work, then the API's requests, answered with the app in hand
+    /// (MAX-74), and its subscribers told what happened (MAX-284); true when the screen
+    /// changed with time alone
+    fn serve(&mut self, app: &mut App) -> bool {
+        let redraw = app.tick();
+        if let Some(server) = &mut self.api_server {
+            let _ = server.serve(app, &self.instance);
+        }
+        redraw
+    }
+}
+
+/// The loop with the UI: the link, the keyboard and mouse, the commands, the API, and a frame
+/// drawn when something changed
+fn run_tui(app: &mut App, runtime: &mut Runtime) -> io::Result<()> {
+    let mut guard = TerminalGuard::init()?;
+    // set from `ui.mouse` in the loop, so its toggle and a reload apply it too (MAX-113)
+    let mut mouse_captured = false;
+
+    let mut running = true;
+    let mut last_layout_warnings: Vec<LayoutWarning> = Vec::default();
+    let mut needs_redraw = true;
+    let mut last_draw: Option<Instant> = None;
+
+    while running {
+        let rx_received = match runtime.poll_link(app) {
+            Ok(pass) => {
+                needs_redraw |= pass.redraw;
+                pass.rx_received
+            }
+            Err(e) => {
+                eprintln!("Serial read error: {e:?}");
+                break;
+            }
+        };
 
         // the input poll is the loop's only idle wait: none while RX flows, otherwise until the
         // next frame is due (if one is pending) or IDLE_WAIT. Then drain what is already pending
@@ -463,7 +645,7 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
         while running && handled_events < MAX_EVENTS_PER_FRAME {
             let next_action = match inputs::poll_event(poll_timeout) {
                 Ok(Some(event)) => {
-                    let action = inputs::handle_event(event, &app);
+                    let action = inputs::handle_event(event, app);
                     // the mouse capture reports every move: one that does nothing draws nothing
                     needs_redraw |= !matches!(action, inputs::Action::Ignore);
                     (Caller::input(), action)
@@ -480,82 +662,7 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             };
             poll_timeout = Duration::ZERO;
             handled_events += 1;
-            // the action, then the queued commands of a chain one at a time, each effect
-            // applied before the next is built (MAX-12)
-            let mut next = Some(next_action);
-            while let Some((caller, action)) = next.take() {
-                match app.dispatch_from(&caller, action) {
-                    UpdateEffect::Quit => running = false,
-                    // what an effect gives is reported to who started its action (MAX-165)
-                    UpdateEffect::CopyToClipboard(text) => {
-                        let copied = execute_clipboard_copy(&app, &text, None);
-                        app.present(&caller, copied);
-                    }
-                    UpdateEffect::CopyToClipboardAs { text, what } => {
-                        let copied = execute_clipboard_copy(&app, &text, Some(&what));
-                        app.present(&caller, copied);
-                    }
-                    // `profile load` / `unload`, at once: the next command of the chain sees it
-                    UpdateEffect::LayProfiles(profiles) => {
-                        let laid = lay_profiles(&mut app, &global, &mut highlight_rules, profiles);
-                        let report = match laid {
-                            Ok(()) => Report::from(app.profiles_note()),
-                            Err(message) => Report::shown(message),
-                        };
-                        app.present(&caller, report);
-                    }
-                    // ratatui forgets what it drew: the next frame writes every cell (MAX-271)
-                    UpdateEffect::Redraw => guard.terminal.clear()?,
-                    // the clients dropped, the server still listening (MAX-287)
-                    UpdateEffect::DisconnectClients => {
-                        let count = api_server.as_mut().map_or(0, api::Server::disconnect_all);
-                        let note = match count {
-                            1 => "Disconnected 1 API client".to_string(),
-                            n => format!("Disconnected {n} API clients"),
-                        };
-                        app.present(&caller, Report::from(vec![Note::info(note)]));
-                    }
-                    UpdateEffect::ReloadConfig => {
-                        match load_runtime_config(&config_path, app.profiles()) {
-                            Ok((files, config)) => {
-                                global = files;
-                                input_buffer.resize(config.settings.rx_buffer_size, 0);
-                                theme = config.theme;
-                                highlight_rules = config.highlight_rules;
-                                app.set_triggers(config.triggers);
-                                app.set_links(config.links);
-                                app.set_plots(config.plots);
-                                status_bar = config.status_bar;
-                                let reloaded =
-                                    app.apply_reload(config.settings, config.key_resolver);
-                                app.present(&caller, Report::from(reloaded));
-                                sync_api(&mut api_server, &instance, &mut app);
-                                app.warn_shadowed_keys();
-                                for text in config.warnings {
-                                    app.emit(Event::ConfigWarning { text });
-                                }
-                            }
-                            // the running config stays
-                            Err(err) => {
-                                let message = format!("The config files were not applied: {err}");
-                                app.open_overlay(Overlay::Error(
-                                    ErrorDialog::new(
-                                        "Config Reload Failed",
-                                        "The config files were not applied",
-                                    )
-                                    .with_details(err),
-                                ));
-                                let failed = Report::shown(message);
-                                app.present(&caller, failed);
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-                if running {
-                    next = app.next_command_action(Instant::now());
-                }
-            }
+            running = runtime.run_chain(app, next_action, Some(&mut guard.terminal))?;
         }
 
         if app.settings().ui.mouse != mouse_captured {
@@ -567,13 +674,7 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             };
         }
 
-        needs_redraw |= app.tick();
-
-        // the API's requests, answered with the app in hand (MAX-74), and its subscribers told
-        // what happened (MAX-284)
-        if let Some(server) = &mut api_server {
-            let _ = server.serve(&mut app, &instance);
-        }
+        needs_redraw |= runtime.serve(app);
 
         let since_draw = last_draw.map_or(Duration::MAX, |t| t.elapsed());
         needs_redraw |= since_draw >= MAX_FRAME_AGE;
@@ -582,8 +683,14 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
         }
 
         let mut post_render_effect = PostRenderEffect::None;
+        let Runtime {
+            theme,
+            highlight_rules,
+            status_bar,
+            ..
+        } = &*runtime;
         guard.terminal.draw(|frame| {
-            post_render_effect = render(&mut app, &theme, frame, &highlight_rules, &status_bar);
+            post_render_effect = render(app, theme, frame, highlight_rules, status_bar);
         })?;
         last_draw = Some(Instant::now());
         needs_redraw = false;
@@ -593,7 +700,7 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 last_layout_warnings.clear();
             }
             PostRenderEffect::_CopyToClipboard(text) => {
-                let copied = execute_clipboard_copy(&app, &text, None);
+                let copied = execute_clipboard_copy(app, &text, None);
                 app.present(&Caller::input(), copied);
             }
             PostRenderEffect::LayoutWarnings(current_warnings) => {
@@ -636,7 +743,7 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
         }
     }
 
-    Ok(ExitCode::SUCCESS)
+    Ok(())
 }
 
 /// `profiles` laid over the config files `global`, which aren't read again (MAX-240): the
@@ -671,11 +778,15 @@ fn lay_profiles(
     }
 }
 
-/// The device's OSC 52 copy sent on as it came, base64 checked by vt100 (MAX-275)
+/// The device's OSC 52 copy sent on as it came, base64 checked by vt100 (MAX-275); headless,
+/// stdout is no terminal: no clipboard there (MAX-293)
 fn execute_device_copy(app: &mut App, base64: &[u8]) {
-    let sent = std::str::from_utf8(base64)
-        .map_err(std::io::Error::other)
-        .and_then(copy_base64_via_osc52);
+    let sent = match app.is_headless() {
+        true => Err(io::Error::other(NO_CLIPBOARD)),
+        false => (std::str::from_utf8(base64))
+            .map_err(std::io::Error::other)
+            .and_then(copy_base64_via_osc52),
+    };
     let copied = match sent {
         Err(e) => Event::DeviceCopyFailed {
             error: e.to_string(),
@@ -687,10 +798,17 @@ fn execute_device_copy(app: &mut App, base64: &[u8]) {
     app.emit(copied);
 }
 
+/// Why a copy fails headless: OSC 52 needs the terminal maxicom runs in (MAX-293)
+const NO_CLIPBOARD: &str = "no clipboard in headless";
+
 /// Copies `text`, with what to say: the copy of `what` with the text itself, else its char
 /// count, copies one after the other in one box (MAX-234); a clipboard error in that box too
 fn execute_clipboard_copy(app: &App, text: &str, what: Option<&str>) -> Report {
-    match copy_via_osc52(text) {
+    let copied = match app.is_headless() {
+        true => Err(io::Error::other(NO_CLIPBOARD)),
+        false => copy_via_osc52(text),
+    };
+    match copied {
         Err(e) => {
             let error = format!("Clipboard error: {e}");
             Report::from(Note::new(ToastLevel::Error, error).in_slot("copy"))

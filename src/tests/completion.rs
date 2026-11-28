@@ -81,8 +81,8 @@ fn helped(before: &[&str], current: &str) -> Vec<(String, String)> {
 /// in the table's order with their help; `-b` is whole already, and offered as is.
 #[test]
 fn options_by_their_names() {
-    // 25 long names, 8 short ones
-    assert_eq!(offered(&[], "-").len(), 33);
+    // 26 long names, 8 short ones
+    assert_eq!(offered(&[], "-").len(), 34);
     assert_eq!(offered(&[], "--b"), ["--baudrate", "--bits"]);
     assert_eq!(offered(&[], "--no"), ["--no-restore"]);
     assert_eq!(offered(&["board"], "-b"), ["-b"]);

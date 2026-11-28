@@ -35,6 +35,7 @@
 - [Notifications](notifications.md)
 - [Command line](command-line.md)
 - [API](api.md)
+  - [Headless](headless.md)
 
 # Configuration
 

@@ -30,6 +30,8 @@ maxicom prints these and exits.
 | `maxicom: could not open replay file <path>: <reason>` | The file doesn't open | The reason comes from the system |
 | `maxicom: invalid settings syntax in '<file>': …`, `invalid theme in …`, `invalid keybinding in …`, `invalid trigger in …`, `invalid plot in …` | A config file doesn't load. The message names the file, and the line or the culprit. | Fix it. See [Settings](settings.md#errors). |
 | `maxicom: no cache folder on this system` | `--cache-dir` found no cache folder | |
+| `maxicom: --headless needs a device: …` | `--headless` with no device given and none in `[link]` | Give one: `maxicom --headless -D <device>`. See [Headless](headless.md#starting-it). |
+| `maxicom: --headless needs the API: …` | The API didn't start, its reason on the line before | See [Where it listens](api.md#where-it-listens) |
 
 A port that doesn't exist at startup doesn't stop maxicom: it waits for
 the port, behind a "Connection Lost" popup.

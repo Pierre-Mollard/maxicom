@@ -16,7 +16,8 @@ use crate::{
 /// over `sessions.restore`. `capture_file`, `display_hex` and `encoding` are minicom's `-C`,
 /// `-H` and `-R`, over the settings (MAX-181). `plot` is `--plot`, over the settings' (MAX-222).
 /// `profiles` the stack the link opens with (MAX-240): a saved link's own, then the
-/// `--profile` ones in order, a later one winning
+/// `--profile` ones in order, a later one winning. `headless` is `--headless`, no UI, the API
+/// only (MAX-293)
 #[derive(Debug)]
 pub enum ParseOutcome {
     Run {
@@ -29,6 +30,7 @@ pub enum ParseOutcome {
         encoding: Option<TextEncoding>,
         plot: Option<String>,
         profiles: Vec<String>,
+        headless: bool,
     },
     Help,
     Version,
@@ -212,6 +214,7 @@ fn parse_args_from(
     let mut encoding: Option<TextEncoding> = None;
     let mut plot: Option<String> = None;
     let mut profiles: Vec<String> = Vec::new();
+    let mut headless = false;
     // the line options given, refused on a link whose bridge sets the line (MAX-156)
     let mut line_options: Vec<&'static str> = Vec::new();
 
@@ -319,6 +322,7 @@ fn parse_args_from(
             }
             "--restore" => restore = Some(true),
             "--no-restore" => restore = Some(false),
+            "--headless" => headless = true,
             "--help" | "-h" => {
                 return Ok(ParseOutcome::Help);
             }
@@ -384,6 +388,7 @@ fn parse_args_from(
         encoding,
         plot,
         profiles,
+        headless,
     })
 }
 
@@ -441,6 +446,9 @@ Options:
 
       --restore            Restore the last session on this device into the history
       --no-restore         Start with an empty history, whatever sessions.restore says
+      --headless           Run without a screen or keyboard, driven through the API
+                           only (maxicom cli, maxicom api): the API on, its ask levels
+                           off; needs a device
       --cache-dir          Print the session backups folder and exit
       --write-config       Update the config files to this version and exit: new keys
                            and comments added, your values kept, the old files saved

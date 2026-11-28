@@ -214,7 +214,9 @@ your computer is a program's command to the bench's maxicom, with the
 bench's `read`, `control` and `device` levels.
 
 There are two ways in: `maxicom cli` for you, one action at a time, and
-`maxicom api` for programs that keep a session open.
+`maxicom api` for programs that keep a session open. With nobody at the
+bench's screen, run maxicom there with `--headless`: see
+[Headless](headless.md).
 
 ### The CLI over SSH
 
@@ -316,7 +318,8 @@ of the call or the session it comes from. With `ask`, the bench's maxicom
 asks about each CLI call on its own, as each is a new connection, while a
 session's "always" lasts until it closes. To script the bench with nobody
 at its screen, set the levels to `on` there: a question nobody answers is
-refused after `ask_timeout`.
+refused after `ask_timeout`. A [headless](headless.md) maxicom treats `ask`
+as `off`.
 
 ### The bench as a local socket
 

@@ -79,6 +79,7 @@ pub const OPTIONS: &[OptionSpec] = &[
     with("", "--delay", NO_SUGGESTION, "Milliseconds between chunks of a replay"),
     flag("", "--restore", "Restore the last session on this device"),
     flag("", "--no-restore", "Start with an empty history"),
+    flag("", "--headless", "Run without a UI, driven through the API only"),
     flag("", "--cache-dir", "Print the session backups folder and exit"),
     flag("", "--write-config", "Update the config files to this version and exit"),
     flag("", "--reset-config", "Put the config files back to the defaults and exit"),

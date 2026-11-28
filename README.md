@@ -110,9 +110,23 @@ cargo install maxicom
 ```
 
 No system library needed. Per-OS notes (serial port groups, macOS port names,
-Windows Terminal, WSL2): [Install](docs/guide/install.md). Tab completion for
-bash, zsh, fish and PowerShell:
-[Shell completion](docs/guide/shell-completion.md).
+Windows Terminal, WSL2): [Install](docs/guide/install.md).
+
+### Shell completion
+
+maxicom completes its options and their values on Tab, your saved links,
+serial ports and profiles included. Add the line for your shell, then open
+a new shell:
+
+| Shell | Set up |
+| --- | --- |
+| bash | `eval "$(maxicom --completions bash)"` at the end of `~/.bashrc` |
+| zsh | `eval "$(maxicom --completions zsh)"` in `~/.zshrc`, after `compinit` |
+| fish | `maxicom --completions fish > ~/.config/fish/completions/maxicom.fish`, once |
+| PowerShell | `maxicom --completions powershell \| Out-String \| Invoke-Expression` in your `$PROFILE` |
+
+The release archives also hold the scripts as files, in a `completions`
+folder. More in [Shell completion](docs/guide/shell-completion.md).
 
 ## Quick start
 

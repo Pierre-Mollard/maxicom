@@ -912,3 +912,58 @@ fn popup_queries_open_their_popup_for_the_user_only() {
         );
     }
 }
+
+/// MAX-293: headless, a client's `quit` quits at once, no popup, as its `control` level
+/// lets it; refused when that level is off. With a UI only the user runs it, and a trigger's
+/// stays refused headless too.
+/// How: `quit` run for a client with a UI, then headless with control off and on, then for a
+/// trigger headless.
+#[test]
+fn client_quits_headless() {
+    use crate::app::jobs::FailureKind;
+    let client = Origin::Client {
+        conn: 1,
+        name: None,
+    };
+    let quit = |app: &mut App, origin: Origin| {
+        let chain = crate::commands::parse("quit").unwrap();
+        match origin {
+            Origin::Client { .. } => drop(app.run_for_client(origin, chain)),
+            _ => drop(app.jobs.push(origin, chain)),
+        }
+        let mut effects = Vec::new();
+        while let Some((caller, action)) = app.next_command_action(Instant::now()) {
+            effects.push(app.update_for(&caller, action));
+        }
+        effects
+    };
+    let refused = |app: &mut App| {
+        let runs = app.finished_runs();
+        let failure = runs.last().and_then(|run| run.1.failure.clone());
+        failure.map(|failure| (failure.kind, failure.message))
+    };
+
+    let mut app = app();
+    assert!(quit(&mut app, client.clone()).is_empty());
+    let only_user = "quit: it opens what the user answers: only the user runs it";
+    assert_eq!(
+        refused(&mut app),
+        Some((FailureKind::Refused, only_user.to_string()))
+    );
+
+    app.set_headless();
+    app.settings.api.control = crate::configs::Level::Off;
+    assert!(quit(&mut app, client.clone()).is_empty());
+    let (kind, message) = refused(&mut app).unwrap();
+    assert_eq!(kind, FailureKind::Refused);
+    assert!(message.contains("control access is off"), "{message}");
+
+    app.settings.api.control = crate::configs::Level::On;
+    let effects = quit(&mut app, client);
+    assert!(matches!(effects[..], [UpdateEffect::Quit]));
+    assert!(app.overlay().is_none());
+
+    let trigger = Origin::Trigger("boot".to_string());
+    assert!(quit(&mut app, trigger).is_empty());
+    assert!(app.overlay().is_none());
+}

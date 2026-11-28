@@ -145,21 +145,23 @@ pub fn commands(app: &mut App, args: &[ArgValue]) -> Result<Value, String> {
         [ArgValue::String(name)] => name,
         _ => unreachable!("commands takes a command's name"),
     };
+    // what it asks of a client, the one asking (MAX-293)
+    let headless = app.is_headless();
     if let Some(spec) = COMMANDS.iter().find(|spec| spec.name == name) {
-        return Ok(builtin(spec));
+        return Ok(builtin(spec, headless));
     }
     (named.iter().find(|command| command.name == *name))
-        .map(named_command)
+        .map(|command| named_command(command, headless))
         .ok_or_else(|| format!("unknown command '{name}'"))
 }
 
-/// A command of the registry, in detail
-fn builtin(spec: &CommandSpec) -> Value {
+/// A command of the registry, in detail, what it asks as a headless maxicom's when `headless`
+fn builtin(spec: &CommandSpec, headless: bool) -> Value {
     let kind = match spec.target {
         Target::Action(_) | Target::Build(_) => "action",
         Target::Query(_) | Target::Popup { .. } => "query",
     };
-    let asks = match spec.asks {
+    let asks = match spec.asks_in(headless) {
         Asks::Never => "never",
         Asks::Always => "always",
         Asks::Bare => "bare",
@@ -217,8 +219,9 @@ fn access_word(access: Access) -> &'static str {
 
 /// A command of `[commands]`: its chain, no arguments, `asks` always when one of its
 /// commands needs the user, and the widest access of its commands
-fn named_command(command: &NamedCommand) -> Value {
-    let asks = (command.invocations.iter()).any(|invocation| invocation.asks_user().is_some());
+fn named_command(command: &NamedCommand, headless: bool) -> Value {
+    let asks =
+        (command.invocations.iter()).any(|invocation| invocation.asks_user(headless).is_some());
     let access = (command.invocations.iter())
         .map(Invocation::access)
         .max()

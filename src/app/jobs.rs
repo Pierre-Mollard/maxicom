@@ -94,8 +94,10 @@ impl App {
         self.settle_runs();
         let (caller, invocation) = self.jobs.next(now)?;
         // a popup or a key to wait for would take the user's keys: theirs to run (MAX-165);
-        // a client runs what the user's `[api]` levels let it (MAX-287)
-        let asks = (!caller.origin.is_user()).then(|| invocation.asks_user());
+        // a client runs what the user's `[api]` levels let it (MAX-287), a headless maxicom's
+        // a `quit` too, as its `control` level says (MAX-293)
+        let headless = self.headless && matches!(caller.origin, Origin::Client { .. });
+        let asks = (!caller.origin.is_user()).then(|| invocation.asks_user(headless));
         let refused = match asks.flatten() {
             Some(reason) => Some(reason.to_string()),
             None => match self.client_gate(&caller, &invocation) {

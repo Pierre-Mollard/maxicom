@@ -7,6 +7,9 @@ config.toml turns the API on. Linux and macOS (Python's `pty`).
         device.send(b"hello\\r\\n")
         maxicom.type(b"\\x01e")             # Ctrl-a e: toggle local echo
 
+`Maxicom(..., headless=True)` runs it with `--headless` instead (MAX-293): no pty, stdin
+closed, its stdout and its stderr (the log) kept.
+
 The binary is `target/debug/maxicom`, built by `build()`, or `MAXICOM_BIN`.
 """
 
@@ -27,7 +30,7 @@ from pathlib import Path
 from maxicom_client import Client
 
 REPO = Path(__file__).resolve().parent.parent.parent
-CONFIG = "[api]\nenabled = true\n"
+CONFIG = "[api]\nenabled = {}\n"
 
 
 def binary():
@@ -109,9 +112,22 @@ class Maxicom:
     """maxicom on a pty of `cols` × `rows`, on `address`, in a folder of its own: its HOME,
     config, cache and runtime folders. What it draws is read and dropped"""
 
-    def __init__(self, address, cols=100, rows=30, api="", beside=None):
+    def __init__(
+        self,
+        address,
+        cols=100,
+        rows=30,
+        api="",
+        beside=None,
+        headless=False,
+        args=(),
+        config="",
+        enabled=True,
+    ):
         """`beside`: another Maxicom whose runtime folder this one shares, so a client finds
-        both"""
+        both. `headless`: no pty, `--headless` given. `address` None for a link given in
+        `args` (`--replay PATH`); `config` more of config.toml after `[api]`; `enabled` its
+        `[api] enabled`"""
         self.dir = Path(tempfile.mkdtemp(prefix="mx-", dir="/tmp"))
         self.env = dict(os.environ)
         for name, sub in [
@@ -128,14 +144,36 @@ class Maxicom:
         if beside is not None:
             self.env["XDG_RUNTIME_DIR"] = beside.env["XDG_RUNTIME_DIR"]
         self.env["TERM"] = "xterm-256color"
-        config = self.dir / "config" / "maxicom"
-        config.mkdir()
-        (config / "config.toml").write_text(CONFIG + api)
+        folder = self.dir / "config" / "maxicom"
+        folder.mkdir()
+        (folder / "config.toml").write_text(CONFIG.format(str(enabled).lower()) + api + config)
+        self.stopped = False
+
+        link = ["--tcp", address.removeprefix("tcp://")] if address else []
+        command = [str(binary()), *link, *args]
+        if headless:
+            self.master = None
+            self.out = bytearray()
+            self.err = bytearray()
+            self.process = subprocess.Popen(
+                [*command, "--headless"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=self.env,
+            )
+            self.readers = [
+                threading.Thread(target=self._keep, args=(stream, kept), daemon=True)
+                for stream, kept in [(self.process.stdout, self.out), (self.process.stderr, self.err)]
+            ]
+            for reader in self.readers:
+                reader.start()
+            return
 
         self.master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
         self.process = subprocess.Popen(
-            [str(binary()), "--tcp", address.removeprefix("tcp://")],
+            command,
             stdin=slave,
             stdout=slave,
             stderr=slave,
@@ -155,6 +193,20 @@ class Maxicom:
             except OSError:
                 return
 
+    @staticmethod
+    def _keep(stream, kept):
+        while chunk := stream.read1(65536):
+            kept += chunk
+
+    def log(self):
+        """What a headless maxicom wrote on stderr so far"""
+        return self.err.decode(errors="replace")
+
+    def socket_files(self):
+        """The socket files in its runtime folder"""
+        folder = Path(self.env["XDG_RUNTIME_DIR"]) / "maxicom"
+        return sorted(path.name for path in folder.glob("*.sock")) if folder.exists() else []
+
     def client(self, timeout=10.0):
         """A client connected to it, once it listens"""
         return Client.connect(self.process.pid, self.env, timeout)
@@ -165,8 +217,9 @@ class Maxicom:
 
     def stop(self):
         """Ends it, once: a second call does nothing"""
-        if self.master is None:
+        if self.stopped:
             return
+        self.stopped = True
         if self.process.poll() is None:
             self.process.send_signal(signal.SIGTERM)
             try:
@@ -174,8 +227,15 @@ class Maxicom:
             except subprocess.TimeoutExpired:
                 self.process.kill()
                 self.process.wait()
-        os.close(self.master)
-        self.master = None
+        if self.master is not None:
+            os.close(self.master)
+            self.master = None
+        else:
+            # once the readers saw the end, so none reads a closed pipe
+            for reader in self.readers:
+                reader.join(2)
+            self.process.stdout.close()
+            self.process.stderr.close()
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def __enter__(self):

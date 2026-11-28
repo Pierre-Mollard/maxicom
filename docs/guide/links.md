@@ -73,6 +73,7 @@ a device. See [Replay](capture.md#replay).
 | `--plot <name>` | Shows that [plot](plots.md) in the side panel from the start |
 | `--config <file>` | Reads the settings from that file instead of `config.toml`, see [Another settings file](settings.md#another-settings-file) |
 | `--write-config` | Updates the config files to this version and exits, see [Updating the files](settings.md#updating-the-files) |
+| `--headless` | Runs with no screen or keyboard, driven through the API only, see [Headless](headless.md) |
 
 ### With no device given
 

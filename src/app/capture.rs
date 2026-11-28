@@ -89,6 +89,15 @@ impl App {
         self.restore_flag = restore;
     }
 
+    /// `--headless` (MAX-293): a client's `quit` runs, without the popup that confirms it
+    pub fn set_headless(&mut self) {
+        self.headless = true;
+    }
+
+    pub fn is_headless(&self) -> bool {
+        self.headless
+    }
+
     /// The device switched to starts as at start on it (MAX-187): a clean screen, its last
     /// session restored, then its own session backup
     pub fn switch_session(&mut self) {

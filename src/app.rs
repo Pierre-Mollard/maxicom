@@ -231,6 +231,8 @@ pub struct App {
     held_rx: Option<Vec<u8>>,
     /// `--restore` / `--no-restore`, for the start and each device switched to (MAX-187)
     restore_flag: Option<bool>,
+    /// `--headless`: nobody at the screen, the API only (MAX-293)
+    headless: bool,
     /// The replies to the remote's queries, for the loop to send (MAX-151)
     query_answers: Vec<u8>,
     /// `answer_groups` put aside while the answers are switched off for the session (the
@@ -428,6 +430,7 @@ impl App {
             recorder: Recorder::default(),
             held_rx: None,
             restore_flag: None,
+            headless: false,
             query_answers: Vec::new(),
             answer_groups_off: None,
             device_copy: None,
@@ -2019,6 +2022,8 @@ impl App {
                 self.close_overlay();
                 UpdateEffect::None
             }
+            // headless, nobody to confirm it (MAX-293)
+            AppAction::Quit if self.headless => UpdateEffect::Quit,
             AppAction::Quit => {
                 self.overlay = Some(Overlay::ConfirmQuit);
                 UpdateEffect::None
@@ -3428,9 +3433,14 @@ impl App {
     /// paused one's while a replay runs (MAX-276). A failed write isn't said: its toast would
     /// fail the same way
     fn write_notice(&mut self, line: Option<String>) {
-        if let Some(line) = line
-            && let Some(session) = self.live_session_mut()
-        {
+        let Some(line) = line else {
+            return;
+        };
+        // headless, nobody sees the toasts: the notices are its log (MAX-293)
+        if self.headless {
+            eprintln!("{line}");
+        }
+        if let Some(session) = self.live_session_mut() {
             let _ = session.write_notice(&line);
         }
     }

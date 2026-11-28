@@ -494,6 +494,7 @@ const OPTIONS: &[(&str, &str, Option<&str>)] = &[
     ("-H", "--displayhex", None),
     ("", "--restore", None),
     ("", "--no-restore", None),
+    ("", "--headless", None),
     ("", "--reset-config", None),
 ];
 
@@ -576,4 +577,17 @@ fn completing_words() {
         completing_from(args(&["-b", "9600", "--complete", "--"])),
         None
     );
+}
+
+/// MAX-293: `--headless` asks for a run without a UI, with any link, a replay too; none by
+/// default.
+#[test]
+fn headless_flag() {
+    let headless_of = |args: &[&str]| match parse(args) {
+        Ok(ParseOutcome::Run { headless, .. }) => headless,
+        other => panic!("not a run: {other:?}"),
+    };
+    assert!(!headless_of(&[]));
+    assert!(headless_of(&["--headless"]));
+    assert!(headless_of(&["--headless", "--replay", "/tmp/boot.raw"]));
 }
