@@ -122,7 +122,7 @@ own, quoted for the shell as `';'` or `\;`:
 | `maxicom cli send 'reboot\r'` | `send` with `reboot` and a carriage return: the escape is maxicom's |
 
 `--json` prints the reply as the API gives it, the `result` of
-[`run`](#run) or its `error`, on one line.
+[`run`](protocol.md#run) or its `error`, on one line.
 
 ### Choosing the maxicom
 
@@ -155,9 +155,9 @@ path, the [bench as a local socket](#the-bench-as-a-local-socket) for example. T
 
 ### Following the events
 
-`maxicom cli events` prints the [events](#events) as they happen, one JSON
-object per line, until maxicom quits or you stop it. Name kinds to get only
-those:
+`maxicom cli events` prints the [events](protocol.md#events) as they
+happen, one JSON object per line, until maxicom quits or you stop it. Name
+kinds to get only those:
 
 ```sh
 maxicom cli events link-lost link-opened | while read -r event; do
@@ -183,8 +183,8 @@ maxicom cli rx --since 1024
 | `--follow` | Then writes the new bytes as they come, until maxicom quits |
 | `--hex` | Writes a hex dump, each line starting with its offset |
 
-With `--json`, each page is printed as [`raw-since`](#query) gives it, its
-`start` and `newest` offsets included.
+With `--json`, each page is printed as [`raw-since`](protocol.md#pages)
+gives it, its `start` and `newest` offsets included.
 
 ### Exit codes
 
@@ -286,7 +286,7 @@ come out on its stdout. The program starts it through ssh:
 ssh bench maxicom api
 ```
 
-What goes through is the API itself: [JSON-RPC messages](#messages), one
+What goes through is the API itself: [JSON-RPC messages](protocol.md), one
 per line, which the program writes and reads. `maxicom api` doesn't read
 them, so they must be valid requests, as on the socket.
 
@@ -311,7 +311,7 @@ as a program of its own. A script can keep a session open and follow the
 events, while you send commands with `bench ...` from another terminal.
 The session sees your calls' actions in its events, each with its cause,
 and every connection's jobs run side by side with the bench user's own, as
-[run](#run) describes.
+[run](protocol.md#run) describes.
 
 What belongs to a connection stays with it. A `cancel` stops only the jobs
 of the call or the session it comes from. With `ask`, the bench's maxicom
@@ -364,36 +364,17 @@ ssh -fN -o StreamLocalBindUnlink=yes -L /tmp/bench.sock:"$sock" bench
 That path holds the bench maxicom's process id, so this forward has to be
 made again each time maxicom starts again there.
 
-## Messages
+## The protocol
 
-The messages are [JSON-RPC 2.0](https://www.jsonrpc.org/specification), one
-per line: each message is a JSON object on a single line, ended by a newline.
-
-A request has a `method`, its `params` given by name, and an `id`. The reply
-carries the same `id`, with a `result` or an `error`:
+The messages are [JSON-RPC 2.0](https://www.jsonrpc.org/specification),
+one per line: each is a JSON object on a single line, ended by a newline. A
+program sends requests, each with a `method`, its `params` given by name and
+an `id`; maxicom replies with the same `id`, and a `result` or an `error`:
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"query","params":{"command":"get local-echo"}}
 {"jsonrpc":"2.0","id":1,"result":false}
 ```
-
-`method`, `params`, `id`, `result` and `error` are JSON-RPC's own names. What
-goes in `params` and `result` is each method's, described below.
-
-A message with no `id` is a notification: maxicom runs it and doesn't reply.
-maxicom sends notifications too, for the events a program subscribed to.
-
-A few rules about the lines themselves:
-
-| What comes in | What happens |
-| --- | --- |
-| A line that isn't JSON | An error with code -32700, then the connection closes: the stream is out of step |
-| JSON that isn't a request, or a batch (an array) | An error with code -32600, and the connection goes on |
-| `params` given by position (an array) | An error with code -32602: give them by name |
-| A line longer than 1 MiB | An error, then the connection closes |
-| Empty lines | Skipped |
-
-## Methods
 
 | Method | Does |
 | --- | --- |
@@ -405,225 +386,9 @@ A few rules about the lines themselves:
 | `subscribe` | Asks for notifications: events, bytes received and sent, new lines and rows |
 | `unsubscribe` | Stops some notifications, or all |
 
-### hello
-
-`hello` takes an optional `client`, a name the program gives itself. maxicom
-keeps it with the connection: the ask popup and the events this program
-causes show it.
-
-```json
-{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"bench"}}
-```
-
-| Field | Is |
-| --- | --- |
-| `api` | The API's version, 1 today. Check it first |
-| `version` | maxicom's version |
-| `pid` | This maxicom's process id |
-| `link` | The link it uses, as the status bar names it |
-| `name` | The saved link's name, `null` when the link isn't saved |
-| `address` | The link's address: a device, `tcp://host:port`... |
-| `since` | When this maxicom started, UTC |
-| `access` | The levels the program has: `read`, `control` and `device`, see [Permissions](#permissions) |
-
-`hello` always answers, whatever the levels, so a program can find out what
-it may do.
-
-### query
-
-`query` runs one getter of the [command line](command-line.md#reading-the-state)
-and gives its value as JSON. Its `command` is written as you would type it:
-
-```json
-{"jsonrpc":"2.0","id":2,"method":"query","params":{"command":"raw-since 0"}}
-{"jsonrpc":"2.0","id":2,"result":{"oldest":0,"newest":4,"cut":false,"start":0,"bytes":"b2sNCg=="}}
-```
-
-A query runs at once and never waits: it reads the state and changes nothing.
-It isn't a job, so it doesn't queue behind anything. The values are described
-with the getters in [Reading the state](command-line.md#reading-the-state). In
-JSON, a text is a string, a number a number, an on/off a boolean, a list an
-array, a set of named values an object in the same order, and bytes a base64
-string.
-
-`marks`, `triggers` and `notifications` give their content, as they do in a
-trigger's line. A command that isn't a getter, or more than one command, is
-refused with code 110: use `run` for those.
-
-### run
-
-`run` runs a command line as a job of this connection. The `command` is any
-line the command line takes, several commands with `;` included:
-
-```json
-{"jsonrpc":"2.0","id":3,"method":"run","params":{"command":"set local-echo on; get local-echo"}}
-{"jsonrpc":"2.0","id":3,"result":{"job":0,"notes":[],"values":[{"query":"get","command":"get local-echo","value":true}]}}
-```
-
-The reply comes when the job ends, not when it starts. A `sleep`, an
-`open`, an `attach`, a `mash`, a `wait-for` or a file transfer in the line
-make it wait. A `wait-for` gives the text that came in as its value. Several `run`
-can be in flight at once, each with its own `id`. A program's jobs run one
-after the other, the oldest first, next to yours and to the triggers'.
-
-| Field | Is |
-| --- | --- |
-| `job` | The job's number, for `cancel` |
-| `notes` | What the commands said, the way they would in a toast |
-| `values` | The value of each getter in the line: its name in `query`, the getter as it ran in `command` (`get local-echo`), and `value` |
-
-When the job stops before its end, the reply is an error instead. Its message
-names the command and why, and says how many commands didn't run, like
-`send: device access is off in [api] (1 more not run)`. Its code says what
-stopped it, see [Errors](#errors). A line that doesn't parse is refused at
-once, before anything runs.
-
-A program's job never shows a toast or opens a popup: what it reports goes
-back to the program. The exception is `notify`, which is there to tell you
-something: its notification shows in maxicom as yours would.
-Commands that need you at the keyboard, like `help` or
-`mark` without its letter, are refused, as they are in a trigger's line.
-
-A line starting with `cancel` cancels this connection's jobs first, then
-runs the rest, as your command line does.
-
-### send
-
-`send` writes raw bytes to the device, given in base64 in `bytes`. It is for
-binary data a command line could only write with escapes:
-
-```json
-{"jsonrpc":"2.0","id":4,"method":"send","params":{"bytes":"aGkNCg=="}}
-{"jsonrpc":"2.0","id":4,"result":{"job":3,"notes":[],"values":[]}}
-```
-
-It runs as a `send` command of this connection, so it goes through the
-`device` level and the ask popup like any other, and its reply comes once
-the bytes are written. Bytes that aren't valid base64 are refused with code
--32602.
-
-### cancel
-
-`cancel` stops this connection's jobs. With `job`, it stops only that one:
-
-```json
-{"jsonrpc":"2.0","id":5,"method":"cancel","params":{"job":3}}
-{"jsonrpc":"2.0","id":5,"result":{"notes":["Cancelled job 3"]}}
-```
-
-Each `run` that was waiting for a job cancelled gets its reply, an error
-with code 113. A program can only cancel its own jobs: a job number that
-isn't one of them is refused with code -32602.
-
-When a program's connection closes, its jobs are cancelled the same way.
-
-### subscribe and unsubscribe
-
-`subscribe` asks for notifications. Its `events` lists what to follow: event
-kinds (see [Events](#events)) and these streams:
-
-| Stream | Notification | Its params |
-| --- | --- | --- |
-| `rx` | Bytes came in | `newest`: the offset the next byte will get |
-| `tx` | Bytes were sent | `sent`: the count of bytes sent |
-| `history` | Line mode got new lines | `newest`: the number the next line will get |
-| `rows` | Terminal rows scrolled up | `newest`: the number the next row will get |
-
-Without `events`, it subscribes to every kind and every stream. Each
-`subscribe` adds to what the connection follows already.
-
-The notifications only say that something new is there; the getters give
-it. A program that follows the bytes keeps the offset it read up to, and on
-each `rx` notification asks `raw-since` from there. Lines and rows work the
-same way with `history-since` and `rows-since`.
-
-The reply gives where things stand:
-
-| Field | Is |
-| --- | --- |
-| `last` | The number of the last event so far |
-| `oldest` | The oldest event still kept (the last 1000 are) |
-| `rx`, `tx`, `history`, `rows` | Where each stream is now |
-| `events` | Everything this connection follows now |
-
-With `since`, an event number, the events after it are sent again, for the
-kinds this `subscribe` adds. A program that reconnects asks from the last
-event it saw, and misses nothing still kept.
-
-`unsubscribe` takes `events` off what the connection follows, the others
-kept. Without `events`, it stops them all. Its reply gives what is still
-followed.
-
-## Events
-
-An event is something that happened in the session: the link opened or
-lost, a trigger fired, a file received, a setting changed. Each comes as an
-`event` notification:
-
-```json
-{"jsonrpc":"2.0","method":"event","params":{"seq":3,"time":"2026-11-26T20:44:17.981Z","kind":"setting-changed","setting":"local-echo","value":false,"cause":{"kind":"client","name":"bench"}}}
-```
-
-Every event has its number (`seq`, counting up from 1), its time in UTC,
-its `kind`, and fields of its own.
-
-### Events with a cause
-
-The actions that reach the device or the link carry a `cause`: who did it.
-Its `kind` is `input`, `command-line` or `key-binding` for you, `trigger` or
-`profile` with their `name`, `client` with the program's name, or `link`
-for what opening a link sets by itself.
-
-| Kind | Fields |
-| --- | --- |
-| `line-settings` | `baud`, `framing` (like `8N1`), `flow` |
-| `line-level` | `line` (`dtr` or `rts`), `on` |
-| `break-sent` | `ms` |
-| `link-detached` | |
-| `link-opening` | `label`: the link being opened. What comes of it is its own event |
-| `setting-changed` | `setting` as `get` names it, `value` as `get` gives it |
-| `replay-started` | `path`, `sessions` |
-| `replay-stopped` | |
-| `replay-control` | `control` (`pause`, `resume`, `delay`, `restart`), `delay_ms` |
-| `transfer-started` | `direction` (`send` or `receive`), `name`, `size`, `protocol` |
-| `mash-started` | `until` |
-
-### Other events
-
-| Kind | Fields |
-| --- | --- |
-| `link-opened` | `label`, `how` (`connected`, `reconnected`, `switched`) |
-| `link-shared` | `label`, `holder` |
-| `link-not-opened`, `reattach-failed` | `error` |
-| `open-failed` | `error`, `back`: the link it went back to |
-| `link-lost` | `link`: its kind |
-| `link-idle` | `secs` |
-| `write-failed` | `link`, `error` |
-| `read-failed` | `link` |
-| `break-failed` | `error` |
-| `link-warning` | `text` |
-| `sent` | `name`, `size`, `protocol` |
-| `file-received` | `name`, `size` |
-| `received-file` | `name`, `size`, `folder` |
-| `received-files` | `count`, `size`, `folder` |
-| `nothing-received` | |
-| `transfer-stopped` | `stopped`, `why` |
-| `mash-done` | `until` |
-| `mash-stopped` | `why` |
-| `trigger-fired` | `name`, `run`, `silent` |
-| `unhandled` | `kinds`, `more` |
-| `device-copied` | `base64_len` |
-| `device-copy-failed` | `error` |
-| `shell-seen` | `key` |
-| `replay-finished` | |
-| `session-restored` | `span` |
-| `restore-failed` | `error` |
-| `restore-overflowed` | |
-| `sessions-pruned` | `message` |
-| `backup-off` | `error` |
-| `recording-stopped` | |
-| `group-loaded` | `message`, `warn` |
-| `config-warning`, `screen-warning` | `text` |
+[API protocol](protocol.md) specifies it all: the framing, every method
+with its params and its result, the notifications, every event kind with
+its fields, the values, the errors and the limits.
 
 ## Permissions
 
@@ -658,27 +423,6 @@ A reload applies new levels to the programs already connected.
 stops their jobs too, see
 [Waiting and stopping](command-line.md#waiting-and-stopping).
 
-## Errors
-
-| Code | Meaning |
-| --- | --- |
-| -32700 | The line isn't JSON; the connection closes |
-| -32600 | Not a request, or a batch |
-| -32601 | No such method |
-| -32602 | Wrong params: given by position, of the wrong type, missing, bad base64, a job that isn't yours |
-| 101 | An unclosed quote in the command line |
-| 102 | A bad escape in the command line |
-| 103 | An unknown command |
-| 104 | A missing argument |
-| 105 | Too many arguments |
-| 106 | A bad argument |
-| 107 | A command failed while it ran: the link couldn't do it, the file wasn't there |
-| 108 | A command of `[commands]` given arguments |
-| 110 | `query` given something that isn't one getter |
-| 111 | Refused by the levels in `[api]`, or a command that needs you at the keyboard |
-| 112 | You refused the command, or didn't answer in time |
-| 113 | The job was cancelled |
-
 ## A Python client
 
 maxicom's repository has a Python client, `examples/python/maxicom.py`, one
@@ -707,9 +451,3 @@ hand:
 ./scripts/api_request.py hello
 ./scripts/api_request.py '{"jsonrpc":"2.0","id":1,"method":"run","params":{"command":"status"}}'
 ```
-
-## Versioning
-
-`hello` gives the API's version in `api`, 1 today. A change that breaks
-programs written for a version gives the next one: check it before anything
-else.

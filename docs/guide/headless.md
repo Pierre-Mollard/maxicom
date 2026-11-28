@@ -73,7 +73,7 @@ maxicom: the API is on for this run, [api] enabled = false in the config
 The lines starting with `maxicom:` come from the start, before the link
 opens: what headless changed in the settings, or why it can't run. Nothing
 goes to stdout. A program follows what happens through the API's
-[events](api.md#events) rather than this log.
+[events](protocol.md#events) rather than this log.
 
 ## Stopping it
 

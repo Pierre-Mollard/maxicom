@@ -17,6 +17,11 @@ you says so in an "Upgrading" section.
   sends (`expect`), and reaches another computer's maxicom with
   `--via 'ssh bench maxicom api'`. Three demos next to it: a boot test for
   CI, a log watcher, and a U-Boot script.
+- [API protocol](https://pierre-mollard.github.io/maxicom/protocol.html): a
+  guide page specifying the whole protocol for client writers: the framing,
+  every method with its params and result, the notifications, every event
+  kind with its fields, the values, the errors and the limits. The API page
+  keeps how to use it, and points there.
 
 ### Fixed
 

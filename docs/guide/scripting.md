@@ -125,7 +125,7 @@ starts reading.
 | --- | --- |
 | `rx(since=None)` | The bytes received, in chunks: from the offset `since`, or from now |
 | `lines(since=None)` | The lines received as text, without their `\r\n` |
-| `events(kinds=None)` | The [events](api.md#events), of the kinds given or all of them |
+| `events(kinds=None)` | The [events](protocol.md#events), of the kinds given or all of them |
 
 ```python
 for event in client.events(["link-lost", "link-opened"]):

@@ -35,6 +35,7 @@
 - [Notifications](notifications.md)
 - [Command line](command-line.md)
 - [API](api.md)
+  - [API protocol](protocol.md)
   - [Scripting](scripting.md)
   - [Headless](headless.md)
 
