@@ -8,8 +8,70 @@ you says so in an "Upgrading" section.
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-11-28
+
+### Upgrading
+
+The terminal's default size mode is now `auto` (see Changed). A
+`config.toml` written before holds `dimension_mode = "grow_only"` in
+`[terminal_mode]`, and `--write-config` keeps it as your value: delete it to
+get the new default.
+
+Run [`maxicom --write-config`](https://pierre-mollard.github.io/maxicom/settings.html#updating-the-files)
+to get the new `[api]` section and `rx_bytes` in your `config.toml`.
+
 ### Added
 
+- An API: other programs drive the maxicom you see on screen, through a
+  local socket (a named pipe on Windows) that only your user can reach. They
+  send JSON-RPC 2.0 messages, run the command line's commands, read the state
+  with getters and follow events. Off by default, `[api] enabled = true` in
+  `config.toml` turns it on. The API is new: its version is 1, and a change
+  that breaks programs written for it gives the next one. See
+  [API](https://pierre-mollard.github.io/maxicom/api.html).
+- Permissions for the API: `read`, `control` and `device` in `[api]` each
+  set to `off`, `ask` or `on` what programs may do. Reaching the device is
+  `off` by default. With `ask`, a popup shows you the program and its
+  command, to allow it once, for the rest of its connection, or refuse it.
+  `disconnect-clients` drops every program connected. See
+  [Permissions](https://pierre-mollard.github.io/maxicom/api.html#permissions).
+- `maxicom cli` runs a command line in a running maxicom from another
+  terminal or a script and exits with a code that says how it went:
+  `maxicom cli detach && idf.py flash; maxicom cli attach`. `maxicom cli
+  list` shows the maxicoms running, `--instance` picks one by its process
+  id, its saved link or its address, `events` prints the events as they
+  happen and `rx` writes the bytes received, `--follow` for the new ones.
+  See [From the shell](https://pierre-mollard.github.io/maxicom/api.html#from-the-shell-maxicom-cli).
+- `maxicom api` passes a program's API messages through its stdin and
+  stdout, for a program on another computer: `ssh bench maxicom api`. maxicom
+  never opens a network port. See
+  [From another computer](https://pierre-mollard.github.io/maxicom/api.html#from-another-computer).
+- `maxicom --headless` runs with no screen and no keyboard, driven through
+  the API only, for a bench nobody sits at: notifications go to stderr, and
+  SIGTERM, SIGINT or SIGHUP stop it cleanly. See
+  [Headless](https://pierre-mollard.github.io/maxicom/headless.html).
+- A small Python client in `tools/api`, with the standard library only.
+- Getters, commands that read the state and change nothing, for scripts
+  first: `get`, `raw` and `raw-since` for the bytes received, `history`,
+  `history-since`, `partial-line` and `history-size` for line mode, `rows`,
+  `rows-since`, `screen`, `term-size` and `cursor` for terminal mode, and
+  `commands`. Bytes, lines and rows are numbered, so a script follows them
+  from where it stopped. Their answer opens in a popup. See
+  [Reading the state](https://pierre-mollard.github.io/maxicom/command-line.html#reading-the-state).
+- `wait-for <text>...` holds the rest of a command line until one of the
+  texts comes in, 10 seconds at most, and `wait-for-ms <ms> <text>...` sets
+  how long: `send 'flash\r'; wait-for OK ERROR; send 'reset\r'`.
+- `set` takes every setting's value, not only the switches:
+  `set line-wrap char`, `set size-mode fixed`, `set tx-eol lf`. The values
+  complete on the command line.
+- New commands: `attach` and `detach`, which do nothing when the link is
+  already so, `send-line <text>` with the line ending, `record-start` and
+  `record-stop` without the dialog, `resize <rows> <cols>`, `scroll-to
+  <line>`, `select <from> <to>` and `select-clear`.
+- `rx_bytes` in `config.toml` sets how many bytes received are kept, 48 MB
+  by default. They are kept in either mode: back in terminal mode, the raw
+  side panel shows what came in line mode too. It was
+  `terminal_mode.history_size` × 512 bytes.
 - Tab completion in bash, zsh, fish and PowerShell: `maxicom --completions
   <shell>` prints the script. It completes the options and their values, your
   saved links, the serial ports, your profiles and plots, and for `maxicom
@@ -42,6 +104,16 @@ you says so in an "Upgrading" section.
   there: one opening a popup or a mode (`help`, `settings`, `record`,
   `search`, copy mode...), or `mark` / `jump-mark` without their letter. It
   stops that line with an error instead of taking your keys.
+- The terminal's size mode is `auto` by default: the screen follows the
+  window, never gets smaller than `rows` x `cols` (24 x 80), and never cuts a
+  line, on the screen or in the history. The view pans to the lines wider
+  than the screen. `grow_only` stays for full-screen programs drawn without
+  the alternate screen. See
+  [Dimension mode](https://pierre-mollard.github.io/maxicom/terminal-mode.html#dimension-mode).
+- `{scroll_pos}` in the status bar is always 3 columns wide (` 5%`), so the
+  bar no longer shifts while you scroll.
+- A link can't be named `cli`, `api` or `mcp`, kept for maxicom's own
+  commands; a device file with one of these names opens as `./cli`.
 
 ## [0.1.4] - 2026-11-22
 
@@ -735,7 +807,8 @@ The first release. Everything below is described in the
   [status bar](https://pierre-mollard.github.io/maxicom/status-bar.html),
   reloaded while it runs (`Ctrl-a r`).
 
-[Unreleased]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.1...v0.1.2
