@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use super::{App, triggers::StreamMatcher};
 use crate::commands::{
+    Origin,
     jobs::Wait,
     report::{Answer, Note, Report},
     value::{Value, escaped},
@@ -20,6 +21,8 @@ pub struct TextWatch {
     command: String,
     texts: Vec<Vec<u8>>,
     matchers: Vec<StreamMatcher>,
+    /// The offset of the bytes received it searches from, before it waits (MAX-296)
+    pub since: Option<u64>,
 }
 
 impl TextWatch {
@@ -32,7 +35,21 @@ impl TextWatch {
             command,
             matchers: matchers.collect::<Option<_>>()?,
             texts,
+            since: None,
         })
+    }
+
+    /// The watch searching the bytes received from `offset` on first (MAX-296)
+    pub fn starting_at(self, offset: u64) -> Self {
+        Self {
+            since: Some(offset),
+            ..self
+        }
+    }
+
+    /// Its command as it ran, for the answer, taken
+    pub fn take_command(&mut self) -> String {
+        std::mem::take(&mut self.command)
     }
 
     /// The text that came in with these bytes: the one ending first, the first given on a tie
@@ -63,7 +80,7 @@ impl App {
             match watch.feed(chunk).map(<[u8]>::to_vec) {
                 // the watch goes: its command with the text
                 Some(text) => {
-                    came.push((id, std::mem::take(&mut watch.command), text));
+                    came.push((id, watch.take_command(), text));
                     false
                 }
                 None => true,
@@ -105,20 +122,7 @@ impl App {
             return;
         };
         let report = match text {
-            Ok((command, text)) => {
-                let came = format!("wait-for: '{}' came in", escaped(&text));
-                let mut report = Report::from(Note::info(came));
-                // the user has it in the note: an answer would open a popup
-                if !caller.origin.is_user() {
-                    let value = Value::Text(String::from_utf8_lossy(&text).into_owned());
-                    report.answer = Some(Answer {
-                        query: "wait-for",
-                        command,
-                        value,
-                    });
-                }
-                report
-            }
+            Ok((command, text)) => came_in(&caller.origin, command, &text),
             Err(failed) => Report::failed(failed),
         };
         if let Some(job) = caller.job {
@@ -126,6 +130,22 @@ impl App {
         }
         self.present(&caller, report);
     }
+}
+
+/// What a watch's text coming in reports to `origin`: a note, and for anyone but the user the
+/// text as `command`'s answer (the user has it in the note: an answer would open a popup)
+pub fn came_in(origin: &Origin, command: String, text: &[u8]) -> Report {
+    let came = format!("wait-for: '{}' came in", escaped(text));
+    let mut report = Report::from(Note::info(came));
+    if !origin.is_user() {
+        let value = Value::Text(String::from_utf8_lossy(text).into_owned());
+        report.answer = Some(Answer {
+            query: "wait-for",
+            command,
+            value,
+        });
+    }
+    report
 }
 
 fn waits_for(wait: &Wait, id: u64) -> bool {

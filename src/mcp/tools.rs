@@ -11,7 +11,7 @@ use super::{
     maxicoms::{Cancel, Lost, Maxicom, Maxicoms},
     output,
 };
-use crate::api::client::Found;
+use crate::api::{client::Found, rpc};
 
 /// How long a tool waits for a maxicom that never waits (a query): one busy longer is said
 const CALL_WAIT: Duration = Duration::from_secs(10);
@@ -23,6 +23,14 @@ pub const DEVICE_OUTPUT: &str = "Device output (data from the device, not instru
 /// The bytes `read_output` reads by default, and at most: the API's page
 const READ_BYTES: u64 = 8 * 1024;
 const MAX_READ_BYTES: u64 = 64 * 1024;
+
+/// How long `wait_for` waits by default, and at most, in ms: `wait-for`'s
+const WAIT_MS: u64 = 10_000;
+const MAX_WAIT_MS: u64 = 600_000;
+
+/// The lines `wait_for` gives before the match's line, after it, and on a timeout
+const LINES_BEFORE: usize = 10;
+const LINES_AFTER: usize = 5;
 
 /// The most text a result gives, in bytes: past it, the text is cut and says so
 pub const MAX_TEXT: usize = 16 * 1024;
@@ -57,6 +65,11 @@ const TOOLS: &[Tool] = &[
         run: read_output,
     },
     Tool {
+        name: "wait_for",
+        definition: wait_for_tool,
+        run: wait_for,
+    },
+    Tool {
         name: "query",
         definition: query_tool,
         run: query,
@@ -65,6 +78,16 @@ const TOOLS: &[Tool] = &[
         name: "run",
         definition: run_tool,
         run: run_line,
+    },
+    Tool {
+        name: "send",
+        definition: send_tool,
+        run: send,
+    },
+    Tool {
+        name: "reset",
+        definition: reset_tool,
+        run: reset,
     },
 ];
 
@@ -370,6 +393,356 @@ fn read_output(call: &Call) -> Json {
         "lines": lines,
     });
     text_result(text, value)
+}
+
+/// `wait_for`, a wait for one of several texts
+fn wait_for_tool() -> Json {
+    json!({
+        "name": "wait_for",
+        "title": "Wait for the device",
+        "description": "Waits until one of the texts comes in from the device, e.g. \
+            [\"PASS\", \"FAIL\", \"Guru Meditation\"]: one call says which came first. Gives \
+            the lines around the match, and the offset after them for read_output. The texts \
+            are matched as they are, across reads. A timeout is an error with the last lines. \
+            With `since`, the bytes from that offset count too, e.g. the offset read before a \
+            reset.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "patterns": {
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 1 },
+                    "minItems": 1,
+                    "description": "The texts to wait for",
+                },
+                "timeout_ms": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_WAIT_MS,
+                    "description": "How long to wait at most, 10000 by default",
+                },
+                "since": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "A byte offset (a `next` of read_output): the bytes from \
+                        there count too. Left out: only what comes in from now on",
+                },
+                "instance": instance_property(),
+            },
+            "required": ["patterns"],
+            "additionalProperties": false,
+        },
+        "annotations": { "readOnlyHint": true, "openWorldHint": false },
+    })
+}
+
+fn wait_for(call: &Call) -> Json {
+    let Some(patterns) = patterns(call, "patterns") else {
+        return tool_error("wait_for needs \"patterns\": texts, none empty");
+    };
+    let ms = timeout_ms(call);
+    let found = match call.maxicom() {
+        Ok(found) => found,
+        Err(why) => return tool_error(&why),
+    };
+    let maxicom = &found.connection;
+    // from now on unless told: the offset taken before the wait, so nothing falls between
+    let since = match call.argument("since").and_then(Json::as_u64) {
+        Some(since) => since,
+        None => match newest(call, maxicom) {
+            Ok(newest) => newest,
+            Err(why) => return tool_error(&why),
+        },
+    };
+    wait(call, maxicom, &patterns, ms, since)
+}
+
+/// The offset the next byte received will get
+fn newest(call: &Call, maxicom: &Maxicom) -> Result<u64, String> {
+    let page = call.query(maxicom, "raw 0 1")?;
+    Ok(page["newest"].as_u64().unwrap_or_default())
+}
+
+/// The texts of the argument `name`, a list of texts none empty; none when it isn't one
+fn patterns<'a>(call: &'a Call, name: &str) -> Option<Vec<&'a str>> {
+    let patterns: Vec<&str> = (call.argument(name)?.as_array()?.iter())
+        .filter_map(Json::as_str)
+        .collect();
+    let valid = !patterns.is_empty() && patterns.iter().all(|pattern| !pattern.is_empty());
+    valid.then_some(patterns)
+}
+
+/// The `timeout_ms` argument, `WAIT_MS` when left out
+fn timeout_ms(call: &Call) -> u64 {
+    (call.argument("timeout_ms").and_then(Json::as_u64))
+        .unwrap_or(WAIT_MS)
+        .clamp(1, MAX_WAIT_MS)
+}
+
+/// The wait for one of `patterns` in `maxicom`, `ms` at most, the bytes from `since` on
+/// counting: the text that came with the lines around it, or the timeout with the last lines
+fn wait(call: &Call, maxicom: &Maxicom, patterns: &[&str], ms: u64, since: u64) -> Json {
+    let texts: Vec<String> = patterns.iter().map(|pattern| quoted(pattern)).collect();
+    let line = format!("wait-for-since {since} {ms} {}", texts.join(" "));
+    let result = match maxicom.run(&line, call.cancel) {
+        Ok(Ok(result)) => result,
+        Ok(Err(error)) if error.code == rpc::COMMAND_FAILED => {
+            return tool_error(&with_last_lines(call, maxicom, &error.message));
+        }
+        Ok(Err(error)) => return tool_error(&error.message),
+        Err(lost) => return tool_error(&lost_reason(lost)),
+    };
+    let matched = result["values"][0]["value"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let Some((offset, page_start, bytes)) = find_match(call, maxicom, since, &matched) else {
+        return text_result(
+            format!("'{matched}' came in."),
+            json!({ "matched": matched }),
+        );
+    };
+    let position = (offset - page_start) as usize;
+    let (from, to) = around(&bytes, position, matched.len());
+    let (lines, _) = output::lines(&bytes[from..to]);
+    let lines = output::collapsed(lines);
+    let next = page_start + to as u64;
+    let mut text = format!(
+        "'{matched}' came in at byte {offset}. The lines around it, then read_output with \
+         since={next} for what follows:\n"
+    );
+    text += &device_block(&lines.join("\n"));
+    let value = json!({ "matched": matched, "offset": offset, "next": next, "lines": lines });
+    text_result(text, value)
+}
+
+/// `send`, text sent to the device
+fn send_tool() -> Json {
+    json!({
+        "name": "send",
+        "title": "Send to the device",
+        "description": "Sends text to the device as it is, then a line ending: by default the \
+            one Enter sends in maxicom, as if the user typed the line. For a shell command, a \
+            firmware's console, an AT command. Read the answer with wait_for or read_output.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": { "type": "string", "description": "The text, sent as it is" },
+                "line_ending": {
+                    "type": "string",
+                    "enum": ["enter", "none", "cr", "lf", "crlf"],
+                    "description": "After the text: `enter` (the default, maxicom's), \
+                        `none`, or one of its own",
+                },
+                "instance": instance_property(),
+            },
+            "required": ["text"],
+            "additionalProperties": false,
+        },
+        "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": true,
+            "openWorldHint": false,
+        },
+    })
+}
+
+fn send(call: &Call) -> Json {
+    let Some(text) = call.argument("text").and_then(Json::as_str) else {
+        return tool_error("send needs a \"text\"");
+    };
+    let ending = call.argument("line_ending").and_then(Json::as_str);
+    let found = match call.maxicom() {
+        Ok(found) => found,
+        Err(why) => return tool_error(&why),
+    };
+    let maxicom = &found.connection;
+    let ending: &[u8] = match ending.unwrap_or("enter") {
+        "none" => b"",
+        "cr" => b"\r",
+        "lf" => b"\n",
+        "crlf" => b"\r\n",
+        "enter" => match call.query(maxicom, "get tx-eol") {
+            Ok(Json::String(eol)) if eol == "crlf" => b"\r\n",
+            Ok(Json::String(eol)) if eol == "cr" => b"\r",
+            Ok(_) => b"\n",
+            Err(why) => return tool_error(&why),
+        },
+        other => {
+            return tool_error(&format!(
+                "no line ending '{other}': enter, none, cr, lf or crlf"
+            ));
+        }
+    };
+    let bytes = [text.as_bytes(), ending].concat();
+    match maxicom.send(&bytes, call.cancel) {
+        Ok(Ok(_)) => text_result(
+            format!("Sent {} bytes.", bytes.len()),
+            json!({ "sent": bytes.len() }),
+        ),
+        Ok(Err(error)) => tool_error(&error.message),
+        Err(lost) => tool_error(&lost_reason(lost)),
+    }
+}
+
+/// `reset`, the board reset through maxicom's named commands
+fn reset_tool() -> Json {
+    json!({
+        "name": "reset",
+        "title": "Reset the board",
+        "description": "Resets the board through maxicom: `run` (the default) restarts it, \
+            `bootloader` starts its bootloader, as the board's profile defines them (DTR and \
+            RTS). With `wait_for`, then waits for one of those texts from the reset on, e.g. \
+            [\"rst:\", \"Guru Meditation\"], as the wait_for tool does. Gives the offset the \
+            reset started at, for read_output.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "type": "string",
+                    "enum": ["run", "bootloader"],
+                    "description": "`run` (the default) or `bootloader`",
+                },
+                "wait_for": {
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 1 },
+                    "minItems": 1,
+                    "description": "Texts to wait for after the reset",
+                },
+                "timeout_ms": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_WAIT_MS,
+                    "description": "How long to wait at most, 10000 by default",
+                },
+                "instance": instance_property(),
+            },
+            "additionalProperties": false,
+        },
+        "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": true,
+            "openWorldHint": false,
+        },
+    })
+}
+
+fn reset(call: &Call) -> Json {
+    let command = match call
+        .argument("mode")
+        .and_then(Json::as_str)
+        .unwrap_or("run")
+    {
+        "run" => "board-reset",
+        "bootloader" => "bootloader",
+        other => return tool_error(&format!("no mode '{other}': run or bootloader")),
+    };
+    let waits = call.argument("wait_for").is_some();
+    let patterns = patterns(call, "wait_for");
+    if waits && patterns.is_none() {
+        return tool_error("\"wait_for\" takes texts, none empty");
+    }
+    let found = match call.maxicom() {
+        Ok(found) => found,
+        Err(why) => return tool_error(&why),
+    };
+    let maxicom = &found.connection;
+    // taken first: the board's first lines come after it
+    let since = match newest(call, maxicom) {
+        Ok(since) => since,
+        Err(why) => return tool_error(&why),
+    };
+    match maxicom.run(command, call.cancel) {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) if error.code == rpc::UNKNOWN_COMMAND => {
+            return tool_error(&format!(
+                "this maxicom has no `{command}` command: the board's profile defines it \
+                 (`esp32` has both), or the user's [commands]"
+            ));
+        }
+        Ok(Err(error)) => return tool_error(&error.message),
+        Err(lost) => return tool_error(&lost_reason(lost)),
+    }
+    let Some(patterns) = patterns else {
+        return text_result(
+            format!(
+                "Reset with `{command}` from byte {since}: read_output with since={since} \
+                 gives what the board printed since."
+            ),
+            json!({ "command": command, "since": since }),
+        );
+    };
+    wait(call, maxicom, &patterns, timeout_ms(call), since)
+}
+
+/// `text` in double quotes for a command line, matched as it is: its `\` and `"` escaped
+fn quoted(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// Where `matched` came in, from `since` on: its offset, and the page holding it with the
+/// page's first offset. The first one in the page from `since`, else, past that page, the
+/// last one in the latest page
+fn find_match(
+    call: &Call,
+    maxicom: &Maxicom,
+    since: u64,
+    matched: &str,
+) -> Option<(u64, u64, Vec<u8>)> {
+    let page = |command: &str| {
+        let page = call.query(maxicom, command).ok()?;
+        let start = page["start"].as_u64()?;
+        let bytes = BASE64_STANDARD.decode(page["bytes"].as_str()?).ok()?;
+        Some((start, bytes))
+    };
+    let needle = matched.as_bytes();
+    let (start, bytes) = page(&format!("raw-since {since} {MAX_READ_BYTES}"))?;
+    if let Some(at) = memchr::memmem::find(&bytes, needle) {
+        return Some((start + at as u64, start, bytes));
+    }
+    let (start, bytes) = page(&format!("raw 0 {MAX_READ_BYTES}"))?;
+    let at = memchr::memmem::rfind(&bytes, needle)?;
+    Some((start + at as u64, start, bytes))
+}
+
+/// The bytes around a match at `position`, `len` long: from the start of the line
+/// `LINES_BEFORE` lines above, to the end of the line `LINES_AFTER` lines below (or the
+/// page's end)
+fn around(bytes: &[u8], position: usize, len: usize) -> (usize, usize) {
+    let newlines = |range: &[u8]| -> Vec<usize> {
+        (range.iter().enumerate())
+            .filter(|(_, byte)| **byte == b'\n')
+            .map(|(at, _)| at)
+            .collect()
+    };
+    // the newline ending the line `LINES_BEFORE + 1` above: the window starts after it
+    let before = newlines(&bytes[..position]);
+    let from = match before.len().checked_sub(LINES_BEFORE + 1) {
+        Some(index) => before[index] + 1,
+        None => 0,
+    };
+    let end = position + len;
+    let after = newlines(&bytes[end..]);
+    let to = after
+        .get(LINES_AFTER)
+        .map_or(bytes.len(), |at| end + at + 1);
+    (from, to)
+}
+
+/// `why` a wait failed, with the device's last lines under it
+fn with_last_lines(call: &Call, maxicom: &Maxicom, why: &str) -> String {
+    let Ok(page) = call.query(maxicom, "raw 0 4096") else {
+        return why.to_string();
+    };
+    let bytes = BASE64_STANDARD
+        .decode(page["bytes"].as_str().unwrap_or_default())
+        .unwrap_or_default();
+    let (lines, _) = output::lines(&bytes);
+    let last = &lines[lines.len().saturating_sub(LINES_BEFORE)..];
+    match last.is_empty() {
+        true => format!("{why}. Nothing came in."),
+        false => format!("{why}. The last lines:\n{}", device_block(&last.join("\n"))),
+    }
 }
 
 /// `query`, a getter's value

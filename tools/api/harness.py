@@ -126,11 +126,12 @@ class Maxicom:
         args=(),
         config="",
         enabled=True,
+        keymap="",
     ):
         """`beside`: another Maxicom whose runtime folder this one shares, so a client finds
         both. `headless`: no pty, `--headless` given. `address` None for a link given in
         `args` (`--replay PATH`); `config` more of config.toml after `[api]`; `enabled` its
-        `[api] enabled`"""
+        `[api] enabled`; `keymap` a keymap.toml, for named commands of its own"""
         self.dir = Path(tempfile.mkdtemp(prefix="mx-", dir="/tmp"))
         self.env = dict(os.environ)
         for name, sub in [
@@ -150,6 +151,8 @@ class Maxicom:
         folder = self.dir / "config" / "maxicom"
         folder.mkdir()
         (folder / "config.toml").write_text(CONFIG.format(str(enabled).lower()) + api + config)
+        if keymap:
+            (folder / "keymap.toml").write_text(keymap)
         self.stopped = False
 
         link = ["--tcp", address.removeprefix("tcp://")] if address else []

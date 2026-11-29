@@ -111,8 +111,11 @@ fn tools_list_and_call() {
             "status",
             "get_screen",
             "read_output",
+            "wait_for",
             "query",
-            "run"
+            "run",
+            "send",
+            "reset"
         ]
         .map(|name| json!(name))
     );

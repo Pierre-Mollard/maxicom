@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use base64::prelude::*;
 use interprocess::local_socket::Stream;
 use serde_json::{Value as Json, json};
 
@@ -190,7 +191,14 @@ impl Maxicom {
         self.request("run", params, None, Some(cancel))
     }
 
-    /// A request and its reply: what `call` and `run` share. With `cancel`, the call listens
+    /// `send {bytes}`, announced: the bytes sent to the device as they are, its reply once
+    /// they are written; `cancel` stops it as it stops `run`
+    pub fn send(&self, bytes: &[u8], cancel: &Cancel) -> Result<Result<Json, RpcError>, Lost> {
+        let params = json!({ "bytes": BASE64_STANDARD.encode(bytes), "announce": true });
+        self.request("send", params, None, Some(cancel))
+    }
+
+    /// A request and its reply: what `call`, `run` and `send` share. With `cancel`, the call listens
     /// to it too while it waits
     fn request(
         &self,

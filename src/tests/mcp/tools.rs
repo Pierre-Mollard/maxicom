@@ -64,7 +64,7 @@ fn access_reads_as_a_line() {
 }
 
 /// MAX-296: every tool but `list_instances` takes `instance`; the ones that only read say
-/// so, `run` says it can change things; an unknown name is no tool.
+/// so, `run`, `send` and `reset` say they can change things; an unknown name is no tool.
 #[test]
 fn definitions() {
     for tool in super::definitions() {
@@ -75,7 +75,7 @@ fn definitions() {
             name != "list_instances",
             "{name}"
         );
-        let writes = name == "run";
+        let writes = matches!(name, "run" | "send" | "reset");
         assert_eq!(tool["annotations"]["readOnlyHint"], !writes, "{name}");
         assert_eq!(
             tool["annotations"]["destructiveHint"] == true,
@@ -85,4 +85,34 @@ fn definitions() {
     }
     let cancel = Cancel::default();
     assert!(call(&Maxicoms::default(), "nope", None, "test", &cancel).is_none());
+}
+
+/// MAX-296: a pattern goes into the command line matched as it is: the tokenizer gives back
+/// its exact bytes, backslashes and quotes included, a `;` not ending the command.
+#[test]
+fn patterns_are_quoted_literally() {
+    for pattern in [r"C:\path", r#"say "hi""#, "a; b", r"\r\n", "E ("] {
+        let line = format!("wait-for {}", quoted(pattern));
+        let words = crate::commands::tokenizer::split(&line, |_| false).unwrap();
+        assert_eq!(words.len(), 1, "{line}");
+        assert_eq!(words[0][1], pattern.as_bytes(), "{line}");
+    }
+}
+
+/// MAX-296: the lines around a match: from `LINES_BEFORE` lines above its line to
+/// `LINES_AFTER` below, or the page's edges when there are fewer.
+#[test]
+fn lines_around_a_match() {
+    let page: String = (0..30).map(|n| format!("line {n}\n")).collect();
+    let bytes = page.as_bytes();
+    let at = page.find("line 15").unwrap();
+    let (from, to) = around(bytes, at, "line 15".len());
+    let window = std::str::from_utf8(&bytes[from..to]).unwrap();
+    assert!(window.starts_with("line 5\n"), "{window}");
+    assert!(window.ends_with("line 20\n"), "{window}");
+    // near the edges: the page's start, its end
+    let at = page.find("line 2\n").unwrap();
+    assert_eq!(around(bytes, at, 6).0, 0);
+    let at = page.find("line 28").unwrap();
+    assert_eq!(around(bytes, at, 7).1, bytes.len());
 }

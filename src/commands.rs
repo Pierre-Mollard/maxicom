@@ -1302,6 +1302,32 @@ pub static COMMANDS: &[CommandSpec] = {
         )
         .repeating(),
         CommandSpec::build(
+            "wait-for-since",
+            &[
+                ArgSpec {
+                    name: "offset",
+                    kind: ArgKind::Int {
+                        min: 0,
+                        max: i64::MAX,
+                        suggestions: &[],
+                    },
+                    optional: false,
+                },
+                arg(
+                    "ms",
+                    ArgKind::Int {
+                        min: 1,
+                        max: 600_000,
+                        suggestions: &[],
+                    },
+                ),
+                arg("text", ArgKind::Bytes),
+            ],
+            build::wait_for_since,
+            "Wait for one of the texts from a byte offset on, that long at most",
+        )
+        .repeating(),
+        CommandSpec::build(
             "trigger",
             &[
                 arg("state", ArgKind::Enum(&["on", "off", "toggle", "reset"])),

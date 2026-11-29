@@ -2050,6 +2050,23 @@ impl App {
                 UpdateEffect::None
             }
             AppAction::WaitFor(mut watch) => {
+                // from an offset (MAX-296): the bytes kept since then searched first, a text
+                // found there ending the wait before it starts
+                if let Some(since) = watch.since {
+                    let (start, end) = (self.rx_bytes.start(), self.rx_bytes.end());
+                    let from = since.clamp(start, end);
+                    if since < start {
+                        let gone = format!("wait-for-since: the bytes before {from} are gone");
+                        report.notes.push(Note::info(gone));
+                    }
+                    let kept = self.rx_bytes.bytes(from..end);
+                    if let Some(text) = watch.feed(&kept).map(<[u8]>::to_vec) {
+                        let came = wait_for::came_in(origin, watch.take_command(), &text);
+                        report.notes.extend(came.notes);
+                        report.answer = came.answer;
+                        return UpdateEffect::None;
+                    }
+                }
                 // the chain waits for one of its texts, failed at its time
                 watch.id = self.next_watch;
                 self.next_watch += 1;

@@ -698,6 +698,22 @@ pub fn wait_for_ms(app: &App, args: &[ArgValue]) -> Result<Action, String> {
     watch_texts(app, command, texts, Duration::from_millis(*ms as u64))
 }
 
+/// `wait-for-since <offset> <ms> <text>...` (MAX-296): `wait-for-ms`, the bytes received from
+/// `offset` on counting too: a text that came in after a reset, before the wait started, is
+/// found
+pub fn wait_for_since(app: &App, args: &[ArgValue]) -> Result<Action, String> {
+    let [ArgValue::Int(offset), ArgValue::Int(ms), texts @ ..] = args else {
+        unreachable!("wait-for-since takes an offset, a time, then texts");
+    };
+    let command = ran("wait-for-since", args);
+    let action = watch_texts(app, command, texts, Duration::from_millis(*ms as u64))?;
+    let Action::App(AppAction::WaitFor(watch)) = action else {
+        unreachable!("watch_texts gives a watch");
+    };
+    let watch = watch.starting_at(*offset as u64);
+    Ok(Action::App(AppAction::WaitFor(Box::new(watch))))
+}
+
 /// Command `name` with `args` as it ran, as a query's answer gives it (MAX-285)
 fn ran(name: &str, args: &[ArgValue]) -> String {
     let spec = crate::commands::find_by_name(name).expect("a command of the registry");

@@ -161,3 +161,63 @@ fn a_clients_wait_for_answers_the_text() {
     };
     assert_eq!(outcome.answers, [answer]);
 }
+
+/// MAX-296: `wait-for-since` searches the bytes kept from its offset first: a text there ends
+/// the wait at once, with its answer; one cut between the kept bytes and the next read still
+/// comes in; one before the offset doesn't count.
+/// How: a client's `wait-for-since` from 0 after `rst:` came, from 0 after `rs` came then
+/// `t:` fed, and from the end after `rst:`.
+#[test]
+fn wait_for_since_searches_the_bytes_kept() {
+    use crate::{
+        app::tests::app,
+        commands::{Origin, value::Value},
+    };
+    let client = || Origin::Client {
+        conn: 1,
+        name: None,
+    };
+    let drain = |app: &mut App| {
+        while let Some((caller, action)) = app.next_command_action(Instant::now()) {
+            app.update_for(&caller, action);
+        }
+    };
+    let start = |app: &mut App, line: &str| {
+        let chain = crate::commands::parse(line).unwrap();
+        let job = app.run_for_client(client(), chain).0.unwrap();
+        drain(app);
+        drain(app);
+        job
+    };
+
+    let mut app = app();
+    app.feed_rx(b"ets Jun  8 2016\r\nrst:0x1 (POWERON)\r\n");
+    let job = start(&mut app, "wait-for-since 0 1000 rst: Guru");
+    let runs = app.finished_runs();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    let (ended, outcome) = &runs[0];
+    assert_eq!(*ended, job);
+    assert!(outcome.failure.is_none(), "{outcome:?}");
+    assert_eq!(outcome.notes, ["wait-for: 'rst:' came in"]);
+    assert_eq!(outcome.answers[0].value, Value::Text("rst:".to_string()));
+    assert_eq!(
+        outcome.answers[0].command,
+        "wait-for-since 0 1000 \"rst:\" \"Guru\""
+    );
+    assert!(app.text_watches.is_empty());
+
+    let mut app = crate::app::tests::app();
+    app.feed_rx(b"boot\r\nrs");
+    start(&mut app, "wait-for-since 0 1000 rst:");
+    assert!(app.finished_runs().is_empty());
+    app.feed_rx(b"t:0x1\r\n");
+    drain(&mut app);
+    assert_eq!(app.finished_runs().len(), 1);
+
+    let mut app = crate::app::tests::app();
+    app.feed_rx(b"rst:0x1\r\n");
+    let end = app.rx_bytes.end();
+    start(&mut app, &format!("wait-for-since {end} 1000 rst:"));
+    assert!(app.finished_runs().is_empty());
+    assert_eq!(app.text_watches.len(), 1);
+}

@@ -417,6 +417,7 @@ dtr off; rts on; rts off; mash ' ' '=> '
 ```text
 wait-for <text>...
 wait-for-ms <ms> <text>...
+wait-for-since <offset> <ms> <text>...
 ```
 
 `wait-for` holds the rest of the line until one of the texts comes in, for
@@ -431,6 +432,20 @@ send "flash\r"; wait-for OK ERROR; send "reset\r"
 A toast says which text came in. The timeout, `cancel`, a lost link or a
 replay starting drop the rest of the line. Unlike `mash`, it sends nothing:
 it only waits.
+
+`wait-for-since` also counts the bytes received from a byte offset on, the
+offsets `raw` and `raw-since` give. It searches the bytes kept since then
+first, and ends at once when a text is there; otherwise it waits as
+`wait-for-ms` does. This is for a script that resets a board, then waits for
+its boot: it reads `newest` from `raw 0 1` before the reset, so the first
+boot line can't come in between the reset and the wait.
+
+```text
+board-reset; wait-for-since 18240 5000 "rst:"
+```
+
+When the bytes from that offset are gone already, past the bytes kept, the
+search starts from the oldest one kept, and a note says so.
 
 ### Triggers
 
