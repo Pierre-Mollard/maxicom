@@ -91,3 +91,35 @@ fn rebase_and_clear() {
     marks.clear();
     assert!(marks.sorted().is_empty());
 }
+
+/// MAX-286: a mark keeps who set it: the user by default, a client once its owner is given;
+/// set again (by the user) or removed, it is the user's again; a letter with no mark has no
+/// owner to give; an evicted mark forgets its owner.
+/// How: a set by the user then given to `py`; set again; c given before being set; d a
+/// client's, then evicted.
+#[test]
+fn marks_keep_their_owner() {
+    let py = MarkOwner::Client(Some("py".to_string()));
+    let mut marks = Marks::default();
+    marks.set('a', 4);
+    assert_eq!(marks.owner('a'), &MarkOwner::User);
+    marks.set_owner('a', py.clone());
+    assert_eq!(marks.owner('a'), &py);
+    marks.set('a', 5);
+    assert_eq!(marks.owner('a'), &MarkOwner::User);
+
+    marks.set_owner('c', py.clone());
+    assert_eq!(marks.owner('c'), &MarkOwner::User);
+    assert_eq!(marks.owner('!'), &MarkOwner::User);
+
+    marks.set('d', 1);
+    marks.set_owner('d', py.clone());
+    marks.rebase_after_eviction(2);
+    assert_eq!(marks.get('d'), None);
+    assert_eq!(marks.owner('d'), &MarkOwner::User);
+
+    marks.set('e', 1);
+    marks.set_owner('e', py);
+    marks.remove('e');
+    assert_eq!(marks.owner('e'), &MarkOwner::User);
+}

@@ -8,7 +8,7 @@ use super::{
     value::Value,
 };
 use crate::{
-    app::App,
+    app::{App, marks::MarkOwner},
     configs::Mode,
     link::{LinkKind, serial::LineLevel},
     overlays::{MarkRow, SettingKey},
@@ -297,7 +297,8 @@ fn config_word(value: impl serde::Serialize) -> Value {
 
 /// `marks` (MAX-283), for a trigger, a profile or a client (the user gets the popup): each
 /// view's marks by letter, with their line (a history entry's index in line mode, a world
-/// row's in terminal mode), its time when known, and its text
+/// row's in terminal mode), its time when known, its text, and the client that set it, by
+/// its name (MAX-286)
 pub fn marks(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
     let mut view = |mode| Value::Map(app.mark_rows(mode).into_iter().map(mark).collect());
     Ok(Value::Map(vec![
@@ -312,6 +313,11 @@ fn mark(row: MarkRow) -> (String, Value) {
         entries.push(("time".to_string(), time(at)));
     }
     entries.push(("text".to_string(), Value::Text(row.text)));
+    if let MarkOwner::Client(name) = row.owner {
+        // an unnamed one as the popup calls it
+        let name = name.unwrap_or_else(|| "client".to_string());
+        entries.push(("client".to_string(), Value::Text(name)));
+    }
     (row.letter.to_string(), Value::Map(entries))
 }
 

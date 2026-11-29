@@ -9755,6 +9755,85 @@ fn mark_jump_flashes_its_line() {
     assert_ne!(bg_at(&h, content.x + 3, middle), flash_bg);
 }
 
+/// MAX-286: a mark a client adds keeps its name: its letter in the left column and on the
+/// scrollbar is in `mark_client`'s color, the flash of a jump to it on that color, the popup
+/// shows its letter in that color and the name before its text, and the `marks` value names
+/// it; the user's marks keep their colors.
+/// How: the marked lines (a and b the user's) with borders, `mark c` from client `py` on the
+/// live view (line 59), drawn; the popup; a jump to c; the value.
+#[test]
+fn a_client_mark_in_its_own_color() {
+    use crate::commands::{Origin, value::Value};
+    use crate::inputs::MarkAction;
+    let theme = ThemeConfig::default();
+    let client_fg = theme.ui.mark_client.fg;
+    let (mut h, _) = marked_lines();
+    h.app.settings_mut().ui.show_borders = true;
+    let py = Origin::Client {
+        conn: 1,
+        name: Some("py".to_string()),
+    };
+    let add = Action::App(AppAction::Mark(MarkAction::Add(Some('c'))));
+    let (_, report) = h.app.update_from(&py, add);
+    assert_eq!(
+        report.notes,
+        [crate::commands::report::Note::info("mark c")]
+    );
+    assert_eq!(h.app.line_mode.marks().get('c'), Some(59));
+    let rows = h.draw();
+    let buffer = h.terminal.backend().buffer().clone();
+    let y = rows.iter().position(|row| row.contains("line 59")).unwrap() as u16;
+    // the left column: the prefix's, before the text
+    let x = rows[y as usize].chars().position(|c| c == 'c').unwrap() as u16;
+    assert!(rows[y as usize].starts_with("│c line 59"), "{rows:#?}");
+    assert_eq!(buffer[(x, y)].style().fg, client_fg);
+
+    let area = h.app.frame_map().scrollbar.unwrap().area;
+    let ticks: Vec<_> = (area.top()..area.bottom())
+        .map(|y| &buffer[(area.x, y)])
+        .filter(|cell| ["a", "b", "c"].contains(&cell.symbol()))
+        .map(|cell| (cell.symbol().to_string(), cell.style().fg))
+        .collect();
+    assert_eq!(
+        ticks,
+        [
+            ("a".to_string(), theme.ui.scrollbar_mark.fg),
+            ("b".to_string(), theme.ui.scrollbar_mark.fg),
+            ("c".to_string(), client_fg),
+        ]
+    );
+
+    h.app.update(KeyBindingAction::Marks.to_action(&h.app));
+    let rows = h.draw();
+    assert!(has(&rows, "py: line 59"), "{rows:#?}");
+    let (x, y) = cell_of(&rows, "py: line 59");
+    let letter = &h.terminal.backend().buffer()[(x - 13, y)];
+    assert_eq!(letter.symbol(), "c", "{rows:#?}");
+    assert_eq!(letter.style().fg, client_fg);
+    h.app.update(Action::App(AppAction::CloseOverlay));
+
+    h.app
+        .update(Action::App(AppAction::Mark(MarkAction::Jump('c'))));
+    let rows = h.draw();
+    let y = rows.iter().position(|row| row.contains("line 59")).unwrap() as u16;
+    let content = h.app.frame_areas().content;
+    let bg = h.terminal.backend().buffer()[(content.x + 3, y)].style().bg;
+    assert_eq!(bg, client_fg);
+
+    let Ok(Value::Map(views)) = crate::commands::query::marks(&mut h.app, &[]) else {
+        panic!("marks is a map");
+    };
+    let Value::Map(line) = &views[0].1 else {
+        panic!("the line view is a map");
+    };
+    let fields = |letter: &str| match &line.iter().find(|(l, _)| l == letter).unwrap().1 {
+        Value::Map(fields) => fields.clone(),
+        _ => panic!("a mark is a map"),
+    };
+    assert!(fields("c").contains(&("client".to_string(), Value::text("py"))));
+    assert!(!fields("a").iter().any(|(name, _)| name == "client"));
+}
+
 /// MAX-219: `scroll-to` centers the view on a line by its number, `history-since`'s in line
 /// mode and `rows-since`'s in terminal mode, as a mark jump does; a number not kept is
 /// refused, the view left where it was.

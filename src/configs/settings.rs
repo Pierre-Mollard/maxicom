@@ -961,9 +961,9 @@ impl Default for StatusBarConfig {
                 "[ |](term?muted:hide prio=4)",
                 "[ {cursor_keys}](term?muted:hide prio=4)",
             ]),
-            // the states to know about (MAX-274): what runs and needs a hand (a recording, a
-            // mash, a replay and the way back live) is at the right part's end, which a narrow
-            // bar keeps longest
+            // the states to know about (MAX-274): what runs and needs a hand (the API clients, a
+            // recording, a mash, a replay and the way back live) is at the right part's end,
+            // which a narrow bar keeps longest
             center: block_lines(&[
                 "[◎ {trigger_count}](armed?primary:hide)",
                 "[ ](armed?muted:hide)",
@@ -986,7 +986,9 @@ impl Default for StatusBarConfig {
                 "[TX: {tx_bytes:4h}](muted prio=3)",
                 "[ | ](muted prio=4)",
                 "[{time}](secondary prio=4) ",
-                "[| ](rec?muted:mashing?muted:replaying?muted:has_scroll?muted:hide prio=3)",
+                "[| ](clients?muted:rec?muted:mashing?muted:replaying?muted:has_scroll?muted:hide prio=3)",
+                "[API {clients}](clients?(client_busy?(fg=secondary bold):client_reading?(fg=secondary bold):secondary):hide prio=1)",
+                "[ ](clients?muted:hide prio=1)",
                 "[● REC](rec?(fg=warn bold):hide click=record prio=1)",
                 "[ ](rec?muted:hide prio=1)",
                 "[⟳ mash](mashing?(fg=secondary bold):hide click=cancel prio=1)",

@@ -1,5 +1,6 @@
 use std::{
-    collections::{HashMap, VecDeque},
+    borrow::Cow,
+    collections::{BTreeMap, HashMap, VecDeque},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -78,6 +79,7 @@ enum ShellHint {
 const FOCUS_CLICK: Duration = Duration::from_millis(200);
 
 pub mod capture;
+pub mod clients;
 pub mod data_processing;
 pub mod device;
 pub mod jobs;
@@ -177,7 +179,7 @@ pub struct App {
     /// An add or jump mark key waits for its letter (MAX-164)
     pending_mark: Option<PendingMark>,
     /// The line a mark jump landed on, in its mode's view, flashed until then (MAX-164)
-    mark_flash: Option<(Mode, usize, Instant)>,
+    mark_flash: Option<(Mode, usize, char, Instant)>,
     overlay: Option<Overlay>,
     pub notifications: NotificationManager,
     /// Every event emitted, for the API's subscribers (MAX-284)
@@ -217,6 +219,10 @@ pub struct App {
     /// What the user let a client do without asking again, by its connection, until it
     /// closes (MAX-287)
     allowed_always: Vec<(u64, Access)>,
+    /// The API's clients connected, by connection (MAX-286)
+    pub clients: BTreeMap<u64, clients::Client>,
+    /// The clients' count, `client_busy` and `client_reading` at the last tick (MAX-286)
+    client_signals: (usize, bool, bool),
     /// The command lines that ran, the oldest first (MAX-12)
     command_history: VecDeque<String>,
     /// The searches Enter ran, oldest first, for Up / Down in the bar (MAX-218)
@@ -422,6 +428,8 @@ impl App {
             runs: HashMap::new(),
             finished: Vec::new(),
             allowed_always: Vec::new(),
+            clients: BTreeMap::new(),
+            client_signals: (0, false, false),
             command_history: VecDeque::new(),
             search_history: VecDeque::new(),
             rx_bytes,
@@ -1104,7 +1112,7 @@ impl App {
                         OverlayResponse::JumpMark(letter) => {
                             report
                                 .notes
-                                .extend(self.update_mark(MarkAction::Jump(letter)));
+                                .extend(self.update_mark(MarkAction::Jump(letter), origin));
                             UpdateEffect::None
                         }
                         OverlayResponse::ClosePanel(panel) => {
@@ -1113,10 +1121,11 @@ impl App {
                         }
                         // the menu's "Add mark": on the line clicked, else where a mark goes
                         OverlayResponse::AddMark(line) => {
-                            let note = self.update_mark(match line {
+                            let action = match line {
                                 Some(line) => MarkAction::AddAt(line),
                                 None => MarkAction::Add(None),
-                            });
+                            };
+                            let note = self.update_mark(action, origin);
                             report.notes.extend(note);
                             UpdateEffect::None
                         }
@@ -1124,7 +1133,7 @@ impl App {
                             self.overlay = Some(overlay);
                             report
                                 .notes
-                                .extend(self.update_mark(MarkAction::Delete(letter)));
+                                .extend(self.update_mark(MarkAction::Delete(letter), origin));
                             UpdateEffect::None
                         }
                         OverlayResponse::ToggleTrigger(name) => {
@@ -1605,8 +1614,8 @@ impl App {
         if new.peek().is_none() {
             return;
         }
-        let shown =
-            (self.notifications.active_toasts().iter()).any(|toast| toast.key == Some("unhandled"));
+        let shown = (self.notifications.active_toasts().iter())
+            .any(|toast| toast.key.as_deref() == Some("unhandled"));
         if !shown {
             self.unhandled.clear();
         }
@@ -1715,7 +1724,9 @@ impl App {
         let busy = self.busy().is_some();
         // a flash is redrawn until it's over, the last frame without it
         let flashing = self.terminal_mode.has_pending_flash() || self.mark_flash.is_some();
-        toasts_expired || flashing || drag_scrolled || tested || loaded || busy
+        // a client come or gone, starting or ending to act or read (MAX-286)
+        let clients = self.client_signals_turned();
+        toasts_expired || flashing || drag_scrolled || tested || loaded || busy || clients
     }
 
     /// Work left for the next frames, with since when, for the busy indicator: for now the line
@@ -2248,7 +2259,7 @@ impl App {
                 UpdateEffect::None
             }
             AppAction::Mark(action) => {
-                report.notes.extend(self.update_mark(action));
+                report.notes.extend(self.update_mark(action, origin));
                 UpdateEffect::None
             }
             AppAction::PasteBuffer => {
@@ -3186,8 +3197,9 @@ impl App {
         self.pending_mark
     }
 
-    /// The marks of the current mode's view (MAX-164); a toast says what happened
-    fn update_mark(&mut self, action: MarkAction) -> Option<Note> {
+    /// The marks of the current mode's view (MAX-164); a toast says what happened. A mark a
+    /// client adds keeps its name (MAX-286)
+    fn update_mark(&mut self, action: MarkAction, origin: &Origin) -> Option<Note> {
         self.pending_mark = None;
         let mode = self.settings.mode;
         match action {
@@ -3216,6 +3228,15 @@ impl App {
                     (Mode::Line, _) => self.line_mode.add_mark(letter),
                     (Mode::Terminal, _) => self.terminal_mode.add_mark(letter),
                 };
+                if added.is_some()
+                    && let Origin::Client { name, .. } = origin
+                {
+                    let owner = marks::MarkOwner::Client(name.clone());
+                    match mode {
+                        Mode::Line => self.line_mode.marks_mut().set_owner(letter, owner),
+                        Mode::Terminal => self.terminal_mode.marks_mut().set_owner(letter, owner),
+                    }
+                }
                 Some(match added {
                     Some(_) => Note::info(format!("mark {letter}")),
                     None => Note::warn("no line to mark yet"),
@@ -3228,7 +3249,7 @@ impl App {
                 };
                 match jumped {
                     Some(line) => {
-                        self.flash_mark(line);
+                        self.flash_mark(letter, line);
                         None
                     }
                     None => Some(Note::warn(format!("mark {letter} is not set"))),
@@ -3249,9 +3270,9 @@ impl App {
                     Mode::Line => self.line_mode.jump_to_adjacent_mark(forward),
                     Mode::Terminal => self.terminal_mode.jump_to_adjacent_mark(forward),
                 };
-                match jumped.and_then(|letter| self.marks().get(letter)) {
-                    Some(line) => {
-                        self.flash_mark(line);
+                match jumped.and_then(|letter| Some((letter, self.marks().get(letter)?))) {
+                    Some((letter, line)) => {
+                        self.flash_mark(letter, line);
                         None
                     }
                     None => Some(Note::info(if forward {
@@ -3264,22 +3285,24 @@ impl App {
         }
     }
 
-    /// The line a jump landed on flashes, unless `[ui.marks] flash` is off (MAX-164)
-    fn flash_mark(&mut self, line: usize) {
+    /// The line a jump to mark `letter` landed on flashes, unless `[ui.marks] flash` is off
+    /// (MAX-164)
+    fn flash_mark(&mut self, letter: char, line: usize) {
         if self.settings.ui.marks.flash {
             let until = Instant::now() + MARK_FLASH;
-            self.mark_flash = Some((self.settings.mode, line, until));
+            self.mark_flash = Some((self.settings.mode, line, letter, until));
         }
     }
 
-    /// The line flashing in `mode`'s view after a mark jump, forgotten once its time is up
-    pub fn mark_flash(&mut self, mode: Mode) -> Option<usize> {
-        let (flash_mode, line, until) = self.mark_flash?;
+    /// The line flashing in `mode`'s view after a mark jump, with the mark's letter for its
+    /// color (MAX-286), forgotten once its time is up
+    pub fn mark_flash(&mut self, mode: Mode) -> Option<(usize, char)> {
+        let (flash_mode, line, letter, until) = self.mark_flash?;
         if Instant::now() >= until {
             self.mark_flash = None;
             return None;
         }
-        (flash_mode == mode).then_some(line)
+        (flash_mode == mode).then_some((line, letter))
     }
 
     /// The session backup runs, what the optional `session` status bar condition shows
@@ -3439,7 +3462,12 @@ impl App {
 
     /// A toast in the box of `key`: it takes the place of the box's last message, its time
     /// renewed, so what follows on from it, or is cycled through, shows in one box (MAX-234)
-    fn notify_keyed(&mut self, key: &'static str, level: ToastLevel, msg: impl Into<String>) {
+    fn notify_keyed(
+        &mut self,
+        key: impl Into<Cow<'static, str>>,
+        level: ToastLevel,
+        msg: impl Into<String>,
+    ) {
         let msg = msg.into();
         let duration = toast_duration(level, &msg);
         let line = (self.notifications.push_keyed(key, msg, level, duration)).map(Notice::line);

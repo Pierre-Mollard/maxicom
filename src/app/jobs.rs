@@ -220,7 +220,7 @@ impl App {
     /// refused, one whose job is gone (cancelled, failed) dropped; the first one shown when no
     /// other popup is open, so it never takes the keys of one the user is in, but in place of
     /// the link's popup, which is back once no ask is left (MAX-285)
-    fn sync_asks(&mut self, now: Instant) {
+    pub fn sync_asks(&mut self, now: Instant) {
         while let Some(at) = self.asks.iter().position(|ask| now >= ask.until) {
             if let Some(ask) = self.asks.remove(at) {
                 self.refuse_ask(ask, "no answer from the user");
@@ -408,14 +408,6 @@ impl App {
         }
         self.sync_asks(Instant::now());
         Ok(Report::from(Note::warn(format!("Cancelled job {job}"))))
-    }
-
-    /// A client's connection closed (MAX-284): its jobs cancelled, the mash one of them waited
-    /// for stopped, its asks gone with them, and what the user let it do always forgotten
-    pub fn client_gone(&mut self, conn: u64) {
-        let _ = self.cancel(&Origin::Client { conn, name: None });
-        self.allowed_always.retain(|(of, _)| *of != conn);
-        self.sync_asks(Instant::now());
     }
 
     /// The clients' jobs that ended since the last call, each with what it did (MAX-284)

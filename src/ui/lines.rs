@@ -33,8 +33,8 @@ use crate::{
     ui::{
         PostRenderEffect,
         common::{
-            apply_selection_to_spans, border_style_for, draw_scrollbar_marks, ghost_over,
-            highlight_spans, prompt_view, render_search_bar,
+            apply_selection_to_spans, border_style_for, draw_scrollbar_marks, flash_style,
+            ghost_over, highlight_spans, mark_style, prompt_view, render_search_bar,
         },
         data_display::format_entry_content,
         layout::{
@@ -901,11 +901,14 @@ pub fn render_monitor(
         theme,
     );
     // the line a mark jump landed on, flashed for a moment (MAX-164)
-    if let Some(local) = (app.mark_flash(Mode::Line)).and_then(|line| line.checked_sub(start_idx)) {
+    if let Some((line, letter)) = app.mark_flash(Mode::Line)
+        && let Some(local) = line.checked_sub(start_idx)
+    {
+        let style = flash_style(app.line_mode.marks().owner(letter), theme);
         let buf = frame.buffer_mut();
         for (mark, row) in marks.iter().zip(content_area.rows()) {
             if mark.entry() == Some(local) {
-                buf.set_style(row, *theme.ui.flash);
+                buf.set_style(row, style);
             }
         }
     }
@@ -1016,7 +1019,8 @@ pub fn render_monitor(
             frame.render_stateful_widget(scrollbar, sb_area, &mut scrollbar_state);
             if app.settings().ui.marks.scrollbar {
                 let buf = frame.buffer_mut();
-                draw_scrollbar_marks(buf, sb_area, &mark_rows, total_rows, theme);
+                let owners = app.line_mode.marks();
+                draw_scrollbar_marks(buf, sb_area, &mark_rows, owners, total_rows, theme);
             }
             // for the mouse (MAX-142)
             app.frame_map_mut().scrollbar = Some(ScrollbarMap {
@@ -1264,7 +1268,7 @@ fn draw_row_marks(
         {
             buf[(x, row.y)]
                 .set_symbol(letter.encode_utf8(&mut [0; 4]))
-                .set_style(*theme.ui.mark);
+                .set_style(mark_style(line_marks.owner(letter), theme));
         }
     }
 }

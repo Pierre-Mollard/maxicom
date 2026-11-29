@@ -9,7 +9,7 @@ use ratatui::{
 use unicode_width::UnicodeWidthStr;
 
 use crate::{
-    app::App,
+    app::{App, marks::MarkOwner},
     clock, commands,
     configs::{
         KeyBindingAction, KeyPattern, LineDisplayMode, ThemeConfig,
@@ -28,8 +28,9 @@ const TEXT_WIDTH: usize = 60;
 /// What a mark without a time shows in its place
 const NO_TIME: &str = "--:--:--";
 
-/// The marks popup (MAX-164): one row per mark, its letter, its line's time and text, the
-/// selected one reversed, the buttons in the bottom border. As wide as its longest row, the
+/// The marks popup (MAX-164): one row per mark, its letter, its line's time and text, a
+/// client's mark its letter in `mark_client` and the client's name before the text (MAX-286),
+/// the selected one reversed, the buttons in the bottom border. As wide as its longest row, the
 /// screen's size at most
 pub fn render_marks_popup(
     app: &App,
@@ -68,8 +69,20 @@ pub fn render_marks_popup(
 
     let empty = empty_text(app);
     // each row's text as Pretty shows it: in its colors, the other escape sequences left out
+    let client = theme.ui.mark_client.remove_modifier(Modifier::BOLD);
     let texts: Vec<Vec<Span>> = (browser.rows.iter())
-        .map(|row| format_line_content(&row.text, LineDisplayMode::Pretty, theme))
+        .map(|row| {
+            let text = format_line_content(&row.text, LineDisplayMode::Pretty, theme);
+            match &row.owner {
+                MarkOwner::User => text,
+                MarkOwner::Client(name) => {
+                    let name = name.as_deref().unwrap_or("client");
+                    let mut spans = vec![Span::styled(format!("{name}: "), client)];
+                    spans.extend(text);
+                    spans
+                }
+            }
+        })
         .collect();
     let text_width = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
     let row_width = |text: usize| 1 + 2 + NO_TIME.len() + 2 + text.min(TEXT_WIDTH);
@@ -119,9 +132,11 @@ pub fn render_marks_popup(
             // the line's own colors over the popup's, the selection reversed over them
             let text = cut_spans(text, text_room.min(TEXT_WIDTH));
             let pad = (inner.width as usize).saturating_sub(row_width(0) + text_width(&text));
-            let letter_style = base
-                .fg(theme.palette.secondary)
-                .add_modifier(Modifier::BOLD);
+            let letter_style = match row.owner {
+                MarkOwner::User => base.fg(theme.palette.secondary),
+                MarkOwner::Client(_) => base.patch(*theme.ui.mark_client),
+            }
+            .add_modifier(Modifier::BOLD);
             let mut spans = vec![
                 Span::styled(row.letter.to_string(), letter_style),
                 Span::styled("  ", base),

@@ -542,6 +542,7 @@ impl Runtime {
                 // the clients dropped, the server still listening (MAX-287)
                 UpdateEffect::DisconnectClients => {
                     let count = (self.api_server.as_mut()).map_or(0, api::Server::disconnect_all);
+                    app.clients_dropped();
                     let note = match count {
                         1 => "Disconnected 1 API client".to_string(),
                         n => format!("Disconnected {n} API clients"),

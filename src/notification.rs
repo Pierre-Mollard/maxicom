@@ -1,6 +1,9 @@
 use jiff::Timestamp;
 use ratatui::style::Color;
-use std::time::{Duration, Instant};
+use std::{
+    borrow::Cow,
+    time::{Duration, Instant},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastLevel {
@@ -62,8 +65,9 @@ pub struct Toast {
     /// Its own number, so a click dismisses the toast drawn there even if others expired
     /// since (MAX-197)
     pub id: u64,
-    /// The activity whose toasts follow each other in this one (MAX-228)
-    pub key: Option<&'static str>,
+    /// The activity whose toasts follow each other in this one (MAX-228), or the client's
+    /// (MAX-286)
+    pub key: Option<Cow<'static, str>>,
     pub message: String,
     pub level: ToastLevel,
     /// How long it stays once shown
@@ -153,12 +157,13 @@ impl NotificationManager {
     /// if any: none for the same message counted again (MAX-276)
     pub fn push_keyed(
         &mut self,
-        key: &'static str,
+        key: impl Into<Cow<'static, str>>,
         message: impl Into<String>,
         level: ToastLevel,
         duration: Duration,
     ) -> Option<&Notice> {
-        match self.toasts.iter_mut().find(|toast| toast.key == Some(key)) {
+        let key = key.into();
+        match (self.toasts.iter_mut()).find(|toast| toast.key.as_ref() == Some(&key)) {
             // same place and id: a click on it still finds it
             Some(toast) => {
                 let message = message.into();
@@ -207,6 +212,12 @@ impl NotificationManager {
         self.history.last().filter(|_| added)
     }
 
+    /// Whether the box of `key` shows `message` (MAX-286)
+    pub fn shows(&self, key: &str, message: &str) -> bool {
+        (self.toasts.iter())
+            .any(|toast| toast.key.as_deref() == Some(key) && toast.message == message)
+    }
+
     /// What the toasts said, oldest first (MAX-276)
     pub fn history(&self) -> &[Notice] {
         &self.history
@@ -214,7 +225,7 @@ impl NotificationManager {
 
     fn push_toast(
         &mut self,
-        key: Option<&'static str>,
+        key: Option<Cow<'static, str>>,
         message: String,
         level: ToastLevel,
         duration: Duration,

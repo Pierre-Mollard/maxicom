@@ -289,6 +289,11 @@ impl LineMode {
         &self.marks
     }
 
+    /// For a client's mark to keep its owner (MAX-286)
+    pub fn marks_mut(&mut self) -> &mut Marks {
+        &mut self.marks
+    }
+
     /// Puts mark `letter` on the copy cursor's entry in copy mode, on the last one from the
     /// live view (what just arrived), else on the view's middle one (what is looked at);
     /// returns that entry, none when there is no line or the letter isn't `a`..`z` (MAX-164)
@@ -346,6 +351,7 @@ impl LineMode {
                 line,
                 time: entry.timestamp,
                 text: entry.text.trim_end_matches(['\r', '\n']).to_string(),
+                owner: self.marks.owner(letter).clone(),
             })
         })
         .collect()

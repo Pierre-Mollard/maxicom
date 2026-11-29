@@ -42,7 +42,9 @@ landed.
 ## The marks popup
 
 The popup lists the marks in history order, one row each: the letter, the
-time the line came in, and the line in its colors.
+time the line came in, and the line in its colors. A mark set by a program
+through the [API](api.md) has its letter in another color and the
+program's name before the line: `c  10:42:17  py: login:`.
 
 On top of the [popup keys](popups.md):
 
@@ -75,9 +77,14 @@ The scrollbar shows each mark's letter at its place in the whole history,
 so marks far up or down are easy to find. On the thumb, the letter takes
 the thumb's color behind it.
 
+A mark set by an [API](api.md) client, a script or an agent, shows in
+`mark_client`'s color instead (magenta), its letter, its tick on the
+scrollbar and the flash of a jump to it, so you can tell its marks from
+yours. A mark you set again on the same letter is yours.
+
 Each part can be turned off in [`[ui.marks]`](settings.md#uimarks), and
 their colors are in the theme's [`[ui]`](theme.md#ui): `mark`,
-`scrollbar_mark` and `flash`.
+`scrollbar_mark`, `mark_client` and `flash`.
 
 ## When marks go
 

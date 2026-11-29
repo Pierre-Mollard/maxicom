@@ -161,6 +161,8 @@ pub struct UiStyles {
     /// A mark's letter in the history's left column, and on the scrollbar (MAX-164)
     pub mark: ConfigStyle,
     pub scrollbar_mark: ConfigStyle,
+    /// A client's mark's letter (MAX-286); its color for its scrollbar tick and its flash
+    pub mark_client: ConfigStyle,
 }
 
 impl UiStyles {
@@ -230,6 +232,11 @@ impl Default for UiStyles {
                     .add_modifier(Modifier::BOLD),
             ),
             scrollbar_mark: ConfigStyle::from_fg(Color::Yellow),
+            mark_client: ConfigStyle::new(
+                Style::default()
+                    .fg(Color::Magenta)
+                    .add_modifier(Modifier::BOLD),
+            ),
         }
     }
 }

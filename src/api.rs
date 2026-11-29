@@ -352,6 +352,8 @@ pub struct Server {
     /// The `run`s waiting for their job to end: the connection and the request's id
     /// (MAX-284)
     runs: HashMap<JobId, (u64, Json)>,
+    /// The connections opened since the loop's last pass, for the app to know (MAX-286)
+    opened: Vec<u64>,
     /// The connections closed since the loop's last pass, for their jobs to be cancelled
     /// (MAX-284)
     closed: Vec<u64>,
@@ -528,6 +530,7 @@ impl Server {
             published: None,
             names: HashMap::new(),
             runs: HashMap::new(),
+            opened: Vec::new(),
             closed: Vec::new(),
         })
     }
@@ -545,6 +548,7 @@ impl Server {
             match message {
                 Message::Opened(conn, replies) => {
                     self.replies.insert(conn, replies);
+                    self.opened.push(conn);
                 }
                 Message::Request(conn, request) => requests.push((conn, request)),
                 Message::Closed(conn) => {
@@ -597,9 +601,9 @@ impl Server {
         let told = *self.published.get_or_insert(now);
         let published = told.event;
         let requests = self.requests();
-        // a client gone: its jobs with it (MAX-284)
-        for conn in std::mem::take(&mut self.closed) {
-            app.client_gone(conn);
+        // the app knows its clients (MAX-286)
+        for conn in std::mem::take(&mut self.opened) {
+            app.client_connected(conn);
         }
         // reading turned off (a reload): no one is told anything more
         if app.settings().api.read == ReadLevel::Off {
@@ -610,7 +614,10 @@ impl Server {
             let refused = refusal(app, &request.method);
             let reply = match (refused, request.method.as_str()) {
                 (Some(error), _) => (request.id.as_ref()).map(|id| rpc::reply(id, Err(error))),
-                (None, "subscribe") => self.subscribe(conn, app, published, &request),
+                (None, "subscribe") => {
+                    app.client_read(conn);
+                    self.subscribe(conn, app, published, &request)
+                }
                 (None, "unsubscribe") => self.unsubscribe(conn, &request),
                 (None, "run") => self.run(conn, app, &request),
                 (None, "send") => self.send(conn, app, &request),
@@ -621,6 +628,10 @@ impl Server {
                         && let Ok(Some(name)) = text_param(request.params.as_ref(), "client", false)
                     {
                         self.names.insert(conn, name.to_string());
+                        app.client_named(conn, name);
+                    }
+                    if method == "query" {
+                        app.client_read(conn);
                     }
                     reply
                 }
@@ -628,6 +639,10 @@ impl Server {
             if let Some(reply) = reply {
                 self.reply(conn, reply);
             }
+        }
+        // a client gone: its jobs with it (MAX-284), those its last requests started too
+        for conn in std::mem::take(&mut self.closed) {
+            app.client_gone(conn);
         }
         for (job, outcome) in app.finished_runs() {
             if let Some((conn, id)) = self.runs.remove(&job) {
@@ -727,6 +742,8 @@ impl Server {
             conn,
             name: self.names.get(&conn).cloned(),
         };
+        let line: Vec<String> = invocations.iter().map(Invocation::text).collect();
+        app.client_ran(conn, line.join("; "));
         match app.run_for_client(origin, invocations) {
             (Some(job), _) => {
                 if let Some(id) = &request.id {

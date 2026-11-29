@@ -202,7 +202,9 @@ fn command_line_cancel() {
     // the transfer in its own box, "Cancelled" (MAX-228), the commands apart
     assert_eq!(last_toast(&app), "Dropped 2 waiting commands");
     let toasts = app.notifications.active_toasts();
-    let transfer = toasts.iter().find(|toast| toast.key == Some("transfer"));
+    let transfer = toasts
+        .iter()
+        .find(|toast| toast.key.as_deref() == Some("transfer"));
     let transfer = transfer.map(|toast| toast.message.as_str());
     assert_eq!(transfer, Some("Cancelled: fw.bin at 0%"));
     assert!(app.transfer().is_none());

@@ -836,6 +836,51 @@ mod socket {
         }
     }
 
+    /// MAX-286 (step 1): the app knows the server's clients: one opened, named by `hello`,
+    /// its last command (a `run`'s line as its commands read) and its last read (a `query`),
+    /// gone when it closes. A client that sends a `run` and closes before the loop's pass
+    /// takes the job it started with it.
+    /// How: a client's `hello`, `query`, `run` then close; another's `run` in a long `sleep`
+    /// sent and closed before a pass.
+    #[test]
+    fn the_app_knows_the_clients() {
+        let mut server = TestServer::start("clients");
+        let mut app = crate::app::tests::app();
+        let instance = Instance::now();
+        let mut client = Client::connect(&server);
+        client.send(r#"{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"py"}}"#);
+        client.send(r#"{"jsonrpc":"2.0","id":2,"method":"query","params":{"command":"status"}}"#);
+        serve_requests(&mut server, &mut app, 2);
+        client.reply();
+        client.reply();
+        let (_, known) = app.clients.iter().next().expect("a client");
+        assert_eq!(known.name.as_deref(), Some("py"));
+        assert!(known.last_read.is_some());
+        client.send(r#"{"jsonrpc":"2.0","id":3,"method":"run","params":{"command":"get  mode"}}"#);
+        serve_until_reply(&mut server, &mut app, &mut client);
+        let (_, known) = app.clients.iter().next().expect("a client");
+        assert_eq!(known.last_command.as_ref().unwrap().0, "get mode");
+        drop(client);
+        let start = Instant::now();
+        while !app.clients.is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(5), "the client stays");
+            server.serve(&mut app, &instance);
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        let quick = Client::connect(&server);
+        quick.send(r#"{"jsonrpc":"2.0","id":4,"method":"run","params":{"command":"sleep 60000"}}"#);
+        drop(quick);
+        thread::sleep(Duration::from_millis(100));
+        server.serve(&mut app, &instance);
+        assert!(app.clients.is_empty());
+        assert_eq!(
+            app.jobs().running().count(),
+            0,
+            "the job outlived its client"
+        );
+    }
+
     /// MAX-296: a `run` or a `send` with `announce` gets a `job` notification with its id
     /// and its job's number as soon as it is queued, before its reply, so one job of several
     /// on a connection can be cancelled alone; `announce` that isn't a boolean is refused.

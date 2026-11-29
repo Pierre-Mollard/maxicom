@@ -1094,7 +1094,9 @@ fn command_line_send_file() {
     // the transfer's toasts follow each other in one box, above the refusal (MAX-228)
     let transfer_toast = |app: &App| -> String {
         let toasts = app.notifications.active_toasts();
-        let toast = toasts.iter().find(|toast| toast.key == Some("transfer"));
+        let toast = toasts
+            .iter()
+            .find(|toast| toast.key.as_deref() == Some("transfer"));
         toast.map(|toast| toast.message.clone()).unwrap_or_default()
     };
     assert!(
@@ -2768,11 +2770,16 @@ fn mark_commands() {
 #[test]
 fn mark_flash_ends() {
     let mut app = app();
-    app.mark_flash = Some((Mode::Line, 3, Instant::now() + MARK_FLASH));
+    app.mark_flash = Some((Mode::Line, 3, 'a', Instant::now() + MARK_FLASH));
     assert_eq!(app.mark_flash(Mode::Terminal), None);
-    assert_eq!(app.mark_flash(Mode::Line), Some(3));
+    assert_eq!(app.mark_flash(Mode::Line), Some((3, 'a')));
 
-    app.mark_flash = Some((Mode::Line, 3, Instant::now() - Duration::from_millis(1)));
+    app.mark_flash = Some((
+        Mode::Line,
+        3,
+        'a',
+        Instant::now() - Duration::from_millis(1),
+    ));
     assert_eq!(app.mark_flash(Mode::Line), None);
     assert!(app.mark_flash.is_none());
     assert!(!app.tick());
@@ -2919,7 +2926,9 @@ fn download_summary() {
     };
     let transfer_toast = |app: &App| {
         let toasts = app.notifications.active_toasts();
-        let toast = toasts.iter().find(|toast| toast.key == Some("transfer"));
+        let toast = toasts
+            .iter()
+            .find(|toast| toast.key.as_deref() == Some("transfer"));
         toast.map(|toast| toast.message.clone()).unwrap_or_default()
     };
     app.transfer_step(b"", now);
@@ -2954,7 +2963,9 @@ fn cancel_texts() {
     let now = Instant::now();
     let transfer_toast = |app: &App| {
         let toasts = app.notifications.active_toasts();
-        let toast = toasts.iter().find(|toast| toast.key == Some("transfer"));
+        let toast = toasts
+            .iter()
+            .find(|toast| toast.key.as_deref() == Some("transfer"));
         toast.map(|toast| toast.message.clone()).unwrap_or_default()
     };
     let start = |app: &mut App| {
@@ -3179,7 +3190,7 @@ fn shell_signal_seen_in_line_mode() {
 fn shell_hints(app: &App) -> Vec<String> {
     let toasts = app.notifications.active_toasts().iter();
     toasts
-        .filter(|toast| toast.key == Some("shell"))
+        .filter(|toast| toast.key.as_deref() == Some("shell"))
         .map(|toast| toast.message.clone())
         .collect()
 }
@@ -3407,7 +3418,11 @@ fn shown_after(app: &mut App, line: &str) -> String {
     }
     for toast in app.notifications.active_toasts() {
         let level = format!("{:?}", toast.level).to_lowercase();
-        let slot = toast.key.map(|key| format!(" [{key}]")).unwrap_or_default();
+        let slot = toast
+            .key
+            .as_ref()
+            .map(|key| format!(" [{key}]"))
+            .unwrap_or_default();
         shown.push(format!("{level}{slot} {}", toast.message));
     }
     shown.join(" | ")

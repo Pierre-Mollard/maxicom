@@ -14,6 +14,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::{
     app::{
         App,
+        marks::{MarkOwner, Marks},
         search::{MAX_SEARCH_MATCHES, SearchDirection, SearchModeKind, find_case_insensitive_iter},
         types::{ClickAction, ClickTarget, FocusTarget, PromptMap},
     },
@@ -683,13 +684,32 @@ pub fn prompt_view(
     (scroll, scroll > 0, scroll < max_scroll)
 }
 
+/// A mark's letter in the history's left column: a client's in `mark_client` (MAX-286)
+pub fn mark_style(owner: &MarkOwner, theme: &ThemeConfig) -> Style {
+    match owner {
+        MarkOwner::User => *theme.ui.mark,
+        MarkOwner::Client(_) => *theme.ui.mark_client,
+    }
+}
+
+/// The flash on a jumped-to mark's line: a client's mark's on `mark_client`'s color
+/// (MAX-286)
+pub fn flash_style(owner: &MarkOwner, theme: &ThemeConfig) -> Style {
+    match (owner, theme.ui.mark_client.fg) {
+        (MarkOwner::Client(_), Some(color)) => theme.ui.flash.bg(color),
+        _ => *theme.ui.flash,
+    }
+}
+
 /// The history marks' letters on the scrollbar's track, each where its row is in the whole
-/// history (MAX-164): `marks` gives each letter's row, of `total` rows. On the thumb a letter
-/// takes the thumb's color as its background, so the thumb shows no hole
+/// history (MAX-164): `marks` gives each letter's row, of `total` rows, `owners` who set it,
+/// a client's in `mark_client`'s color (MAX-286). On the thumb a letter takes the thumb's
+/// color as its background, so the thumb shows no hole
 pub fn draw_scrollbar_marks(
     buf: &mut Buffer,
     area: Rect,
     marks: &[(char, usize)],
+    owners: &Marks,
     total: usize,
     theme: &ThemeConfig,
 ) {
@@ -702,6 +722,11 @@ pub fn draw_scrollbar_marks(
         let at = (row * track / total).min(track - 1);
         let cell = &mut buf[(area.x, area.y + 1 + at as u16)];
         let mut style = *theme.ui.scrollbar_mark;
+        if let MarkOwner::Client(_) = owners.owner(letter)
+            && let Some(color) = theme.ui.mark_client.fg
+        {
+            style = style.fg(color);
+        }
         if cell.symbol() == "█"
             && let Some(thumb) = thumb
         {

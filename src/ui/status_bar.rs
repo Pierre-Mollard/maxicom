@@ -483,6 +483,7 @@ enum Var {
     Profiles,
     DeviceTitle,
     DeviceIconName,
+    Clients,
 }
 
 impl Var {
@@ -521,6 +522,7 @@ impl Var {
             "profiles" => Self::Profiles,
             "device_title" => Self::DeviceTitle,
             "device_icon_name" => Self::DeviceIconName,
+            "clients" => Self::Clients,
             _ => return None,
         })
     }
@@ -555,7 +557,9 @@ impl Var {
             | Self::ReplaySize
             | Self::Profiles
             | Self::DeviceTitle
-            | Self::DeviceIconName => return None,
+            | Self::DeviceIconName
+            // TODO: (MAX-286) the clients popup (step 5)
+            | Self::Clients => return None,
         };
         Some(ClickAction::Run(action))
     }
@@ -577,6 +581,11 @@ impl Var {
                 .and_then(|transfer| transfer.rate(Instant::now()))
                 .map_or(0, |rate| rate as u64),
             Self::TriggerCount => app.armed_triggers().len() as u64,
+            // none connected: empty (MAX-286)
+            Self::Clients => match app.clients.len() {
+                0 => return None,
+                count => count as u64,
+            },
             Self::ReplayPercent => app.replay().map_or(0, |replay| replay.percent()),
             Self::ReplayRead => app.replay().map_or(0, |replay| replay.progress().0),
             Self::ReplaySize => app.replay().map_or(0, |replay| replay.progress().1),
@@ -754,7 +763,8 @@ impl Var {
             | Self::TriggerCount
             | Self::ReplayPercent
             | Self::ReplayRead
-            | Self::ReplaySize => Ok(()),
+            | Self::ReplaySize
+            | Self::Clients => Ok(()),
         };
     }
 }
@@ -820,6 +830,9 @@ enum Cond {
     DeviceTitle,
     DeviceIconName,
     Borders,
+    Clients,
+    ClientBusy,
+    ClientReading,
     /// Unknown condition name, always false
     Unknown,
 }
@@ -866,6 +879,9 @@ impl Cond {
             "device_title" | "title" => Self::DeviceTitle,
             "device_icon_name" | "icon_name" => Self::DeviceIconName,
             "borders" | "border" => Self::Borders,
+            "clients" | "client" => Self::Clients,
+            "client_busy" | "client_acting" => Self::ClientBusy,
+            "client_reading" => Self::ClientReading,
             _ => Self::Unknown,
         }
     }
@@ -928,6 +944,9 @@ impl Cond {
             Self::DeviceIconName => app.terminal_mode.device_icon_name().is_some(),
             // drawn: on, and the screen not under `hide_borders_below` (MAX-274)
             Self::Borders => app.show_borders(),
+            Self::Clients => !app.clients.is_empty(),
+            Self::ClientBusy => app.client_busy(),
+            Self::ClientReading => app.client_reading(),
             Self::Unknown => false,
         }
     }

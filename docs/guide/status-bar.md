@@ -86,7 +86,9 @@ right = '''
     [TX: {tx_bytes:4h}](muted prio=3)\
     [ | ](muted prio=4)\
     [{time}](secondary prio=4) \
-    [| ](rec?muted:mashing?muted:replaying?muted:has_scroll?muted:hide prio=3)\
+    [| ](clients?muted:rec?muted:mashing?muted:replaying?muted:has_scroll?muted:hide prio=3)\
+    [API {clients}](clients?(client_busy?(fg=secondary bold):client_reading?(fg=secondary bold):secondary):hide prio=1)\
+    [ ](clients?muted:hide prio=1)\
     [● REC](rec?(fg=warn bold):hide click=record prio=1)\
     [ ](rec?muted:hide prio=1)\
     [⟳ mash](mashing?(fg=secondary bold):hide click=cancel prio=1)\
@@ -106,9 +108,10 @@ hover = "reversed"
 layout = "border"
 ```
 
-What needs you sits at the right end: a recording (`● REC`), a `mash` you
-can cancel, a replay and its `« live` button, after a `|` when one of them
-or the scroll position shows. When the bar is too narrow,
+What needs you sits at the right end: the [API](api.md) clients connected
+(`API 2`, in bold while one acts or reads), a recording (`● REC`), a `mash`
+you can cancel, a replay and its `« live` button, after a `|` when one of
+them or the scroll position shows. When the bar is too narrow,
 those stay after RX / TX are gone (see [When it doesn't fit](#when-it-doesnt-fit)).
 The center keeps the states you set: armed triggers, the plot, `+CR`, `+LF`
 and the pan.
@@ -148,6 +151,7 @@ and the pan.
 | `{profiles}` | The link's profiles, in the order they're laid, empty when none | `board, proj` |
 | `{device_title}` | The window title the device set, empty when none, see [Window title](terminal-mode.md#window-title) | `root@board: ~` |
 | `{device_icon_name}` | The icon name the device set, empty when none | `board` |
+| `{clients}` | How many [API](api.md) clients are connected, empty when none | `2` |
 
 The default bar doesn't show `{copy_side}`: in copy mode the mode badge reads
 `COPY`, and its color tells the panel instead. To show it, add this block
@@ -212,6 +216,9 @@ otherwise. Conditions chain:
 | `profiles` | `profile` | The link has profiles |
 | `device_title` | `title` | The device set a window title |
 | `device_icon_name` | `icon_name` | The device set an icon name |
+| `clients` | `client` | An [API](api.md) client is connected: a script, `maxicom cli`, an agent through `maxicom mcp` |
+| `client_busy` | `client_acting` | A client acts: one of its commands runs (a `sleep`, a `send`, a command you're asked about), or it ran one in the last second |
+| `client_reading` | | A client reads: it asked for a value or subscribed in the last second, or one of its `wait-for` waits |
 | `is_live` | `live`, `is_bottom`, `bottom`, `bot` | Following the live output |
 | `is_top` | `top` | Scrolled to the top |
 | `is_scrolled` | `scrolled`, `paused` | Scrolled up into the history |

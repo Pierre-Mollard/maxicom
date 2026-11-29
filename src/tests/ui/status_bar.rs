@@ -516,6 +516,35 @@ fn default_center_and_right() {
     );
 }
 
+/// MAX-286 (step 2): `{clients}` is how many API clients are connected, empty with none;
+/// the default right part shows `API n` after a `|` while one is (`clients`), in bold while
+/// one acts (`client_busy`) or reads (`client_reading`); a click does nothing yet.
+/// How: no client, two, one of them reading.
+#[test]
+fn api_clients() {
+    let mut a = app(Mode::Terminal);
+    let right = StatusBarConfig::default().right;
+    const SECONDARY: &str = "Some(Yellow)";
+    let after_time = |a: &App| render(&right, a)[6..].to_vec();
+    assert_eq!(render("{clients}", &a), [plain("")]);
+    assert!(after_time(&a).is_empty());
+
+    a.client_connected(1);
+    a.client_connected(2);
+    assert_eq!(render("{clients}", &a), [plain("2")]);
+    assert_eq!(
+        after_time(&a),
+        [
+            span("| ", MUTED, BG, "NONE"),
+            span("API 2", SECONDARY, BG, "NONE"),
+            span(" ", MUTED, BG, "NONE"),
+        ]
+    );
+    a.client_read(1);
+    assert_eq!(after_time(&a)[1], span("API 2", SECONDARY, BG, "BOLD"));
+    assert_eq!(Var::Clients.click(), None);
+}
+
 /// MAX-6: the default center shows how many triggers are armed, hidden while none is;
 /// `{trigger_names}` names them, the first and how many more when squeezed; a click on
 /// either opens the trigger browser (MAX-167).

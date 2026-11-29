@@ -2,6 +2,7 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use jiff::Timestamp;
 
 use crate::{
+    app::marks::MarkOwner,
     inputs::DialogAction,
     overlays::{OverlayResponse, PopupTarget},
 };
@@ -10,13 +11,15 @@ use crate::{
 const PAGE: usize = 10;
 
 /// A mark as the popup lists it: its letter, when its line came in, the line's text with its
-/// escape sequences
+/// escape sequences, who set it
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarkRow {
     pub letter: char,
     pub line: usize,
     pub time: Option<Timestamp>,
     pub text: String,
+    /// Who set it (MAX-286)
+    pub owner: MarkOwner,
 }
 
 /// The marks popup (MAX-164): the current mode's marks by line, as they were when it opened.

@@ -332,8 +332,9 @@ system left it. Under hardware flow control, RTS is the driver's and stays
 
 `marks`, `triggers` and `notifications` open their popup for you. In a
 trigger's or a profile's line, where no popup can open, they give their
-content instead, and the line goes on: the marks of each mode, each trigger
-with its counts and its last fire, the notifications said.
+content instead, and the line goes on: the marks of each mode (a client's
+with its name in `client`), each trigger with its counts and its last fire,
+the notifications said.
 
 #### The screen
 

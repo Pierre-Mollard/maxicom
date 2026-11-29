@@ -19,7 +19,10 @@ use crate::{
     glyphs::invalid_bytes::{shown, shown_string},
     terminal::{MaxicomCursor, MaxicomTerminal, vt100_size},
     ui::{
-        common::{draw_scrollbar_marks, ghost_over, keyword_matches, render_search_bar, scrollbar},
+        common::{
+            draw_scrollbar_marks, flash_style, ghost_over, keyword_matches, mark_style,
+            render_search_bar, scrollbar,
+        },
         raw_side,
     },
 };
@@ -442,7 +445,8 @@ pub fn render_vt100_terminal(
             if app.settings().ui.marks.scrollbar {
                 let marks = app.terminal_mode.marks().sorted();
                 let total = app.terminal_mode.total_timeline_len();
-                draw_scrollbar_marks(frame.buffer_mut(), sb_area, &marks, total, theme);
+                let owners = app.terminal_mode.marks();
+                draw_scrollbar_marks(frame.buffer_mut(), sb_area, &marks, owners, total, theme);
             }
             // for the mouse (MAX-142)
             app.frame_map_mut().scrollbar = Some(ScrollbarMap {
@@ -496,7 +500,8 @@ pub fn render_vt100_terminal(
     }
 
     // the row a mark jump landed on, flashed for a moment (MAX-164)
-    if let Some(flash) = app.mark_flash(Mode::Terminal) {
+    if let Some((flash, letter)) = app.mark_flash(Mode::Terminal) {
+        let style = flash_style(app.terminal_mode.marks().owner(letter), theme);
         let (top, bottom) = app.terminal_mode.visible_lines();
         if (top..=bottom).contains(&flash) {
             let y = content_area.y + (flash - top) as u16;
@@ -506,7 +511,7 @@ pub fn render_vt100_terminal(
                     height: 1,
                     ..content_area
                 };
-                frame.buffer_mut().set_style(row, *theme.ui.flash);
+                frame.buffer_mut().set_style(row, style);
             }
         }
     }
@@ -600,7 +605,7 @@ pub fn draw_mark_letters(
         if let Some(letter) = marks.letter_at(row) {
             buf[(x, y)]
                 .set_symbol(letter.encode_utf8(&mut [0; 4]))
-                .set_style(*theme.ui.mark);
+                .set_style(mark_style(marks.owner(letter), theme));
         }
     }
 }

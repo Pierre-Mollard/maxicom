@@ -85,6 +85,7 @@ these names too (`main`, `secondary`...).
 | `scrollbar_thumb` / `scrollbar_track` | `DarkGray` / `#303038` | The scrollbar |
 | `flash` | `DarkGray` on `White` | The flash when a screenshot is taken, and on a mark's line after a jump |
 | `mark` / `scrollbar_mark` | `Yellow` bold / `Yellow` | A mark's letter in the history's left column / on the scrollbar |
+| `mark_client` | `Magenta` bold | A mark an [API](api.md) client set: its letter; its color for its scrollbar tick, the flash of a jump to it and its row in the marks popup |
 
 The selection colors match the copy mode badge: magenta in the text, red
 while the cursor is in the raw side panel. The panel without the cursor

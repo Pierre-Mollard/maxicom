@@ -1240,6 +1240,11 @@ impl TerminalMode {
         &self.marks
     }
 
+    /// For a client's mark to keep its owner (MAX-286)
+    pub fn marks_mut(&mut self) -> &mut Marks {
+        &mut self.marks
+    }
+
     /// Puts mark `letter` on the copy cursor's row in copy mode, on the terminal cursor's from
     /// the live view, else on the view's middle row; returns that world row, none when the
     /// letter isn't `a`..`z` (MAX-164)
@@ -1287,6 +1292,7 @@ impl TerminalMode {
                     line: row,
                     time: self.get_timeline_timestamp(row),
                     text: shown_string(text.unwrap_or_default()),
+                    owner: self.marks.owner(letter).clone(),
                 }
             })
             .collect()

@@ -11,6 +11,7 @@ fn row(letter: char) -> MarkRow {
         line: 0,
         time: None,
         text: format!("line {letter}"),
+        owner: MarkOwner::User,
     }
 }
 

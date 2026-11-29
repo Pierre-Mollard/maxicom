@@ -121,7 +121,12 @@ fn lost_link_reconnects() {
     assert!(toasts(&app).contains(&format!("Reconnected to {address}")));
     // connected, lost and reconnected followed each other in one box (MAX-228)
     let link = app.notifications.active_toasts();
-    assert_eq!(link.iter().filter(|t| t.key == Some("link")).count(), 1);
+    assert_eq!(
+        link.iter()
+            .filter(|t| t.key.as_deref() == Some("link"))
+            .count(),
+        1
+    );
     assert!(!toasts(&app).contains(&"TCP connection lost".to_string()));
 }
 
@@ -2269,7 +2274,9 @@ fn download_writes_the_file() {
     // the file by name, the folder once (MAX-228)
     let received = format!("Received fw.bin (3000 bytes) into {}", folder.display());
     let transfer_toasts = app.notifications.active_toasts();
-    let transfer_toasts = transfer_toasts.iter().filter(|t| t.key == Some("transfer"));
+    let transfer_toasts = transfer_toasts
+        .iter()
+        .filter(|t| t.key.as_deref() == Some("transfer"));
     assert_eq!(transfer_toasts.count(), 1);
     let toasts = toasts(&app);
     assert!(toasts.contains(&received), "{toasts:?}");
