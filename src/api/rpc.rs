@@ -136,6 +136,15 @@ impl RpcError {
         }
     }
 
+    /// The error a reply carries, as a client reads it: its `error` object
+    pub fn from_reply(error: &Json) -> Self {
+        Self {
+            code: error["code"].as_i64().unwrap_or_default(),
+            message: error["message"].as_str().unwrap_or_default().to_string(),
+            data: error.get("data").cloned().map(Box::new),
+        }
+    }
+
     /// `query`'s line isn't one query (MAX-284): an action, or several commands
     pub fn not_a_query(message: impl Into<String>) -> Self {
         Self {

@@ -3,20 +3,19 @@
 //! the reply: a `run`'s comes when its job ends. Ctrl-C closes the connection, which cancels
 //! the job
 use std::{
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, Read, Write},
     process::ExitCode,
     sync::Arc,
-    time::Duration,
 };
 
 use base64::prelude::*;
-use interprocess::local_socket::{Stream, prelude::*};
 use jiff::Timestamp;
-use serde_json::{Map, Value as Json, json};
+use serde_json::{Value as Json, json};
 
 use crate::{
     api::{
-        self, Running,
+        Running,
+        client::{Connection, Found, found, pick},
         rpc::{self, RpcError},
     },
     args::ParseError,
@@ -26,11 +25,11 @@ use crate::{
 /// The name the client gives itself in `hello`
 const CLIENT: &str = "maxicom-cli";
 
+/// How `pick`'s errors name the option choosing a maxicom
+const OPTION: &str = "--instance";
+
 /// The variable naming the socket to reach, as `--socket` does (MAX-292)
 const SOCKET_VAR: &str = "MAXICOM_SOCKET";
-
-/// How long a maxicom has to answer `hello`: one that doesn't is left out
-const HELLO_WAIT: Duration = Duration::from_secs(1);
 
 /// How a call ends, its exit code
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,7 +103,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
             .ok()
             .filter(|path| !path.is_empty())
     });
-    let found = || found(socket.as_deref());
+    let found = || found(socket.as_deref(), CLIENT);
     let exit = match args.action {
         CliAction::Help => {
             print_api_help();
@@ -117,7 +116,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
                 Exit::NoInstance
             }
         },
-        action => match found().and_then(|found| pick(args.instance.as_deref(), found.0)) {
+        action => match found().and_then(|found| pick(args.instance.as_deref(), found.0, OPTION)) {
             Ok(mut maxicom) => {
                 let connection = &mut maxicom.connection;
                 match action {
@@ -141,157 +140,6 @@ pub fn main(args: Vec<String>) -> ExitCode {
         },
     };
     exit.into()
-}
-
-/// A connection to a maxicom: a request at a time, its reply read past the notifications
-struct Connection {
-    reader: BufReader<Stream>,
-    last_id: u64,
-}
-
-impl Connection {
-    fn open(location: &str) -> io::Result<Self> {
-        Ok(Self {
-            reader: BufReader::new(api::connect(location)?),
-            last_id: 0,
-        })
-    }
-
-    /// How long a read waits, none for ever (not on Windows pipes, which wait for ever)
-    fn wait_at_most(&self, wait: Option<Duration>) {
-        let _ = self.reader.get_ref().set_recv_timeout(wait);
-    }
-
-    /// `method` called with `params`: its reply's result, or its error. The connection ending
-    /// first is `UnexpectedEof`
-    fn call(&mut self, method: &str, params: Json) -> io::Result<Result<Json, RpcError>> {
-        self.last_id += 1;
-        let id = json!(self.last_id);
-        let request = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
-        (self.reader.get_mut()).write_all(format!("{request}\n").as_bytes())?;
-        loop {
-            let mut message = self.next()?;
-            if message.get("id") != Some(&id) {
-                continue;
-            }
-            return Ok(match message.remove("error") {
-                Some(error) => Err(RpcError {
-                    code: error["code"].as_i64().unwrap_or_default(),
-                    message: error["message"].as_str().unwrap_or_default().to_string(),
-                    data: error.get("data").cloned().map(Box::new),
-                }),
-                None => Ok(message.remove("result").unwrap_or_default()),
-            });
-        }
-    }
-
-    /// The next message: a reply or a notification, a line that isn't one skipped. The
-    /// connection ending first is `UnexpectedEof`
-    fn next(&mut self) -> io::Result<Map<String, Json>> {
-        loop {
-            let mut line = String::new();
-            if self.reader.read_line(&mut line)? == 0 {
-                return Err(io::ErrorKind::UnexpectedEof.into());
-            }
-            if let Ok(Json::Object(message)) = serde_json::from_str(&line) {
-                return Ok(message);
-            }
-        }
-    }
-}
-
-/// A maxicom that answered `hello`: its pid, its `hello`, its socket and what reaches it
-struct Found<C> {
-    pid: u32,
-    hello: Json,
-    location: String,
-    connection: C,
-}
-
-impl<C> Found<C> {
-    /// Whether `id` names it: its pid, its saved link's name or its address
-    fn is(&self, id: &str) -> bool {
-        self.pid.to_string() == id
-            || self.hello["name"].as_str() == Some(id)
-            || self.hello["address"].as_str() == Some(id)
-    }
-
-    /// Its line in a list: its pid and its link
-    fn line(&self) -> String {
-        let link = self.hello["link"].as_str().unwrap_or("?");
-        format!("  {:>7}  {link}", self.pid)
-    }
-}
-
-/// The maxicoms running, by pid: those that answer `hello`, each with its connection, and
-/// those that take the connection but don't answer in `HELLO_WAIT` (busy, or stuck). One that
-/// refuses the connect is left out: gone, or another user's pipe (Windows). With `socket`,
-/// the one at that path only, its pid from its `hello` (MAX-292): an error when nothing is
-/// there
-fn found(socket: Option<&str>) -> Result<(Vec<Found<Connection>>, Vec<Running>), String> {
-    let running = match socket {
-        Some(path) => vec![Running {
-            pid: 0,
-            location: path.to_string(),
-            link: None,
-        }],
-        None => api::running(
-            api::socket_dir().as_deref(),
-            crate::link::lock::lock_dir().as_deref(),
-        ),
-    };
-    let (mut answering, mut silent) = (Vec::new(), Vec::new());
-    for running in running {
-        let Ok(mut connection) = Connection::open(&running.location) else {
-            continue;
-        };
-        connection.wait_at_most(Some(HELLO_WAIT));
-        let hello = connection.call("hello", json!({ "client": CLIENT }));
-        connection.wait_at_most(None);
-        match hello {
-            Ok(Ok(hello)) => answering.push(Found {
-                pid: (hello["pid"].as_u64()).map_or(running.pid, |pid| pid as u32),
-                hello,
-                location: running.location,
-                connection,
-            }),
-            _ => silent.push(running),
-        }
-    }
-    match socket {
-        Some(path) if answering.is_empty() && silent.is_empty() => {
-            Err(format!("no maxicom answers at {path}"))
-        }
-        _ => Ok((answering, silent)),
-    }
-}
-
-/// The maxicom `id` names (`Found::is`), else the only one running; why there's none to pick
-/// else, the ones to pick from listed
-fn pick<C>(id: Option<&str>, found: Vec<Found<C>>) -> Result<Found<C>, String> {
-    let listed = |found: &[Found<C>]| {
-        let lines: Vec<String> = found.iter().map(Found::line).collect();
-        lines.join("\n")
-    };
-    let (mut matching, others): (Vec<_>, Vec<_>) =
-        (found.into_iter()).partition(|found| id.is_none_or(|id| found.is(id)));
-    match (matching.len(), id) {
-        (1, _) => Ok(matching.remove(0)),
-        (0, None) => Err("no maxicom is running, or its [api] isn't enabled".to_string()),
-        (0, Some(id)) if others.is_empty() => Err(format!(
-            "no maxicom is running, so none is '{id}', or its [api] isn't enabled"
-        )),
-        (0, Some(id)) => Err(format!(
-            "no maxicom running is '{id}': pick one by its pid, its link's name or its \
-             address:\n{}",
-            listed(&others)
-        )),
-        (_, _) => Err(format!(
-            "several maxicoms match: pick one with --instance, by its pid, its link's name or \
-             its address:\n{}",
-            listed(&matching)
-        )),
-    }
 }
 
 /// `list`: the maxicoms `found`, those `id` names when given, as a table of their pid, link
@@ -752,8 +600,8 @@ pub fn bridge(args: Vec<String>) -> ExitCode {
             .ok()
             .filter(|path| !path.is_empty())
     });
-    let found = found(socket.as_deref());
-    let maxicom = match found.and_then(|found| pick(args.instance.as_deref(), found.0)) {
+    let found = found(socket.as_deref(), CLIENT);
+    let maxicom = match found.and_then(|found| pick(args.instance.as_deref(), found.0, OPTION)) {
         Ok(maxicom) => maxicom,
         Err(message) => {
             eprintln!("maxicom api: {message}");

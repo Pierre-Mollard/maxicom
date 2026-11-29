@@ -418,6 +418,8 @@ Usage:
                            maxicom cli --help
   maxicom api ...          A session with a running maxicom over stdio, for
                            programs through ssh: see maxicom api --help
+  maxicom mcp              An MCP server for AI agents, over stdio: see
+                           maxicom mcp --help
 
   LINK                     A saved link's name (links.toml), opened with its line
                            settings, the options over them

@@ -21,7 +21,7 @@ fn request(method: &str, params: Json) -> Request {
 }
 
 fn reply(method: &str, params: Json) -> Result<Json, RpcError> {
-    match answer(&request(method, params), &Handshake::default()) {
+    match Server::default().answer(&request(method, params)) {
         Answer::Reply(reply) => reply,
         Answer::Listening(line) => panic!("listening: {line}"),
     }
@@ -101,7 +101,14 @@ fn unknown_method_before_meta() {
 fn tools_list_and_call() {
     let result = reply("tools/list", json!({ "_meta": meta() })).unwrap();
     assert_eq!(result["resultType"], "complete");
-    assert_eq!(result["tools"], json!([]));
+    let tools = result["tools"].as_array().unwrap();
+    let names: Vec<_> = tools.iter().map(|tool| tool["name"].clone()).collect();
+    assert_eq!(names, [json!("list_instances"), json!("query")]);
+    assert_eq!(tools[1]["inputSchema"]["required"], json!(["command"]));
+    assert_eq!(
+        tools[0]["inputSchema"],
+        json!({ "type": "object", "additionalProperties": false })
+    );
     assert_eq!(result["ttlMs"], 3_600_000);
     assert_eq!(result["cacheScope"], "public");
     assert!(result["_meta"]["io.modelcontextprotocol/serverInfo"].is_object());
@@ -117,10 +124,9 @@ fn tools_list_and_call() {
 #[test]
 fn listen_is_acknowledged() {
     let params = json!({ "_meta": meta(), "notifications": { "toolsListChanged": true } });
-    let Answer::Listening(line) = answer(
-        &request("subscriptions/listen", params),
-        &Handshake::default(),
-    ) else {
+    let Answer::Listening(line) =
+        Server::default().answer(&request("subscriptions/listen", params))
+    else {
         panic!("not listening");
     };
     let sent: Json = serde_json::from_str(&line).unwrap();
@@ -136,16 +142,13 @@ fn listen_is_acknowledged() {
         })
     );
     // without its `_meta`, an error reply as any request
-    let answered = answer(
-        &request("subscriptions/listen", json!({})),
-        &Handshake::default(),
-    );
+    let answered = Server::default().answer(&request("subscriptions/listen", json!({})));
     assert!(matches!(answered, Answer::Reply(Err(_))));
 }
 
-/// The legacy answer to `method` after the handshake in `handshake`
-fn legacy_reply(handshake: &Handshake, method: &str, params: Json) -> Result<Json, RpcError> {
-    match answer(&request(method, params), handshake) {
+/// The answer to `method` from `server`, after the handshake it holds when it had one
+fn legacy_reply(server: &Server, method: &str, params: Json) -> Result<Json, RpcError> {
+    match server.answer(&request(method, params)) {
         Answer::Reply(reply) => reply,
         Answer::Listening(line) => panic!("listening: {line}"),
     }
@@ -161,7 +164,7 @@ fn initialize_agrees_on_a_version() {
             "capabilities": { "roots": {} },
             "clientInfo": { "name": "opencode", "version": "2.3.2" },
         });
-        legacy_reply(&Handshake::default(), "initialize", params).unwrap()
+        legacy_reply(&Server::default(), "initialize", params).unwrap()
     };
     assert_eq!(
         initialize("2025-11-25"),
@@ -180,7 +183,7 @@ fn initialize_agrees_on_a_version() {
             "{asked}"
         );
     }
-    let error = legacy_reply(&Handshake::default(), "initialize", json!({})).unwrap_err();
+    let error = legacy_reply(&Server::default(), "initialize", json!({})).unwrap_err();
     assert_eq!(error.code, rpc::INVALID_PARAMS);
 }
 
@@ -189,25 +192,67 @@ fn initialize_agrees_on_a_version() {
 /// before `initialize`, a request without `_meta` is still invalid params. `ping` answers {}.
 #[test]
 fn requests_after_the_handshake() {
-    let handshake = Handshake::default();
-    let before = legacy_reply(&handshake, "tools/list", json!({})).unwrap_err();
+    let server = Server::default();
+    let before = legacy_reply(&server, "tools/list", json!({})).unwrap_err();
     assert_eq!(before.code, rpc::INVALID_PARAMS);
     let params = json!({ "protocolVersion": "2025-11-25", "capabilities": {} });
-    legacy_reply(&handshake, "initialize", params).unwrap();
-    assert_eq!(
-        legacy_reply(&handshake, "tools/list", json!({})).unwrap(),
-        json!({ "tools": [] })
-    );
-    assert_eq!(
-        legacy_reply(&handshake, "ping", json!({})).unwrap(),
-        json!({})
-    );
-    let unknown = legacy_reply(&handshake, "tools/call", json!({ "name": "nope" }));
+    legacy_reply(&server, "initialize", params).unwrap();
+    let listed = legacy_reply(&server, "tools/list", json!({})).unwrap();
+    assert_eq!(listed.as_object().unwrap().len(), 1, "{listed}");
+    assert_eq!(listed["tools"][0]["name"], "list_instances");
+    assert_eq!(legacy_reply(&server, "ping", json!({})).unwrap(), json!({}));
+    let unknown = legacy_reply(&server, "tools/call", json!({ "name": "nope" }));
     assert_eq!(unknown.unwrap_err().message, "Unknown tool: nope");
-    let modern = legacy_reply(&handshake, "tools/list", json!({ "_meta": meta() })).unwrap();
+    let modern = legacy_reply(&server, "tools/list", json!({ "_meta": meta() })).unwrap();
     assert_eq!(modern["resultType"], "complete");
     assert_eq!(modern["ttlMs"], 3_600_000);
     // and a modern `ping`
     let ping = reply("ping", json!({ "_meta": meta() })).unwrap();
     assert_eq!(ping["resultType"], "complete");
+}
+
+/// MAX-149 step 4: the name given to the maxicoms in `hello` is the agent's, from the
+/// request's `_meta`, else from `initialize`, else none.
+#[test]
+fn hello_names_the_agent() {
+    let server = Server::default();
+    assert_eq!(server.client_name(None), "maxicom mcp");
+    let modern = json!({ "_meta": meta() });
+    assert_eq!(
+        server.client_name(Some(&modern)),
+        "maxicom mcp (claude-code)"
+    );
+    let params = json!({
+        "protocolVersion": "2025-11-25",
+        "capabilities": {},
+        "clientInfo": { "name": "opencode", "version": "2.3.2" },
+    });
+    legacy_reply(&server, "initialize", params).unwrap();
+    assert_eq!(
+        server.client_name(Some(&json!({}))),
+        "maxicom mcp (opencode)"
+    );
+}
+
+/// MAX-149 step 4: a tool's result is its value as structured content and as JSON text.
+#[test]
+fn tool_results_carry_text_and_structure() {
+    let result = tool_result(json!({ "instances": [] }));
+    assert_eq!(result["content"][0]["type"], "text");
+    assert_eq!(result["content"][0]["text"], r#"{"instances":[]}"#);
+    assert_eq!(result["structuredContent"], json!({ "instances": [] }));
+    assert_eq!(result["isError"], false);
+}
+
+/// MAX-149 step 4c: a tool that fails answers its reason with `isError: true`, not an error
+/// of the request: `query` without its command.
+#[test]
+fn tool_errors_are_results() {
+    let server = Server::default();
+    let params = json!({ "_meta": meta(), "name": "query", "arguments": {} });
+    let result = legacy_reply(&server, "tools/call", params).unwrap();
+    assert_eq!(result["isError"], true);
+    assert_eq!(result["resultType"], "complete");
+    let why = result["content"][0]["text"].as_str().unwrap();
+    assert!(why.contains("\"command\""), "{why}");
 }

@@ -32,6 +32,7 @@ use crate::{
     event::{Event, KINDS, Logged},
 };
 
+pub mod client;
 pub mod rpc;
 #[cfg(windows)]
 pub mod windows;

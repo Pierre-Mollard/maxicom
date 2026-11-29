@@ -127,7 +127,7 @@ fn listen_is_acknowledged_without_reply() {
     assert_eq!(lines.len(), 2);
     // the list's reply first, then the acknowledgement, which has no id (sorted as `null`)
     assert_eq!(lines[0]["id"], 4);
-    assert_eq!(lines[0]["result"]["tools"], json!([]));
+    assert_eq!(lines[0]["result"]["tools"][0]["name"], "list_instances");
     assert_eq!(
         lines[1]["method"],
         "notifications/subscriptions/acknowledged"

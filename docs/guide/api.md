@@ -8,7 +8,8 @@ socket and exchange JSON messages with the maxicom you see on screen.
 The API uses the same commands as the [command line](command-line.md). A
 program reads the state with the getters (`status`, `raw-since`,
 `history-since`...), and runs commands the way you type them on the command
-line. There is no second command set to learn.
+line. There is no second command set to learn. AI agents reach it through
+`maxicom mcp`, see [AI agents (MCP)](mcp.md).
 
 ## Turning it on
 

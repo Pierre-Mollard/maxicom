@@ -38,6 +38,7 @@
   - [API protocol](protocol.md)
   - [Scripting](scripting.md)
   - [Headless](headless.md)
+  - [AI agents (MCP)](mcp.md)
 
 # Configuration
 

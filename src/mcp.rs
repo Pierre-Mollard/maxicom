@@ -1,8 +1,9 @@
 //! `maxicom mcp`: an MCP server over stdio (MAX-149), started by an AI client, the agent, as
 //! its child process. Two sides: the agent's, stdio, here (JSON-RPC lines from the agent on
 //! stdin, to it on stdout, nothing else there: the server's own messages go to stderr), and
-//! the maxicoms', their API sockets (step 4). Each request of the agent runs on its own call
+//! the maxicoms', their API sockets (`maxicoms`). Each request of the agent runs on its own call
 //! thread, so a long call doesn't hold the others; stdin closing ends the server
+mod maxicoms;
 mod protocol;
 
 use std::{
@@ -17,7 +18,7 @@ use serde_json::Value as Json;
 
 use crate::api::rpc::{self, RpcError};
 
-use protocol::{Answer, Handshake};
+use protocol::{Answer, Server};
 
 /// `maxicom mcp` with `args`, the words after `mcp`
 pub fn main(args: Vec<String>) -> ExitCode {
@@ -92,7 +93,7 @@ pub fn serve_agent<W: Write + Send + 'static>(
 ) -> Vec<JoinHandle<()>> {
     let mut call_threads: Vec<JoinHandle<()>> = Vec::new();
     let running = Arc::new(RunningCalls::default());
-    let handshake = Arc::new(Handshake::default());
+    let server = Arc::new(Server::default());
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -131,12 +132,12 @@ pub fn serve_agent<W: Write + Send + 'static>(
         running.start(&id);
         let to_agent = Arc::clone(to_agent);
         let running = Arc::clone(&running);
-        let handshake = Arc::clone(&handshake);
+        let server = Arc::clone(&server);
         // named by the agent's id, as a debugger lists it
         let spawned = std::thread::Builder::new()
             .name(format!("mcp-call {id}"))
             .spawn(move || {
-                let answer = protocol::answer(&request, &handshake);
+                let answer = server.answer(&request);
                 if !running.finish(&id) {
                     return;
                 }
@@ -156,7 +157,7 @@ pub fn serve_agent<W: Write + Send + 'static>(
 
 /// `notifications/cancelled`: the request it names gets no reply. An unknown or ended one is
 /// ignored, as the spec says
-// TODO: (MAX-149) step 4: cancel the API job too
+// TODO: (MAX-296) cancel the API job too, once a tool runs one
 fn cancel(running: &RunningCalls, params: Option<&Json>) {
     if let Some(id) = params.and_then(|params| params.get("requestId"))
         && running.finish(id)
@@ -215,14 +216,18 @@ fn is_response(text: &[u8]) -> bool {
 fn print_help() {
     println!(
         "\
-maxicom mcp — an MCP server for AI clients, over stdio
+maxicom mcp — an MCP server for AI agents, over stdio
 
 Usage:
   maxicom mcp
 
-  Started by an AI client (Claude Code, OpenCode, Codex CLI...) as its MCP
-  server: claude mcp add maxicom -- maxicom mcp. It reaches the maxicoms
-  running on this computer; for a bench, the client runs ssh bench maxicom mcp.
+  Started by an AI agent (Claude Code, OpenCode, Codex CLI, Pi...) as one of
+  its MCP servers, for example:
+    claude mcp add --scope user maxicom -- maxicom mcp
+  It reaches the maxicoms running on this computer, started before or after
+  it, with their [api] enabled; for a bench, the agent runs
+  ssh bench maxicom mcp. Its messages go to stderr: stdout carries only the
+  protocol.
 
 Options:
   -h, --help               Print help
