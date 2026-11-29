@@ -5,7 +5,7 @@ use std::io::Cursor;
 use super::*;
 
 /// The calls waiting for `ids`, and their receivers
-fn waiting_for(ids: &[u64]) -> (Waiting, Vec<mpsc::Receiver<Result<Json, RpcError>>>) {
+fn waiting_for(ids: &[u64]) -> (Waiting, Vec<mpsc::Receiver<Heard>>) {
     let waiting = Waiting::default();
     let receivers = (ids.iter())
         .map(|&id| {
@@ -30,8 +30,13 @@ fn replies_go_to_their_calls() {
         {\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":111,\"message\":\"refused\"}}\n\
         {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"pid\":42}}\n";
     read_from_maxicom(Cursor::new(from_maxicom), &waiting);
-    assert_eq!(receivers[0].recv().unwrap(), Ok(json!({ "pid": 42 })));
-    let refused = receivers[1].recv().unwrap().unwrap_err();
+    assert_eq!(
+        receivers[0].recv().unwrap(),
+        Heard::Reply(Ok(json!({ "pid": 42 })))
+    );
+    let Heard::Reply(Err(refused)) = receivers[1].recv().unwrap() else {
+        panic!("not an error reply");
+    };
     assert_eq!((refused.code, refused.message.as_str()), (111, "refused"));
 }
 
@@ -45,4 +50,41 @@ fn the_end_drops_the_waiting_calls() {
     assert!(waiting.is_gone());
     assert!(receivers[0].recv().is_err());
     assert!(waiting.lock().is_empty());
+}
+
+/// MAX-296: a `job` notification goes to the call that announced its `run`, which keeps
+/// waiting for its reply; one for a call nobody waits for is dropped.
+#[test]
+fn job_numbers_go_to_their_calls() {
+    let (waiting, receivers) = waiting_for(&[4]);
+    let from_maxicom = "\
+        {\"jsonrpc\":\"2.0\",\"method\":\"job\",\"params\":{\"id\":9,\"job\":1}}\n\
+        {\"jsonrpc\":\"2.0\",\"method\":\"job\",\"params\":{\"id\":4,\"job\":7}}\n\
+        {\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"job\":7}}\n";
+    read_from_maxicom(Cursor::new(from_maxicom), &waiting);
+    assert_eq!(receivers[0].recv().unwrap(), Heard::Job(7));
+    assert_eq!(
+        receivers[0].recv().unwrap(),
+        Heard::Reply(Ok(json!({ "job": 7 })))
+    );
+}
+
+/// MAX-296: the agent's cancel tells the call listening; a call starting after it doesn't
+/// start; one that stopped listening isn't told.
+#[test]
+fn cancel_tells_the_call_listening() {
+    let cancel = Cancel::default();
+    let (heard_by, heard) = mpsc::channel();
+    assert!(cancel.listen(heard_by));
+    cancel.cancel();
+    assert_eq!(heard.recv().unwrap(), Heard::Cancel);
+    let (late, _) = mpsc::channel();
+    assert!(!cancel.listen(late));
+
+    let quiet = Cancel::default();
+    let (heard_by, heard) = mpsc::channel();
+    assert!(quiet.listen(heard_by));
+    quiet.stop_listening();
+    quiet.cancel();
+    assert!(heard.try_recv().is_err());
 }

@@ -836,6 +836,61 @@ mod socket {
         }
     }
 
+    /// MAX-296: a `run` or a `send` with `announce` gets a `job` notification with its id
+    /// and its job's number as soon as it is queued, before its reply, so one job of several
+    /// on a connection can be cancelled alone; `announce` that isn't a boolean is refused.
+    /// How: two announced `run`s in a long `sleep`, `cancel` of the first one's job, then a
+    /// `run` with `announce: 1`.
+    #[test]
+    fn announced_jobs_cancel_alone() {
+        let mut server = TestServer::start("announce");
+        let mut app = crate::app::tests::app();
+        let instance = Instance::now();
+        let mut client = Client::connect(&server);
+        let run = |id: u32| {
+            json!({"jsonrpc": "2.0", "id": id, "method": "run",
+                   "params": {"command": "sleep 60000", "announce": true}})
+            .to_string()
+        };
+        client.send(&run(1));
+        client.send(&run(2));
+        serve_requests(&mut server, &mut app, 2);
+        let first = client.reply();
+        assert_eq!(first["method"], json!("job"), "{first}");
+        assert_eq!(first["params"]["id"], json!(1));
+        let second = client.reply();
+        assert_eq!(second["params"]["id"], json!(2));
+        assert_ne!(first["params"]["job"], second["params"]["job"]);
+
+        let cancel = json!({"jsonrpc": "2.0", "id": 3, "method": "cancel",
+                            "params": {"job": first["params"]["job"]}});
+        client.send(&cancel.to_string());
+        serve_requests(&mut server, &mut app, 1);
+        assert_eq!(client.reply()["id"], json!(3));
+        server.serve(&mut app, &instance);
+        let cancelled = client.reply();
+        assert_eq!(cancelled["id"], json!(1));
+        assert_eq!(
+            cancelled["error"]["code"],
+            json!(rpc::CANCELLED),
+            "{cancelled}"
+        );
+        // the other one still runs, or waits behind it
+        assert_eq!(server.runs.len(), 1);
+
+        client.send(
+            r#"{"jsonrpc":"2.0","id":4,"method":"run","params":{"command":"status","announce":1}}"#,
+        );
+        serve_requests(&mut server, &mut app, 1);
+        let refused = client.reply();
+        assert_eq!(refused["id"], json!(4));
+        assert_eq!(
+            refused["error"]["code"],
+            json!(rpc::INVALID_PARAMS),
+            "{refused}"
+        );
+    }
+
     /// MAX-284 (step 2b, review change): `subscribe {events}` adds to what the connection
     /// has and `unsubscribe {events}` takes only those off, each reply giving the names held
     /// after; with `since`, only the kinds just added are sent again; a bare `unsubscribe`

@@ -3,14 +3,14 @@
 //! handshake (2025-11-25, 2025-06-18) most agents still use: `initialize` gives the values
 //! the later requests then carry none of. What each method answers, no stdio here, so it is
 //! tested alone
-use std::{
-    sync::{Mutex, MutexGuard},
-    time::Duration,
-};
+use std::sync::{Mutex, MutexGuard};
 
 use serde_json::{Value as Json, json};
 
-use super::maxicoms::{Lost, Maxicoms};
+use super::{
+    maxicoms::{Cancel, Maxicoms},
+    tools,
+};
 use crate::api::rpc::{self, Request, RpcError};
 
 /// The revisions answered: the one this server follows
@@ -37,15 +37,14 @@ const METHOD_NOT_FOUND: &str = "Method not found";
 /// change while this build runs
 const TTL_MS: u64 = 60 * 60 * 1000;
 
-/// How long a tool waits for a maxicom that never waits (a query): one busy longer is said
-const CALL_WAIT: Duration = Duration::from_secs(10);
-
 /// The guide given to the model with `server/discover`: Claude Code keeps 2048 characters
 pub const INSTRUCTIONS: &str = "\
 maxicom is a serial and TCP terminal, often linked to an embedded board. Each maxicom \
 running on this computer is an instance: list_instances shows them. Every other tool takes \
 an optional `instance`, a pid or a saved link's name, needed only when several run. No \
-maxicom running: ask the user to start one, e.g. `maxicom --headless`. The user sets what \
+maxicom running: ask the user to start one, e.g. `maxicom --headless`. query with \
+`commands` lists every command maxicom has (its getters among them, and the user's own), \
+`commands <name>` shows one's usage, arguments and the access it needs. The user sets what \
 this server may do in maxicom's [api] settings, and may be asked in maxicom to allow an \
 action: a refused call says so, don't retry it.";
 
@@ -105,8 +104,8 @@ pub struct Server {
 }
 
 impl Server {
-    /// The answer to `request`, which has an id
-    pub fn answer(&self, request: &Request) -> Answer {
+    /// The answer to `request`, which has an id; `cancel` stops it on the agent's cancel
+    pub fn answer(&self, request: &Request, cancel: &Cancel) -> Answer {
         let handshake = &self.handshake;
         let params = request.params.as_ref();
         let era = || era(params, handshake);
@@ -115,7 +114,7 @@ impl Server {
             "ping" => era().map(|era| (era, json!({}))),
             "server/discover" => era().map(|era| (era, discover())),
             "tools/list" => era().map(|era| (era, tools_list())),
-            "tools/call" => era().and_then(|era| Ok((era, self.tools_call(params)?))),
+            "tools/call" => era().and_then(|era| Ok((era, self.tools_call(params, cancel)?))),
             "subscriptions/listen" => match era() {
                 Ok(_) => return Answer::Listening(acknowledged(request)),
                 Err(error) => Err(error),
@@ -137,45 +136,16 @@ impl Server {
 
     /// `tools/call`: the tool named. A tool that fails answers `isError: true`; an unknown
     /// one is an error of the request
-    fn tools_call(&self, params: Option<&Json>) -> Result<Json, RpcError> {
+    fn tools_call(&self, params: Option<&Json>, cancel: &Cancel) -> Result<Json, RpcError> {
         let Some(name) = params.and_then(|params| params.get("name")?.as_str()) else {
             return Err(RpcError::invalid_params(
                 "tools/call needs a tool's \"name\"",
             ));
         };
-        match name {
-            "list_instances" => {
-                let instances = self.maxicoms.list(&self.client_name(params));
-                Ok(tool_result(json!({ "instances": instances })))
-            }
-            "query" => Ok(self.query(params)),
-            name => Err(RpcError::invalid_params(format!("Unknown tool: {name}"))),
-        }
-    }
-
-    /// `query`: a getter's value from the maxicom `instance` names, the API's `query`
-    fn query(&self, params: Option<&Json>) -> Json {
         let arguments = params.and_then(|params| params.get("arguments"));
-        let argument = |name| arguments.and_then(|arguments| arguments.get(name));
-        let Some(command) = argument("command").and_then(Json::as_str) else {
-            return tool_error("query needs a \"command\": a getter, e.g. `status`");
-        };
-        // a pid may come as a number
-        let instance = argument("instance").map(|instance| match instance {
-            Json::String(text) => text.clone(),
-            other => other.to_string(),
-        });
-        let maxicom = match (self.maxicoms).instance(instance.as_deref(), &self.client_name(params))
-        {
-            Ok(maxicom) => maxicom,
-            Err(why) => return tool_error(&why),
-        };
-        match maxicom.call("query", json!({ "command": command }), Some(CALL_WAIT)) {
-            Ok(Ok(value)) => tool_result(json!({ "command": command, "value": value })),
-            Ok(Err(error)) => tool_error(&error.message),
-            Err(Lost::Gone) => tool_error("maxicom quit before its answer"),
-            Err(Lost::TimedOut) => tool_error("maxicom didn't answer in time"),
-        }
+        let client = self.client_name(params);
+        tools::call(&self.maxicoms, name, arguments, &client, cancel)
+            .ok_or_else(|| RpcError::invalid_params(format!("Unknown tool: {name}")))
     }
 
     /// The name given to the maxicoms in `hello`: the agent's own, from the request's
@@ -289,61 +259,7 @@ fn discover() -> Json {
 /// `tools/list`: one page, always the same. Claude Code shows no tools without the cache
 /// hints
 fn tools_list() -> Json {
-    json!({ "tools": [list_instances(), query_tool()], "ttlMs": TTL_MS, "cacheScope": "public" })
-}
-
-/// `list_instances`, the maxicoms running on this computer
-fn list_instances() -> Json {
-    json!({
-        "name": "list_instances",
-        "title": "List maxicom instances",
-        "description": "The maxicoms running on this computer, each one an instance: its pid, \
-            its link (label, saved link name and address), when it started, what the user lets \
-            this server do there (access), and whether it answers. Give a pid or a saved \
-            link's name as `instance` to the other tools when several run.",
-        "inputSchema": { "type": "object", "additionalProperties": false },
-        "annotations": { "readOnlyHint": true, "openWorldHint": false },
-    })
-}
-
-/// `query`, a getter's value
-fn query_tool() -> Json {
-    json!({
-        "name": "query",
-        "title": "Query maxicom",
-        "description": "A value from maxicom: one of its getters, as typed on its command \
-            line, e.g. `status`, `screen`, `get local-echo`. `commands` lists them all, with \
-            their arguments.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "command": { "type": "string", "description": "The getter and its arguments" },
-                "instance": {
-                    "type": "string",
-                    "description": "The maxicom: its pid or its saved link's name, needed \
-                        only when several run",
-                },
-            },
-            "required": ["command"],
-            "additionalProperties": false,
-        },
-        "annotations": { "readOnlyHint": true, "openWorldHint": false },
-    })
-}
-
-/// A tool that failed: why, for the model to read
-fn tool_error(why: &str) -> Json {
-    json!({ "content": [{ "type": "text", "text": why }], "isError": true })
-}
-
-/// A tool's result: its value as structured content, and as JSON text for the agents that
-/// read only the text
-fn tool_result(value: Json) -> Json {
-    json!({
-        "content": [{ "type": "text", "text": value.to_string() }],
-        "structuredContent": value,
-        "isError": false,
-    })
+    json!({ "tools": tools::definitions(), "ttlMs": TTL_MS, "cacheScope": "public" })
 }
 
 /// The acknowledgement of `subscriptions/listen`, the notification sent before any other on

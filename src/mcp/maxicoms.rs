@@ -12,7 +12,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use interprocess::local_socket::Stream;
@@ -52,13 +52,17 @@ impl Maxicoms {
 
     /// The maxicom `instance` names for a tool, by the CLI's rule (`client::pick`): its pid,
     /// its saved link's name or its address, else the only one running; why there's none
-    /// else, for the model to read
-    pub fn instance(&self, instance: Option<&str>, client: &str) -> Result<Arc<Maxicom>, String> {
+    /// else, for the model to read. With its `hello`, fresh
+    pub fn instance(
+        &self,
+        instance: Option<&str>,
+        client: &str,
+    ) -> Result<Found<Arc<Maxicom>>, String> {
         let (answering, silent) = self.found(client);
         if answering.is_empty() && silent.is_empty() {
             return Err(NONE_RUNNING.to_string());
         }
-        client::pick(instance, answering, "`instance`").map(|found| found.connection)
+        client::pick(instance, answering, "`instance`")
     }
 
     /// The maxicoms running now: those that answer, with their `hello` (asked again on a kept
@@ -89,7 +93,7 @@ impl Maxicoms {
                     location: running.location,
                     connection: maxicom,
                 }),
-                Ok(Err(_)) | Err(Lost::TimedOut) => silent.push(running),
+                Ok(Err(_)) | Err(Lost::TimedOut | Lost::Cancelled) => silent.push(running),
                 // quit since it was listed
                 Err(Lost::Gone) => {
                     self.lock().remove(&running.pid);
@@ -135,6 +139,8 @@ pub enum Lost {
     Gone,
     /// no reply in the time given
     TimedOut,
+    /// the agent cancelled the call before it was sent
+    Cancelled,
 }
 
 /// One maxicom reached: the pipe to it, written by the call threads one request at a time,
@@ -174,35 +180,130 @@ impl Maxicom {
         params: Json,
         wait: Option<Duration>,
     ) -> Result<Result<Json, RpcError>, Lost> {
-        let id = self.last_id.fetch_add(1, Ordering::SeqCst) + 1;
-        let (reply_to, reply) = mpsc::channel();
-        self.waiting.lock().insert(id, reply_to);
+        self.request(method, params, wait, None)
+    }
+
+    /// `run {command}`, announced: its reply once its job ends. `cancel` stops it: the job is
+    /// cancelled in maxicom as soon as its number is known, the reply then `CANCELLED`
+    pub fn run(&self, command: &str, cancel: &Cancel) -> Result<Result<Json, RpcError>, Lost> {
+        let params = json!({ "command": command, "announce": true });
+        self.request("run", params, None, Some(cancel))
+    }
+
+    /// A request and its reply: what `call` and `run` share. With `cancel`, the call listens
+    /// to it too while it waits
+    fn request(
+        &self,
+        method: &str,
+        params: Json,
+        wait: Option<Duration>,
+        cancel: Option<&Cancel>,
+    ) -> Result<Result<Json, RpcError>, Lost> {
+        let id = self.next_id();
+        let (heard_by, heard) = mpsc::channel();
+        if let Some(cancel) = cancel
+            && !cancel.listen(heard_by.clone())
+        {
+            return Err(Lost::Cancelled);
+        }
+        self.waiting.lock().insert(id, heard_by);
         // gone before the insert: its reader thread won't drop the sender
-        if self.waiting.is_gone() {
+        if self.waiting.is_gone() || self.write(id, method, params).is_err() {
             self.waiting.lock().remove(&id);
             return Err(Lost::Gone);
         }
-        let request = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
-        let written = {
-            let to_maxicom = (self.to_maxicom.lock()).unwrap_or_else(|p| p.into_inner());
-            let mut stream: &Stream = &to_maxicom;
-            writeln!(stream, "{request}").and_then(|()| stream.flush())
+        let deadline = wait.map(|wait| Instant::now() + wait);
+        let (mut job, mut cancelled) = (None, false);
+        let replied = loop {
+            let next = match deadline {
+                Some(deadline) => heard
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .map_err(|err| match err {
+                        mpsc::RecvTimeoutError::Timeout => Lost::TimedOut,
+                        mpsc::RecvTimeoutError::Disconnected => Lost::Gone,
+                    }),
+                None => heard.recv().map_err(|_| Lost::Gone),
+            };
+            match next {
+                Ok(Heard::Reply(reply)) => break Ok(reply),
+                Ok(Heard::Job(number)) => job = Some(number),
+                Ok(Heard::Cancel) => cancelled = true,
+                Err(lost) => break Err(lost),
+            }
+            // cancelled, its number known: stopped in maxicom, the reply still awaited
+            if cancelled && let Some(number) = job.take() {
+                let _ = self.write(self.next_id(), "cancel", json!({ "job": number }));
+            }
         };
-        if written.is_err() {
-            self.waiting.lock().remove(&id);
-            return Err(Lost::Gone);
+        if let Some(cancel) = cancel {
+            cancel.stop_listening();
         }
-        let replied = match wait {
-            Some(wait) => reply.recv_timeout(wait).map_err(|err| match err {
-                mpsc::RecvTimeoutError::Timeout => Lost::TimedOut,
-                mpsc::RecvTimeoutError::Disconnected => Lost::Gone,
-            }),
-            None => reply.recv().map_err(|_| Lost::Gone),
-        };
-        if replied == Err(Lost::TimedOut) {
+        if replied.is_err() {
             self.waiting.lock().remove(&id);
         }
         replied
+    }
+
+    fn next_id(&self) -> u64 {
+        self.last_id.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Writes a request to the maxicom, whole, under the lock the call threads share. A
+    /// request nobody waits for (`cancel`) has its reply dropped by the reader thread
+    fn write(&self, id: u64, method: &str, params: Json) -> io::Result<()> {
+        let request = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        let to_maxicom = (self.to_maxicom.lock()).unwrap_or_else(|p| p.into_inner());
+        let mut stream: &Stream = &to_maxicom;
+        writeln!(stream, "{request}").and_then(|()| stream.flush())
+    }
+}
+
+/// What a call waiting on a maxicom hears
+#[derive(Debug, PartialEq)]
+pub enum Heard {
+    /// its job's number, from the `job` notification of an announced `run`
+    Job(u64),
+    /// its reply
+    Reply(Result<Json, RpcError>),
+    /// the agent cancelled it
+    Cancel,
+}
+
+/// The cancel of one agent's call (MAX-296): `notifications/cancelled` sets it, and tells the
+/// call waiting on a maxicom, if one is
+#[derive(Default)]
+pub struct Cancel {
+    state: Mutex<(bool, Option<mpsc::Sender<Heard>>)>,
+}
+
+impl Cancel {
+    /// Cancels the call: the one waiting hears it, a later one doesn't start
+    pub fn cancel(&self) {
+        let mut state = self.lock();
+        state.0 = true;
+        if let Some(listener) = state.1.take() {
+            let _ = listener.send(Heard::Cancel);
+        }
+    }
+
+    /// `listener` told of the cancel from now on; false when it came already
+    fn listen(&self, listener: mpsc::Sender<Heard>) -> bool {
+        let mut state = self.lock();
+        if state.0 {
+            return false;
+        }
+        state.1 = Some(listener);
+        true
+    }
+
+    fn stop_listening(&self) {
+        self.lock().1 = None;
+    }
+
+    fn lock(&self) -> MutexGuard<'_, (bool, Option<mpsc::Sender<Heard>>)> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -215,17 +316,17 @@ impl Read for FromMaxicom {
     }
 }
 
-/// The calls waiting for a reply from one maxicom, by our request id, shared with its reader
-/// thread; gone once its connection ended, the senders then dropped
+/// The calls waiting on one maxicom, by our request id, shared with its reader thread; gone
+/// once its connection ended, the senders then dropped
 #[derive(Default)]
 struct Waiting {
-    replies: Mutex<HashMap<u64, mpsc::Sender<Result<Json, RpcError>>>>,
+    calls: Mutex<HashMap<u64, mpsc::Sender<Heard>>>,
     gone: AtomicBool,
 }
 
 impl Waiting {
-    fn lock(&self) -> MutexGuard<'_, HashMap<u64, mpsc::Sender<Result<Json, RpcError>>>> {
-        self.replies
+    fn lock(&self) -> MutexGuard<'_, HashMap<u64, mpsc::Sender<Heard>>> {
+        self.calls
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -236,8 +337,9 @@ impl Waiting {
 }
 
 /// The reader thread of one maxicom: each reply from it handed to the call waiting for it,
-/// until the connection ends, which leaves every waiting call `Lost::Gone`
-// TODO: (MAX-296) the notifications, for the event tools
+/// and each `job` notification to the call that announced it, until the connection ends,
+/// which leaves every waiting call `Lost::Gone`
+// TODO: (MAX-296) the other notifications, for the event tools
 fn read_from_maxicom(mut from_maxicom: impl BufRead, waiting: &Waiting) {
     let mut line = Vec::new();
     loop {
@@ -250,6 +352,15 @@ fn read_from_maxicom(mut from_maxicom: impl BufRead, waiting: &Waiting) {
         let Ok(Json::Object(mut message)) = serde_json::from_slice::<Json>(&line) else {
             continue;
         };
+        if message.get("method").and_then(Json::as_str) == Some("job") {
+            let params = &message["params"];
+            if let (Some(id), Some(job)) = (params["id"].as_u64(), params["job"].as_u64())
+                && let Some(call) = waiting.lock().get(&id)
+            {
+                let _ = call.send(Heard::Job(job));
+            }
+            continue;
+        }
         let Some(id) = message.get("id").and_then(Json::as_u64) else {
             continue;
         };
@@ -257,8 +368,8 @@ fn read_from_maxicom(mut from_maxicom: impl BufRead, waiting: &Waiting) {
             Some(error) => Err(RpcError::from_reply(&error)),
             None => Ok(message.remove("result").unwrap_or_default()),
         };
-        if let Some(reply_to) = waiting.lock().remove(&id) {
-            let _ = reply_to.send(reply);
+        if let Some(call) = waiting.lock().remove(&id) {
+            let _ = call.send(Heard::Reply(reply));
         }
     }
     // gone first, then the senders dropped: a call inserting after sees it gone

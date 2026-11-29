@@ -267,6 +267,15 @@ fn query(app: &mut App, params: Option<&Json>) -> Result<Json, RpcError> {
     Ok(json(&value))
 }
 
+/// A boolean param by its name, false when left out (MAX-296)
+fn bool_param(params: Option<&Json>, name: &str) -> Result<bool, RpcError> {
+    match params.and_then(|params| params.get(name)) {
+        None => Ok(false),
+        Some(Json::Bool(value)) => Ok(*value),
+        Some(_) => Err(RpcError::invalid_params(format!("\"{name}\" is a boolean"))),
+    }
+}
+
 /// A text param by its name, from params given by name: an error when it isn't a text, or
 /// when it is `required` and missing
 fn text_param<'a>(
@@ -701,7 +710,8 @@ impl Server {
     }
 
     /// A client's chain started as a job of `conn` (MAX-284), its reply kept for when the job
-    /// ends; an empty one answered at once
+    /// ends; an empty one answered at once. With `announce`, a `job` notification gives the
+    /// request's id and the job's number as soon as it is queued (MAX-296)
     fn start_run(
         &mut self,
         conn: u64,
@@ -709,6 +719,10 @@ impl Server {
         request: &Request,
         invocations: Vec<Invocation>,
     ) -> Option<String> {
+        let announce = match bool_param(request.params.as_ref(), "announce") {
+            Ok(announce) => announce,
+            Err(error) => return (request.id.as_ref()).map(|id| rpc::reply(id, Err(error))),
+        };
         let origin = Origin::Client {
             conn,
             name: self.names.get(&conn).cloned(),
@@ -717,6 +731,11 @@ impl Server {
             (Some(job), _) => {
                 if let Some(id) = &request.id {
                     self.runs.insert(job, (conn, id.clone()));
+                    // its number at once, for a `cancel {job}` before it ends (MAX-296)
+                    if announce {
+                        let params = json!({ "id": id, "job": job });
+                        self.reply(conn, rpc::notification("job", params));
+                    }
                 }
                 None
             }

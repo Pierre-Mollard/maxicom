@@ -150,8 +150,9 @@ error. Some methods still do their work:
 ### Notifications from maxicom
 
 maxicom sends notifications to the sessions that subscribed: the events,
-and the news that a stream moved on. They have a `method` and `params`, and
-no `id`:
+and the news that a stream moved on. A `run` or a `send` with `announce`
+gets one more, its job's number. They have a `method` and `params`, and no
+`id`:
 
 ```json
 {"jsonrpc":"2.0","method":"rx","params":{"newest":1199}}
@@ -255,6 +256,7 @@ runs what you type, and replies when the job ends.
 | Param | Type | Required | Is |
 | --- | --- | --- | --- |
 | `command` | string | yes | A command line: one command or several separated by `;` |
+| `announce` | boolean | no | `true`: a [`job`](#job) notification gives the job's number as soon as it is queued. `false` by default |
 
 The line is parsed first. If it doesn't parse, the reply is an error at
 once and nothing runs. Otherwise the job goes into the queue, which runs the
@@ -294,8 +296,20 @@ is off in [api] (1 more not run)"`.
 | 112 | You refused a command in the ask popup, or didn't answer within `ask_timeout` |
 | 113 | It was cancelled: by this session's `cancel`, by yours, by `disconnect-clients` |
 
-Errors at once: -32602 when `command` is missing or not a string; 101 to
-106 and 108 when the line doesn't parse.
+Errors at once: -32602 when `command` is missing or not a string, or when
+`announce` isn't a boolean; 101 to 106 and 108 when the line doesn't parse.
+
+The job's number comes with the reply, once the job ended. To cancel one
+job while others of the session run, ask for its number at once with
+`announce`, then send `cancel` with it:
+
+```json
+{"jsonrpc":"2.0","id":7,"method":"run","params":{"command":"wait-for-ms 60000 OK","announce":true}}
+{"jsonrpc":"2.0","method":"job","params":{"id":7,"job":4}}
+{"jsonrpc":"2.0","id":8,"method":"cancel","params":{"job":4}}
+{"jsonrpc":"2.0","id":8,"result":{"notes":["Cancelled job 4"]}}
+{"jsonrpc":"2.0","id":7,"error":{"code":113,"message":"cancelled"}}
+```
 
 A job of a program never shows a toast or opens a popup, except `notify`,
 which is there for that.
@@ -309,6 +323,7 @@ the others, replied to once the bytes are written.
 | Param | Type | Required | Is |
 | --- | --- | --- | --- |
 | `bytes` | string | yes | The bytes, base64 with padding (RFC 4648) |
+| `announce` | boolean | no | As for `run` |
 
 The result is `run`'s: `{"job": 3, "notes": [], "values": []}`. Its errors
 are `run`'s too, and -32602 when `bytes` is missing or isn't base64.
@@ -382,6 +397,19 @@ Takes event kinds and streams off what this session follows.
 Errors: `subscribe`'s for `events`; 111 when `read` is off.
 
 ## Notifications
+
+### job
+
+The job of a `run` or a `send` sent with `announce` was queued. Only the
+session that sent it gets this, and only when it asked:
+
+| Param | Type | Is |
+| --- | --- | --- |
+| `id` | number or string | The `id` of the `run` or `send` |
+| `job` | number | The job's number, for `cancel` |
+
+It comes before the request's reply. A line with nothing to run gets no
+job, so no notification: its reply comes at once.
 
 ### event
 

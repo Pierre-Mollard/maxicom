@@ -4,10 +4,12 @@
 //! the maxicoms', their API sockets (`maxicoms`). Each request of the agent runs on its own call
 //! thread, so a long call doesn't hold the others; stdin closing ends the server
 mod maxicoms;
+mod output;
 mod protocol;
+mod tools;
 
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     io::{self, BufRead, Write},
     process::ExitCode,
     sync::{Arc, Mutex},
@@ -18,6 +20,7 @@ use serde_json::Value as Json;
 
 use crate::api::rpc::{self, RpcError};
 
+use maxicoms::Cancel;
 use protocol::{Answer, Server};
 
 /// `maxicom mcp` with `args`, the words after `mcp`
@@ -60,24 +63,34 @@ impl<W: Write> ToAgent<W> {
     }
 }
 
-/// The agent's requests still running, by their id's JSON text: a request cancelled is taken
-/// out, and its call thread then sends no reply
+/// The agent's requests still running, by their id's JSON text, each with its cancel: a
+/// request cancelled is taken out, its call told (MAX-296), and its call thread then sends no
+/// reply
 #[derive(Default)]
 struct RunningCalls {
-    ids: Mutex<HashSet<String>>,
+    ids: Mutex<HashMap<String, Arc<Cancel>>>,
 }
 
 impl RunningCalls {
-    fn start(&self, id: &Json) {
-        self.lock().insert(id.to_string());
+    /// `id` running: its cancel, for its call
+    fn start(&self, id: &Json) -> Arc<Cancel> {
+        let cancel = Arc::new(Cancel::default());
+        self.lock().insert(id.to_string(), Arc::clone(&cancel));
+        cancel
     }
 
     /// Takes `id` out: whether it was still running, so its reply is due
     fn finish(&self, id: &Json) -> bool {
-        self.lock().remove(&id.to_string())
+        self.lock().remove(&id.to_string()).is_some()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+    /// Takes `id` out and cancels its call: whether it was still running
+    fn cancel(&self, id: &Json) -> bool {
+        let cancel = self.lock().remove(&id.to_string());
+        cancel.inspect(|cancel| cancel.cancel()).is_some()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Cancel>>> {
         self.ids
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -129,7 +142,7 @@ pub fn serve_agent<W: Write + Send + 'static>(
             continue;
         };
         call_threads.retain(|call| !call.is_finished());
-        running.start(&id);
+        let cancel = running.start(&id);
         let to_agent = Arc::clone(to_agent);
         let running = Arc::clone(&running);
         let server = Arc::clone(&server);
@@ -137,7 +150,7 @@ pub fn serve_agent<W: Write + Send + 'static>(
         let spawned = std::thread::Builder::new()
             .name(format!("mcp-call {id}"))
             .spawn(move || {
-                let answer = server.answer(&request);
+                let answer = server.answer(&request, &cancel);
                 if !running.finish(&id) {
                     return;
                 }
@@ -155,12 +168,11 @@ pub fn serve_agent<W: Write + Send + 'static>(
     call_threads
 }
 
-/// `notifications/cancelled`: the request it names gets no reply. An unknown or ended one is
-/// ignored, as the spec says
-// TODO: (MAX-296) cancel the API job too, once a tool runs one
+/// `notifications/cancelled`: the request it names gets no reply, and its job in maxicom is
+/// cancelled (MAX-296). An unknown or ended one is ignored, as the spec says
 fn cancel(running: &RunningCalls, params: Option<&Json>) {
     if let Some(id) = params.and_then(|params| params.get("requestId"))
-        && running.finish(id)
+        && running.cancel(id)
     {
         eprintln!("maxicom mcp: call {id} cancelled");
     }

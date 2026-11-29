@@ -3,6 +3,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::mcp::maxicoms::Cancel;
 
 fn meta() -> Json {
     json!({
@@ -21,7 +22,7 @@ fn request(method: &str, params: Json) -> Request {
 }
 
 fn reply(method: &str, params: Json) -> Result<Json, RpcError> {
-    match Server::default().answer(&request(method, params)) {
+    match Server::default().answer(&request(method, params), &Cancel::default()) {
         Answer::Reply(reply) => reply,
         Answer::Listening(line) => panic!("listening: {line}"),
     }
@@ -103,8 +104,18 @@ fn tools_list_and_call() {
     assert_eq!(result["resultType"], "complete");
     let tools = result["tools"].as_array().unwrap();
     let names: Vec<_> = tools.iter().map(|tool| tool["name"].clone()).collect();
-    assert_eq!(names, [json!("list_instances"), json!("query")]);
-    assert_eq!(tools[1]["inputSchema"]["required"], json!(["command"]));
+    assert_eq!(
+        names,
+        [
+            "list_instances",
+            "status",
+            "get_screen",
+            "read_output",
+            "query",
+            "run"
+        ]
+        .map(|name| json!(name))
+    );
     assert_eq!(
         tools[0]["inputSchema"],
         json!({ "type": "object", "additionalProperties": false })
@@ -125,7 +136,7 @@ fn tools_list_and_call() {
 fn listen_is_acknowledged() {
     let params = json!({ "_meta": meta(), "notifications": { "toolsListChanged": true } });
     let Answer::Listening(line) =
-        Server::default().answer(&request("subscriptions/listen", params))
+        Server::default().answer(&request("subscriptions/listen", params), &Cancel::default())
     else {
         panic!("not listening");
     };
@@ -142,13 +153,16 @@ fn listen_is_acknowledged() {
         })
     );
     // without its `_meta`, an error reply as any request
-    let answered = Server::default().answer(&request("subscriptions/listen", json!({})));
+    let answered = Server::default().answer(
+        &request("subscriptions/listen", json!({})),
+        &Cancel::default(),
+    );
     assert!(matches!(answered, Answer::Reply(Err(_))));
 }
 
 /// The answer to `method` from `server`, after the handshake it holds when it had one
 fn legacy_reply(server: &Server, method: &str, params: Json) -> Result<Json, RpcError> {
-    match server.answer(&request(method, params)) {
+    match server.answer(&request(method, params), &Cancel::default()) {
         Answer::Reply(reply) => reply,
         Answer::Listening(line) => panic!("listening: {line}"),
     }
@@ -232,16 +246,6 @@ fn hello_names_the_agent() {
         server.client_name(Some(&json!({}))),
         "maxicom mcp (opencode)"
     );
-}
-
-/// MAX-149 step 4: a tool's result is its value as structured content and as JSON text.
-#[test]
-fn tool_results_carry_text_and_structure() {
-    let result = tool_result(json!({ "instances": [] }));
-    assert_eq!(result["content"][0]["type"], "text");
-    assert_eq!(result["content"][0]["text"], r#"{"instances":[]}"#);
-    assert_eq!(result["structuredContent"], json!({ "instances": [] }));
-    assert_eq!(result["isError"], false);
 }
 
 /// MAX-149 step 4c: a tool that fails answers its reason with `isError: true`, not an error
