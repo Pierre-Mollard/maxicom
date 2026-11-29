@@ -38,6 +38,9 @@ pub struct PaletteColors {
     pub text_good: Color,
     pub unselected: Color,
     pub links: [Color; 8],
+    /// What the API's clients do (MAX-286): the status bar's `API` block and the mode badge's
+    /// sweep, their marks. An RGB color, so the sweep's trail can fade
+    pub api: Color,
 }
 
 impl Default for PaletteColors {
@@ -52,6 +55,7 @@ impl Default for PaletteColors {
             text_good: Color::Green,
             unselected: Color::White,
             links: [75, 141, 211, 117, 183, 110, 176, 152].map(Color::Indexed),
+            api: Color::Rgb(0xb4, 0x8c, 0xff),
         }
     }
 }
@@ -161,8 +165,6 @@ pub struct UiStyles {
     /// A mark's letter in the history's left column, and on the scrollbar (MAX-164)
     pub mark: ConfigStyle,
     pub scrollbar_mark: ConfigStyle,
-    /// A client's mark's letter (MAX-286); its color for its scrollbar tick and its flash
-    pub mark_client: ConfigStyle,
 }
 
 impl UiStyles {
@@ -232,11 +234,6 @@ impl Default for UiStyles {
                     .add_modifier(Modifier::BOLD),
             ),
             scrollbar_mark: ConfigStyle::from_fg(Color::Yellow),
-            mark_client: ConfigStyle::new(
-                Style::default()
-                    .fg(Color::Magenta)
-                    .add_modifier(Modifier::BOLD),
-            ),
         }
     }
 }

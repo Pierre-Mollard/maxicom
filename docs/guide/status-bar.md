@@ -56,7 +56,7 @@ as between `[{time}](...)` and `[| ](...)` below.
 ```toml
 [ui.status_bar]
 left = '''
-[ {mode} ](prefix?(bg=secondary fg=black bold):mark?(bg=good fg=black bold):search?(bg=search fg=black bold):copy_raw?(bg=selection_raw fg=black bold):copy?(bg=selection fg=black bold):(fg=primary bold))\
+[ {mode} ](client_busy?(bold sweep=api):prefix?(bg=secondary fg=black bold):mark?(bg=good fg=black bold):search?(bg=search fg=black bold):copy_raw?(bg=selection_raw fg=black bold):copy?(bg=selection fg=black bold):(fg=primary bold))\
     [|](muted prio=3)\
     [ {port}](link prio=3)\
     [ |](muted prio=3)\
@@ -87,7 +87,7 @@ right = '''
     [ | ](muted prio=4)\
     [{time}](secondary prio=4) \
     [| ](clients?muted:rec?muted:mashing?muted:replaying?muted:has_scroll?muted:hide prio=3)\
-    [API {clients}](clients?(client_busy?(fg=secondary bold):client_reading?(fg=secondary bold):secondary):hide prio=1)\
+    [API {clients}](clients?(client_busy?(fg=api bold):client_reading?(fg=api bold):api):hide prio=1)\
     [ ](clients?muted:hide prio=1)\
     [● REC](rec?(fg=warn bold):hide click=record prio=1)\
     [ ](rec?muted:hide prio=1)\
@@ -109,7 +109,7 @@ layout = "border"
 ```
 
 What needs you sits at the right end: the [API](api.md) clients connected
-(`API 2`, in bold while one acts or reads), a recording (`● REC`), a `mash`
+(`API 2` in the palette's `api` color, in bold while one acts or reads), a recording (`● REC`), a `mash`
 you can cancel, a replay and its `« live` button, after a `|` when one of
 them or the scroll position shows. When the bar is too narrow,
 those stay after RX / TX are gone (see [When it doesn't fit](#when-it-doesnt-fit)).
@@ -243,7 +243,7 @@ and `bg=<color>` you set either one; `fg=none` and `bg=none` clear them.
 
 | Colors | From |
 | --- | --- |
-| `main` (or `primary`), `secondary`, `ternary`, `text`, `muted`, `warn` (`warning`), `good` (`ok`, `success`), `unselected` | The theme's [palette](theme.md#palette) |
+| `main` (or `primary`), `secondary`, `ternary`, `text`, `muted`, `warn` (`warning`), `good` (`ok`, `success`), `unselected`, `api` | The theme's [palette](theme.md#palette) |
 | `selection`, `selection_raw` | The background of `[ui.selection]` / `[ui.selection_raw]`, which the default mode badge takes in copy mode |
 | `search` | The background of `[search.search_indicator]`, which the default mode badge takes while you type a search |
 | `match`, `match_active` | The search highlights |
@@ -260,6 +260,25 @@ and `bg=<color>` you set either one; `fg=none` and `bg=none` clear them.
 (`default`).
 
 `hide` (`hidden`, `none`) leaves the block out.
+
+### Sweep
+
+`sweep=<color>` draws the block on the bar's background and moves a cell of
+that color from one end of the block to the other and back, the cells it
+just left fading behind it. The text is in the bar's background color on
+the bright cells and in the sweep's color on the others, so it reads all the
+way. The sweep takes over the block's other colors: the default mode badge
+sweeps in the palette's `api` color while an [API](api.md) client acts
+(`client_busy`), over the prefix and copy mode colors too, so you see a
+script or an agent at work at a glance; the badge's text still says `COPY`,
+`SRCH` or `MARK`.
+
+It takes any color above; the trail fades only when the color and the
+bar's background are both `#RRGGBB`, else the head and the cell behind it
+show and the rest stays plain.
+
+The bar is drawn again 25 times a second only while a block sweeps.
+`animations = false` in [`[ui]`](settings.md#ui) stops every sweep.
 
 ### Mouse
 
@@ -315,6 +334,7 @@ A block without `click=` runs what its first variable implies:
 | `{pan_offset}`, `{pan_max}` | Back to the left edge |
 | `{send_file}`, `{send_percent}`, `{send_rate}`, `{send_eta}` | Stop sending the file |
 | `{plot}` | Freeze / unfreeze the plot |
+| `{clients}` | Open the [API clients](api.md#the-clients-popup) |
 | `{scroll_pos}`, `{scroll_pos_up}`, `{scroll_percent}`, `{scroll_offset}` | Back to the live output |
 
 A variable in plain text, outside `[...]`, is clickable on its own.

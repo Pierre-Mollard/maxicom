@@ -950,7 +950,7 @@ impl Default for StatusBarConfig {
     fn default() -> Self {
         Self {
             left: block_lines(&[
-                "[ {mode} ](prefix?(bg=secondary fg=black bold):mark?(bg=good fg=black bold):search?(bg=search fg=black bold):copy_raw?(bg=selection_raw fg=black bold):copy?(bg=selection fg=black bold):(fg=primary bold))",
+                "[ {mode} ](client_busy?(bold sweep=api):prefix?(bg=secondary fg=black bold):mark?(bg=good fg=black bold):search?(bg=search fg=black bold):copy_raw?(bg=selection_raw fg=black bold):copy?(bg=selection fg=black bold):(fg=primary bold))",
                 "[|](muted prio=3)",
                 "[ {port}](link prio=3)",
                 "[ |](muted prio=3)",
@@ -987,7 +987,7 @@ impl Default for StatusBarConfig {
                 "[ | ](muted prio=4)",
                 "[{time}](secondary prio=4) ",
                 "[| ](clients?muted:rec?muted:mashing?muted:replaying?muted:has_scroll?muted:hide prio=3)",
-                "[API {clients}](clients?(client_busy?(fg=secondary bold):client_reading?(fg=secondary bold):secondary):hide prio=1)",
+                "[API {clients}](clients?(client_busy?(fg=api bold):client_reading?(fg=api bold):api):hide prio=1)",
                 "[ ](clients?muted:hide prio=1)",
                 "[● REC](rec?(fg=warn bold):hide click=record prio=1)",
                 "[ ](rec?muted:hide prio=1)",
@@ -1129,6 +1129,9 @@ pub struct UiConfig {
     /// A notification after each copy, saying what was copied (MAX-269); off, only a clipboard
     /// error shows
     pub notify_copy: bool,
+    /// The animations showing what the API's clients do (MAX-286): the mode badge's sweep
+    /// while one acts; off, none moves and no frame is drawn for them
+    pub animations: bool,
     /// Send the zero-width chars a cell holds (emoji joiners and selectors, soft hyphens) to
     /// the host terminal as received: only right when the host counts them as vt100 does,
     /// else the screen drawn drifts (MAX-270). Copy and search always have them
@@ -1181,6 +1184,7 @@ impl Default for UiConfig {
             middle_click_paste: true,
             transfer_row: true,
             notify_copy: true,
+            animations: true,
             draw_zero_width: false,
             draw_unsure_width: false,
             hide_borders_below: [60, 16],

@@ -66,6 +66,7 @@ these names too (`main`, `secondary`...).
 | `text_warn` | `Red` | Alerts (`warn`): `● REC`, `+CR`, armed triggers |
 | `text_good` | `Green` | Good states |
 | `unselected` | `White` | Unselected items |
+| `api` | `#B48CFF` | What [API](api.md) clients do: the status bar's `API` block and the mode badge's sweep, the API's notifications' border, the comets around the history's box while one reads, the marks they set (their letter, scrollbar tick, flash and row in the marks popup). Keep it a `#RRGGBB` color: the sweep's and the comets' trails fade only between RGB colors (while the comets run, the whole box takes a light tint of `api`) |
 | `links` | 8 indexes | The colors given to links, one per port and the same at every launch (status bar `link`, session browser, directory), unless a [saved link](saved-links.md#its-color) has its own |
 
 ### `[ui]`
@@ -85,7 +86,6 @@ these names too (`main`, `secondary`...).
 | `scrollbar_thumb` / `scrollbar_track` | `DarkGray` / `#303038` | The scrollbar |
 | `flash` | `DarkGray` on `White` | The flash when a screenshot is taken, and on a mark's line after a jump |
 | `mark` / `scrollbar_mark` | `Yellow` bold / `Yellow` | A mark's letter in the history's left column / on the scrollbar |
-| `mark_client` | `Magenta` bold | A mark an [API](api.md) client set: its letter; its color for its scrollbar tick, the flash of a jump to it and its row in the marks popup |
 
 The selection colors match the copy mode badge: magenta in the text, red
 while the cursor is in the raw side panel. The panel without the cursor

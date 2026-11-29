@@ -14,6 +14,7 @@ use crate::{
 };
 
 // Re-exports
+pub use clients::{ClientBrowser, ClientRow};
 pub use command_line::CommandLine;
 pub use directory::{Directory, DirectoryTab};
 pub use help::{HelpCategory, HelpDialog};
@@ -30,6 +31,7 @@ pub use sessions::SessionBrowser;
 pub use settings::SettingsDialog;
 pub use triggers::TriggerBrowser;
 
+pub mod clients;
 pub mod command_line;
 pub mod directory;
 pub mod help;
@@ -67,6 +69,8 @@ pub enum Overlay {
     Profiles(ProfileBrowser),
     Marks(MarkBrowser),
     Notices(NoticeBrowser),
+    /// The API clients connected (MAX-286)
+    Clients(ClientBrowser),
     /// A query's answer (MAX-165)
     Query(QueryView),
     Directory(Directory),
@@ -134,6 +138,14 @@ pub enum PopupTarget {
     MarkDelete,
     NoticeRow(usize),
     NoticeCopy,
+    /// A row of the clients popup (MAX-286)
+    ClientRow(usize),
+    /// The clients popup's Disconnect button: asks first
+    ClientDisconnect,
+    /// The clients popup's question answered yes
+    ClientConfirm,
+    /// The clients popup's question answered no
+    ClientCancel,
     /// A line of a query's answer (MAX-165)
     QueryRow(usize),
     /// The query popup's Copy button: the selected line
@@ -228,6 +240,8 @@ pub enum OverlayResponse {
     JumpMark(char),
     DeleteMark(char),
     AddMark(Option<usize>),
+    /// The clients popup's yes: that connection dropped, its jobs cancelled (MAX-286)
+    DisconnectClient(u64),
 }
 
 impl Overlay {
@@ -288,6 +302,7 @@ impl Overlay {
             Overlay::Profiles(browser) => browser.handle_action(action),
             Overlay::Marks(browser) => browser.handle_action(action),
             Overlay::Notices(browser) => browser.handle_action(action),
+            Overlay::Clients(browser) => browser.handle_action(action),
             Overlay::Query(view) => view.handle_action(action),
             Overlay::Directory(directory) => directory.handle_action(action),
             Overlay::LinkForm(form) => form.handle_action(action),

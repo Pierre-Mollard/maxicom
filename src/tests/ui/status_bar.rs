@@ -518,13 +518,13 @@ fn default_center_and_right() {
 
 /// MAX-286 (step 2): `{clients}` is how many API clients are connected, empty with none;
 /// the default right part shows `API n` after a `|` while one is (`clients`), in bold while
-/// one acts (`client_busy`) or reads (`client_reading`); a click does nothing yet.
+/// one acts (`client_busy`) or reads (`client_reading`); a click opens the clients popup.
 /// How: no client, two, one of them reading.
 #[test]
 fn api_clients() {
     let mut a = app(Mode::Terminal);
     let right = StatusBarConfig::default().right;
-    const SECONDARY: &str = "Some(Yellow)";
+    let api = format!("Some({:?})", ThemeConfig::default().palette.api);
     let after_time = |a: &App| render(&right, a)[6..].to_vec();
     assert_eq!(render("{clients}", &a), [plain("")]);
     assert!(after_time(&a).is_empty());
@@ -536,13 +536,121 @@ fn api_clients() {
         after_time(&a),
         [
             span("| ", MUTED, BG, "NONE"),
-            span("API 2", SECONDARY, BG, "NONE"),
+            span("API 2", &api, BG, "NONE"),
             span(" ", MUTED, BG, "NONE"),
         ]
     );
     a.client_read(1);
-    assert_eq!(after_time(&a)[1], span("API 2", SECONDARY, BG, "BOLD"));
-    assert_eq!(Var::Clients.click(), None);
+    assert_eq!(after_time(&a)[1], span("API 2", &api, BG, "BOLD"));
+    assert_eq!(
+        Var::Clients.click(),
+        Some(ClickAction::Run(KeyBindingAction::Clients))
+    );
+}
+
+/// MAX-286 (step 4a): the sweep's head moves one cell every three steps from one end of the
+/// block to the other and back, the cells it left fading behind it (the brightest kept where
+/// the trail crosses at a turn); a one-cell block stays put.
+/// How: the head over 4 cells for 8 moves; each cell's brightness at a few steps; 1 cell.
+#[test]
+fn sweep_goes_back_and_forth() {
+    let heads: Vec<usize> = (0..8).map(|moves| sweep_head(4, moves)).collect();
+    assert_eq!(heads, [0, 1, 2, 3, 2, 1, 0, 1]);
+    assert_eq!(sweep_head(1, 5), 0);
+    // at the start, no trail yet; the head stays three steps on a cell
+    assert_eq!(sweep_levels(4, 0), [1.0, 0.0, 0.0, 0.0]);
+    assert_eq!(sweep_levels(4, 2), [1.0, 0.0, 0.0, 0.0]);
+    // going right: the head on 3, the cells left fading on its left
+    assert_eq!(sweep_levels(4, 9), [0.3, 0.48, 0.7, 1.0]);
+    // turned: the head back on 2, the trail on 3 then 2 (kept bright), 1 and 0
+    assert_eq!(sweep_levels(4, 12), [0.17, 0.3, 1.0, 0.7]);
+    assert_eq!(sweep_levels(1, 9), [1.0]);
+}
+
+/// MAX-286 (step 4a): the sweep draws over the block's own colors: each cell's background is
+/// blended from the bar's toward the sweep's color by its brightness, its text in the bar's
+/// color on the bright cells and in the sweep's on the dim ones, never mixed; on a named
+/// color the bright cells take it and the others the bar's.
+/// How: " TERM " at step 9 (head on cell 3), the block blue on cyan, the bar black, an RGB
+/// sweep then a named one.
+#[test]
+fn sweep_trail_fades() {
+    let style = Style::default().fg(Color::Cyan).bg(Color::Blue);
+    let bar = Color::Rgb(0, 0, 0);
+    let cells = |color| -> Vec<String> {
+        (swept_spans(" TERM ", style, (color, bar), 9).iter())
+            .map(|span| format!("{}|{:?}|{:?}", span.content, span.style.fg, span.style.bg))
+            .collect()
+    };
+    assert_eq!(
+        cells(Color::Rgb(200, 100, 0)),
+        [
+            " |Some(Rgb(200, 100, 0))|Some(Rgb(60, 30, 0))",
+            "T|Some(Rgb(200, 100, 0))|Some(Rgb(96, 48, 0))",
+            "E|Some(Rgb(0, 0, 0))|Some(Rgb(140, 70, 0))",
+            "R|Some(Rgb(0, 0, 0))|Some(Rgb(200, 100, 0))",
+            "M|Some(Rgb(200, 100, 0))|Some(Rgb(0, 0, 0))",
+            " |Some(Rgb(200, 100, 0))|Some(Rgb(0, 0, 0))",
+        ]
+    );
+    assert_eq!(
+        cells(Color::Red),
+        [
+            " |Some(Red)|Some(Rgb(0, 0, 0))",
+            "T|Some(Red)|Some(Rgb(0, 0, 0))",
+            "E|Some(Rgb(0, 0, 0))|Some(Red)",
+            "R|Some(Rgb(0, 0, 0))|Some(Red)",
+            "M|Some(Red)|Some(Rgb(0, 0, 0))",
+            " |Some(Red)|Some(Rgb(0, 0, 0))",
+        ]
+    );
+}
+
+/// MAX-286 (step 4a): `sweep=<color>` draws the block a cell per span, its text kept; the
+/// default mode badge sweeps in the palette's `api` color while a client acts
+/// (`client_busy`), its head on that color with the bar's as text, over the prefix's pill
+/// too, not otherwise; with `[ui] animations` off nothing sweeps.
+/// How: `[ TERM ](sweep=red)`; the default left part with no client, then a client's command
+/// just run, then the prefix on; then animations off.
+#[test]
+fn sweep_style_word() {
+    let mut a = app(Mode::Terminal);
+    let texts = |spans: &[String]| -> String {
+        spans.iter().map(|s| s.split('|').next().unwrap()).collect()
+    };
+    let spans = render("[ TERM ](sweep=red)", &a);
+    assert_eq!(spans.len(), 6, "{spans:?}");
+    assert_eq!(texts(&spans), " TERM ");
+    let red = spans
+        .iter()
+        .filter(|span| span.ends_with("|Some(Red)|NONE"));
+    assert!((1..=2).contains(&red.count()), "{spans:?}");
+
+    let left = StatusBarConfig::default().left;
+    assert_eq!(render(&left, &a)[0].split('|').next(), Some(" TERM "));
+    a.client_connected(1);
+    a.client_ran(1, "mark a".to_string());
+    let spans = render(&left, &a);
+    assert_eq!(texts(&spans[..6]), " TERM ");
+    let theme = ThemeConfig::default();
+    let (api, bar) = (theme.palette.api, theme.ui.status_bar.bg.unwrap());
+    let head = format!("|Some({bar:?})|Some({api:?})|");
+    let heads = |spans: &[String]| spans[..6].iter().filter(|s| s.contains(&head)).count();
+    assert_eq!(heads(&spans), 1, "{spans:?}");
+    // every cell on the bar's background at least, in the border layout too
+    assert!(
+        spans[..6].iter().all(|s| !s.contains("|Some(Reset)|")),
+        "{spans:?}"
+    );
+    // over the prefix's pill: still the sweep
+    a.update(Action::App(AppAction::SetPrefix(true)));
+    let spans = render(&left, &a);
+    assert_eq!(heads(&spans), 1, "{spans:?}");
+    a.update(Action::App(AppAction::SetPrefix(false)));
+
+    a.settings_mut().ui.animations = false;
+    assert_eq!(render(&left, &a)[0].split('|').next(), Some(" TERM "));
+    assert_eq!(render("[ TERM ](sweep=red)", &a).len(), 1);
 }
 
 /// MAX-6: the default center shows how many triggers are armed, hidden while none is;
@@ -834,7 +942,7 @@ fn link_style_takes_the_saved_color() {
     let theme = ThemeConfig::default();
     let colors = |app: &App, template: &str| {
         let compiled = CompiledTemplate::new(template, &theme);
-        let (spans, _) =
+        let (spans, _, _) =
             compiled.spans_and_clicks(app, *theme.ui.status_bar, "TIME", Fit::default());
         (spans[0].style.fg, spans[0].style.bg)
     };

@@ -106,7 +106,18 @@ fn job(job: &Job) -> Value {
         entries.push(("name".to_string(), Value::text(name)));
     }
     let next = job.commands().front().map_or("none", |next| next.spec.name);
-    let wait = match job.wait() {
+    let wait = wait_word(job.wait());
+    entries.extend([
+        ("next".to_string(), Value::text(next)),
+        ("left".to_string(), Value::Int(job.commands().len() as i64)),
+        ("wait".to_string(), Value::text(wait)),
+    ]);
+    Value::Map(entries)
+}
+
+/// What a job waits for, as `status` names it (MAX-283)
+pub fn wait_word(wait: Option<Wait>) -> &'static str {
+    match wait {
         None => "none",
         Some(Wait::Until(_)) => "time",
         Some(Wait::LinkOpen { .. }) => "link-open",
@@ -114,13 +125,41 @@ fn job(job: &Job) -> Value {
         Some(Wait::Text { .. }) => "text",
         Some(Wait::Transfer) => "transfer",
         Some(Wait::Asked { .. }) => "user",
-    };
-    entries.extend([
-        ("next".to_string(), Value::text(next)),
-        ("left".to_string(), Value::Int(job.commands().len() as i64)),
-        ("wait".to_string(), Value::text(wait)),
-    ]);
-    Value::Map(entries)
+    }
+}
+
+/// `clients` (MAX-286), for a trigger, a profile or a client (the user gets the popup): each
+/// API client connected, by its connection's number: its name when its `hello` gave one, when
+/// it connected, its jobs running with what each waits for, its last command and when, what
+/// the user let it do always
+pub fn clients(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
+    let rows = app.client_rows().into_iter().map(|row| {
+        let mut entries = vec![("conn".to_string(), Value::Int(row.conn as i64))];
+        if let Some(name) = row.name {
+            entries.push(("name".to_string(), Value::Text(name)));
+        }
+        entries.push(("since".to_string(), time(row.since)));
+        let jobs = (row.jobs.into_iter())
+            .map(|(id, wait)| {
+                Value::Map(vec![
+                    ("id".to_string(), Value::Int(id as i64)),
+                    ("wait".to_string(), Value::text(wait)),
+                ])
+            })
+            .collect();
+        entries.push(("jobs".to_string(), Value::List(jobs)));
+        if let Some((line, at)) = row.last {
+            entries.push(("last".to_string(), Value::Text(line)));
+            entries.push(("last_time".to_string(), time(at)));
+        }
+        let always = row
+            .always
+            .into_iter()
+            .map(|access| Value::text(access_word(access)));
+        entries.push(("always".to_string(), Value::List(always.collect())));
+        Value::Map(entries)
+    });
+    Ok(Value::List(rows.collect()))
 }
 
 /// `commands [name]` (MAX-283), the API's description of itself: bare, every command's name

@@ -233,7 +233,8 @@ queue: it never waits and changes nothing.
 The result is the getter's value as JSON, see [Values](#values). The
 getters and what each gives are listed in
 [Reading the state](command-line.md#reading-the-state). The commands that
-open a popup of content for you, `marks`, `triggers` and `notifications`,
+open a popup of content for you, `marks`, `triggers`, `notifications` and
+`clients`,
 give that content as their value.
 
 ```json

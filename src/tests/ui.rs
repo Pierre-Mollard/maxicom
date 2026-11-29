@@ -3841,6 +3841,33 @@ fn mouse_wheel_scrolls_and_pans() {
     ));
 }
 
+/// MAX-286: the API's notices have the palette's `api` border, a client's connect box and
+/// the API's own box alike, their title still saying their level; the others keep their
+/// level's color.
+/// How: client `py` connected (its `api:py` box), a warning in the `api` box, a plain info;
+/// each box's top-left corner.
+#[test]
+fn api_toasts_have_the_api_border() {
+    use crate::notification::API_SLOT;
+    let mut h = Harness::line_mode(LineDisplayMode::Pretty, 100, 30);
+    h.app.client_connected(1);
+    h.app.client_named(1, "py");
+    h.app
+        .show_note(Note::warn("API not started: busy").in_slot(API_SLOT));
+    h.app.show_note(Note::info("plain toast"));
+    let rows = h.draw();
+    let api = ThemeConfig::default().palette.api;
+    let corner = |text: &str| {
+        let (_, y) = cell_of(&rows, text);
+        let x = rows[y as usize - 1].chars().position(|c| c == '┌').unwrap() as u16;
+        h.terminal.backend().buffer()[(x, y - 1)].fg
+    };
+    assert_eq!(corner("API client 'py' connected"), api, "{rows:#?}");
+    assert_eq!(corner("API not started: busy"), api);
+    assert!(has(&rows, "Warning"), "{rows:#?}");
+    assert_ne!(corner("plain toast"), api);
+}
+
 /// MAX-197: a press anywhere on a toast dismisses that one, the others kept, and goes no
 /// further: the popup under it stays open. A press beside the toasts doesn't touch them.
 /// How: two toasts over the help popup, a press on the first one's text, then on the
@@ -9756,7 +9783,7 @@ fn mark_jump_flashes_its_line() {
 }
 
 /// MAX-286: a mark a client adds keeps its name: its letter in the left column and on the
-/// scrollbar is in `mark_client`'s color, the flash of a jump to it on that color, the popup
+/// scrollbar is in the palette's `api` color, the flash of a jump to it on that color, the popup
 /// shows its letter in that color and the name before its text, and the `marks` value names
 /// it; the user's marks keep their colors.
 /// How: the marked lines (a and b the user's) with borders, `mark c` from client `py` on the
@@ -9766,7 +9793,7 @@ fn a_client_mark_in_its_own_color() {
     use crate::commands::{Origin, value::Value};
     use crate::inputs::MarkAction;
     let theme = ThemeConfig::default();
-    let client_fg = theme.ui.mark_client.fg;
+    let client_fg = Some(theme.palette.api);
     let (mut h, _) = marked_lines();
     h.app.settings_mut().ui.show_borders = true;
     let py = Origin::Client {
@@ -9832,6 +9859,118 @@ fn a_client_mark_in_its_own_color() {
     };
     assert!(fields("c").contains(&("client".to_string(), Value::text("py"))));
     assert!(!fields("a").iter().any(|(name, _)| name == "client"));
+}
+
+/// MAX-286 (step 4b): while a client reads, the history's box in line mode and the
+/// terminal's box in terminal mode take the comets' colors: cells on its edge change color (its
+/// lines, title, buttons, scrollbar), the whole top row's lines too, none inside it, and the
+/// frame asks for the next one; with `[ui] animations` off nothing changes and no frame is
+/// asked.
+/// How: a 40x12 view with borders drawn without a client, then with one that just read, the
+/// cells compared; in both modes; then animations off.
+#[test]
+fn reading_client_runs_the_comet() {
+    for mode in [Mode::Line, Mode::Terminal] {
+        let mut h = Harness::line_mode_with(LineDisplayMode::Pretty, 40, 12, |s| {
+            s.ui.show_borders = true;
+            s.mode = mode;
+        });
+        h.feed(b"hello\r\n");
+        h.draw();
+        let before = h.terminal.backend().buffer().clone();
+        h.app.client_connected(1);
+        h.app.client_read(1);
+        h.app.notifications.dismiss_all();
+        h.draw();
+        let after = h.terminal.backend().buffer().clone();
+        // the cells that kept their character but not their color (`API 1` takes some)
+        let width = after.area.width as usize;
+        let recolored: Vec<(u16, u16)> = (before.content.iter().zip(&after.content))
+            .enumerate()
+            .filter(|(_, (was, now))| was.symbol() == now.symbol() && was.fg != now.fg)
+            .map(|(at, _)| ((at % width) as u16, (at / width) as u16))
+            .collect();
+        assert!(!recolored.is_empty(), "{mode:?}: no comet");
+        let content = h.app.frame_areas().content;
+        let around = Rect::new(content.x - 1, content.y - 1, 40, content.height + 2);
+        let on_edge = |&(x, y): &(u16, u16)| {
+            around.contains((x, y).into()) && !content.contains((x, y).into())
+        };
+        assert!(
+            recolored.iter().all(on_edge),
+            "{mode:?}: {recolored:?} {content:?}"
+        );
+        // the whole top row, not only where a comet is
+        let top = content.y - 1;
+        let mut lines_on_top = (0..40u16).filter(|&x| after[(x, top)].symbol() == "─");
+        assert!(
+            lines_on_top.all(|x| recolored.contains(&(x, top))),
+            "{mode:?}: {recolored:?}"
+        );
+        assert!(h.app.frame_map().animated.is_some());
+
+        h.app.settings_mut().ui.animations = false;
+        h.draw();
+        let off = h.terminal.backend().buffer().clone();
+        let same = (before.content.iter().zip(&off.content))
+            .all(|(was, now)| was.symbol() != now.symbol() || was.fg == now.fg);
+        assert!(same, "{mode:?}: the comet with animations off");
+        assert!(h.app.frame_map().animated.is_none());
+    }
+}
+
+/// MAX-286 (step 5): the clients popup shows the `[api]` levels, then a row per client: its
+/// label, when it connected, idle or its job, its last command; `d` asks under the list and
+/// `y` disconnects it: the effect for the loop, its row gone, a note; empty, it says so.
+/// How: client `py` that ran `mark a`, the popup opened by its action; `d`, then `y`; then a
+/// fresh harness.
+#[test]
+fn clients_popup_lists_and_disconnects() {
+    let mut h = Harness::line_mode(LineDisplayMode::Pretty, 100, 24);
+    h.app.client_connected(3);
+    h.app.client_named(3, "py");
+    h.app.client_ran(3, "mark a".to_string());
+    h.app.notifications.dismiss_all();
+    h.app.update(KeyBindingAction::Clients.to_action(&h.app));
+    let rows = h.draw();
+    assert!(has(&rows, "API clients"), "{rows:#?}");
+    assert!(
+        has(&rows, "Access: read on · control on · device off"),
+        "{rows:#?}"
+    );
+    let row = rows
+        .iter()
+        .find(|row| row.contains("'py'"))
+        .expect("py's row");
+    assert!(
+        row.contains("since ") && row.contains("· idle · mark a at "),
+        "{row}"
+    );
+    assert!(has(&rows, "d Disconnect"), "{rows:#?}");
+
+    key_do(
+        &mut h,
+        crossterm::event::KeyCode::Char('d'),
+        KeyModifiers::NONE,
+    );
+    let rows = h.draw();
+    assert!(
+        has(&rows, "Disconnect 'py'? Its jobs are cancelled"),
+        "{rows:#?}"
+    );
+    let effect = key_do(
+        &mut h,
+        crossterm::event::KeyCode::Char('y'),
+        KeyModifiers::NONE,
+    );
+    assert!(matches!(effect, UpdateEffect::DisconnectClient(3)));
+    let rows = h.draw();
+    assert!(has(&rows, "No API client connected"), "{rows:#?}");
+    assert!(has(&rows, "Disconnected API client 'py'"), "{rows:#?}");
+
+    let mut h = Harness::line_mode(LineDisplayMode::Pretty, 100, 24);
+    h.app.update(KeyBindingAction::Clients.to_action(&h.app));
+    assert!(has(&h.draw(), "No API client connected"));
 }
 
 /// MAX-219: `scroll-to` centers the view on a line by its number, `history-since`'s in line
@@ -11118,14 +11257,11 @@ fn help_commands_cut_with_an_ellipsis() {
 
     h.app.update(Action::Overlay(DialogAction::End));
     let rows = h.draw();
-    let row = rows
+    // an action's help cut, whichever is shown there as commands are added
+    let cut = rows
         .iter()
-        .find(|row| row.contains(" plot-prev "))
-        .expect("plot-prev");
-    assert!(
-        row.contains('…') && !row.contains("before the first"),
-        "{row}"
-    );
+        .find(|row| row.contains('…') && !row.contains(" long "));
+    assert!(cut.is_some(), "{rows:#?}");
 }
 
 /// MAX-250: the copy cursor and a selection are drawn on the partial RX line, in the text and

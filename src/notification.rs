@@ -79,7 +79,17 @@ pub struct Toast {
     pub count: u32,
 }
 
+/// The box of the API's own notices (MAX-286): listening, stopped, clients dropped. A
+/// client's box is `api:<name>`
+pub const API_SLOT: &str = "api";
+
 impl Toast {
+    /// About the API (MAX-286): its own box or a client's, drawn with the palette's `api`
+    /// border
+    pub fn is_api(&self) -> bool {
+        (self.key.as_deref()).is_some_and(|key| key == API_SLOT || key.starts_with("api:"))
+    }
+
     /// Its time starts over: now when it shows already, else at its first frame
     fn renew(&mut self, duration: Duration) {
         self.duration = duration;

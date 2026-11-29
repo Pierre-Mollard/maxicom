@@ -138,6 +138,7 @@ fn action_index(action: KeyBindingAction) -> usize {
         A::DisconnectClients => 67,
         A::Attach => 68,
         A::Detach => 69,
+        A::Clients => 70,
         A::Command(spec) => unreachable!("{} is a built command", spec.name),
     }
 }
@@ -159,7 +160,7 @@ fn every_action_has_one_command() {
         })
         .collect();
     indexes.sort_unstable();
-    assert_eq!(indexes, (0..70).collect::<Vec<_>>());
+    assert_eq!(indexes, (0..71).collect::<Vec<_>>());
 }
 
 /// The help writes a required argument in angle brackets, an optional one in square ones

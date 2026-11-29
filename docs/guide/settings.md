@@ -375,6 +375,7 @@ Where `download` puts what it receives. See
 | `focus_effects` | `true` | The gray border and cursor while the window isn't focused, see [Cursor](terminal-mode.md#cursor) |
 | `transfer_row` | `true` | The progress row while a file is sent, see [The progress row](file-transfers.md#the-progress-row) |
 | `notify_copy` | `true` | A notification after each copy, see [Where the copy goes](copy-mode-and-mouse.md#where-the-copy-goes) |
+| `animations` | `true` | The animations showing what [API](api.md) clients do: the status bar's [sweep](status-bar.md#sweep) while one acts, and the history's box in a light tint of `api` with four comets running around it, over its title and scrollbar, while one reads or waits (borders on); `false` for none |
 | `draw_zero_width` | `false` | Send invisible characters (emoji joiners and selectors, soft hyphens) to your terminal, see [Invisible characters](drawn-characters.md#invisible-characters) |
 | `draw_unsure_width` | `false` | Send the characters terminals disagree on the width of to your terminal, not as `▯`, see [Characters of uncertain width](drawn-characters.md#characters-of-uncertain-width) |
 | `hide_borders_below` | `[60, 16]` | See below |

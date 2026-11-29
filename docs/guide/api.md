@@ -391,6 +391,76 @@ an `id`; maxicom replies with the same `id`, and a `result` or an `error`:
 with its params and its result, the notifications, every event kind with
 its fields, the values, the errors and the limits.
 
+## In the TUI
+
+While programs use the API, the screen shows what they do, so a script or
+an agent never acts on your session behind your back. Everything they light
+up is in the theme's [`api`](theme.md#palette) color, purple by default.
+
+| You see | When |
+| --- | --- |
+| A notification with a purple border, `API client 'py' connected` | A program asks its first request |
+| `API 2` at the right end of the [status bar](status-bar.md) | Programs are connected, bold while one acts or reads |
+| The mode badge sweeping | A program's command runs, or it ran one in the last second |
+| Comets running around the history's box | A program reads, or waits for the device with `wait-for` |
+| A purple mark letter | A program set the mark |
+
+### Connecting and leaving
+
+A program shows up with its first request, under the name its `hello` gave,
+so a program that only checks maxicom is running shows nothing. Each name
+has its notification box: a script making fifty `maxicom cli` calls in a
+row gives one `API client 'maxicom-cli' connected ×50`, not a hundred boxes.
+A program leaving while its box still shows adds nothing; one leaving later,
+an agent's session for example, says `disconnected` in its box. Both go to
+the [notification history](notifications.md#reading-them-again).
+
+### Acting and reading
+
+The status bar's `API 2` counts the programs connected and takes no room
+while there are none. Its conditions are yours to use in your own bar:
+`clients`, `client_busy` and `client_reading`, see
+[Conditions](status-bar.md#conditions).
+
+While a program's command runs (a `send`, a `sleep`, a command you're asked
+about) the mode badge [sweeps](status-bar.md#sweep), over the prefix and
+copy mode colors too. A command that ends at once still shows for a second.
+
+While a program reads (asks for a value, subscribes) or waits for the
+device with `wait-for`, the history's box, in line mode, or the terminal's
+box takes a light tint of the `api` color, with four comets running around
+it, over its title and scrollbar. This needs the borders on.
+
+The animations draw the screen 25 times a second while they show, and not
+at all otherwise. `animations = false` in [`[ui]`](settings.md#ui) turns
+them off; the `API 2` block and the colors stay.
+
+### Their marks
+
+A mark a program sets, with `mark a` in a `run`, shows in the `api` color:
+its letter, its tick on the scrollbar, the flash of a jump to it. The
+[marks popup](marks.md#the-marks-popup) gives the program's name before the
+line, and the `marks` value a `client` field. A mark you set again on the
+same letter is yours.
+
+### The clients popup
+
+`clients` on the command line, or a click on the status bar's `API n`,
+opens the programs connected right now. Its first line gives what every
+program may do, from your [`[api]` levels](#permissions). Then one row per
+program: its name (from its `hello`, else `client` and its connection's
+number), when it connected, `idle` or the job it runs and what that job
+waits for, its last command and when, and what you let it do with Always.
+
+On top of the [popup keys](popups.md), `d` (or Delete, or the Disconnect
+button) asks before dropping the selected program: `y` or Enter drops it,
+its commands are stopped and its connection closed, and `n` or Esc keeps
+it. The others stay connected; `disconnect-clients` drops them all.
+
+A program gets the same list as a value with `query clients`: each one's
+`conn`, `name`, `since`, `jobs` (`id` and `wait`), `last` and
+`last_time`, and `always`.
+
 ## Permissions
 
 You decide what programs may do, in the `[api]` section of `config.toml`.

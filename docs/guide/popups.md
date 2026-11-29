@@ -78,6 +78,7 @@ popup with the details. Esc or Enter closes it.
 | Profiles | `Ctrl-a P` | [Profiles](profiles.md#the-profiles-popup) |
 | Marks | `Ctrl-a '` | [Marks](marks.md#the-marks-popup) |
 | Notifications | `notifications` on the command line | [Notifications](notifications.md#the-notifications-popup) |
+| API clients | `clients` on the command line, a click on `API n` in the status bar | [API](api.md#the-clients-popup) |
 | Command line | `Ctrl-a :` | [Command line](command-line.md) |
 | Loading | `p` on a group in the session browser | [Capture](capture.md#while-it-loads) |
 | Right-click menu | A right click | [Copy mode and mouse](copy-mode-and-mouse.md#right-click-menu) |

@@ -3537,6 +3537,7 @@ fn every_command_shows_what_it_did() {
         ("dismiss-notifications", ""),
         ("notifications", "popup Notices"),
         ("marks", "popup Marks"),
+        ("clients", "popup Clients"),
         ("prev-mark", "info no mark above"),
         ("next-mark", "info no mark below"),
         // waits for its letter as the next key, no popup

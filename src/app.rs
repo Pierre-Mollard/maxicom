@@ -57,7 +57,7 @@ use crate::{
     },
     notification::{Notice, NotificationManager, ToastLevel},
     overlays::{
-        MarkBrowser, MarkRow, NoticeBrowser, Overlay, OverlayResponse, PopupTarget,
+        ClientBrowser, MarkBrowser, MarkRow, NoticeBrowser, Overlay, OverlayResponse, PopupTarget,
         ScreenshotDialog, SettingKey,
     },
     paths::{create_parent_dirs, expand_home},
@@ -156,6 +156,9 @@ enum BarScroll {
 /// How long the line a mark jump lands on flashes (MAX-164)
 const MARK_FLASH: Duration = Duration::from_millis(400);
 
+/// An animation's step (MAX-286): 25 frames a second while one shows, none otherwise
+const ANIMATION_STEP: Duration = Duration::from_millis(40);
+
 pub struct App {
     settings: SettingsConfig,
     pub key_resolver: KeyResolver,
@@ -223,6 +226,8 @@ pub struct App {
     pub clients: BTreeMap<u64, clients::Client>,
     /// The clients' count, `client_busy` and `client_reading` at the last tick (MAX-286)
     client_signals: (usize, bool, bool),
+    /// When the animations' clock started (MAX-286)
+    animation_epoch: Instant,
     /// The command lines that ran, the oldest first (MAX-12)
     command_history: VecDeque<String>,
     /// The searches Enter ran, oldest first, for Up / Down in the bar (MAX-218)
@@ -371,6 +376,8 @@ pub enum UpdateEffect {
     /// Every API client dropped, their jobs cancelled already (MAX-287): the loop holds the
     /// server
     DisconnectClients,
+    /// One API client dropped, its jobs cancelled already (MAX-286), by its connection
+    DisconnectClient(u64),
     /// The profile stack for the loop to lay at once, `profile load` / `unload`'s (MAX-240)
     LayProfiles(Vec<String>),
     Quit,
@@ -430,6 +437,7 @@ impl App {
             allowed_always: Vec::new(),
             clients: BTreeMap::new(),
             client_signals: (0, false, false),
+            animation_epoch: Instant::now(),
             command_history: VecDeque::new(),
             search_history: VecDeque::new(),
             rx_bytes,
@@ -1129,6 +1137,11 @@ impl App {
                             report.notes.extend(note);
                             UpdateEffect::None
                         }
+                        OverlayResponse::DisconnectClient(conn) => {
+                            self.overlay = Some(overlay);
+                            report.notes.extend(self.disconnect_client(conn));
+                            UpdateEffect::DisconnectClient(conn)
+                        }
                         OverlayResponse::DeleteMark(letter) => {
                             self.overlay = Some(overlay);
                             report
@@ -1726,7 +1739,29 @@ impl App {
         let flashing = self.terminal_mode.has_pending_flash() || self.mark_flash.is_some();
         // a client come or gone, starting or ending to act or read (MAX-286)
         let clients = self.client_signals_turned();
-        toasts_expired || flashing || drag_scrolled || tested || loaded || busy || clients
+        // an animation shown, its next step due (MAX-286)
+        let animating =
+            (self.frame_map.animated).is_some_and(|drawn| drawn != self.animation_step());
+        toasts_expired
+            || flashing
+            || drag_scrolled
+            || tested
+            || loaded
+            || busy
+            || clients
+            || animating
+    }
+
+    /// The animations' clock (MAX-286): one step every `ANIMATION_STEP`, the same for every
+    /// animation drawn in a frame
+    pub fn animation_step(&self) -> u64 {
+        (self.animation_epoch.elapsed().as_millis() / ANIMATION_STEP.as_millis()) as u64
+    }
+
+    /// The frame being drawn shows an animation (MAX-286): the tick asks for the next one
+    /// once its step comes, none after a frame without
+    pub fn drew_animation(&mut self) {
+        self.frame_map.animated = Some(self.animation_step());
     }
 
     /// Work left for the next frames, with since when, for the busy indicator: for now the line
@@ -2251,6 +2286,11 @@ impl App {
             }
             AppAction::Answer(answer) => {
                 report.answer = Some(*answer);
+                UpdateEffect::None
+            }
+            AppAction::OpenClients => {
+                let rows = self.client_rows();
+                self.overlay = Some(Overlay::Clients(ClientBrowser::new(rows)));
                 UpdateEffect::None
             }
             AppAction::OpenNotices => {

@@ -684,26 +684,29 @@ pub fn prompt_view(
     (scroll, scroll > 0, scroll < max_scroll)
 }
 
-/// A mark's letter in the history's left column: a client's in `mark_client` (MAX-286)
+/// A mark's letter in the history's left column: a client's in the palette's `api` color,
+/// in `mark`'s style (MAX-286)
 pub fn mark_style(owner: &MarkOwner, theme: &ThemeConfig) -> Style {
     match owner {
         MarkOwner::User => *theme.ui.mark,
-        MarkOwner::Client(_) => *theme.ui.mark_client,
+        MarkOwner::Client(_) => theme.ui.mark.fg(theme.palette.api),
     }
 }
 
-/// The flash on a jumped-to mark's line: a client's mark's on `mark_client`'s color
-/// (MAX-286)
+/// The flash on a jumped-to mark's line: a client's mark's on the `api` color (MAX-286)
 pub fn flash_style(owner: &MarkOwner, theme: &ThemeConfig) -> Style {
-    match (owner, theme.ui.mark_client.fg) {
-        (MarkOwner::Client(_), Some(color)) => theme.ui.flash.bg(color),
-        _ => *theme.ui.flash,
+    match owner {
+        MarkOwner::User => *theme.ui.flash,
+        MarkOwner::Client(_) => theme.ui.flash.bg(theme.palette.api),
     }
 }
+
+/// The scrollbars' thumb
+pub const THUMB: &str = "█";
 
 /// The history marks' letters on the scrollbar's track, each where its row is in the whole
 /// history (MAX-164): `marks` gives each letter's row, of `total` rows, `owners` who set it,
-/// a client's in `mark_client`'s color (MAX-286). On the thumb a letter takes the thumb's
+/// a client's in the palette's `api` color (MAX-286). On the thumb a letter takes the thumb's
 /// color as its background, so the thumb shows no hole
 pub fn draw_scrollbar_marks(
     buf: &mut Buffer,
@@ -722,12 +725,10 @@ pub fn draw_scrollbar_marks(
         let at = (row * track / total).min(track - 1);
         let cell = &mut buf[(area.x, area.y + 1 + at as u16)];
         let mut style = *theme.ui.scrollbar_mark;
-        if let MarkOwner::Client(_) = owners.owner(letter)
-            && let Some(color) = theme.ui.mark_client.fg
-        {
-            style = style.fg(color);
+        if let MarkOwner::Client(_) = owners.owner(letter) {
+            style = style.fg(theme.palette.api);
         }
-        if cell.symbol() == "█"
+        if cell.symbol() == THUMB
             && let Some(thumb) = thumb
         {
             style = style.bg(thumb);
@@ -743,7 +744,7 @@ pub fn scrollbar(theme: &ThemeConfig) -> Scrollbar<'static> {
         .begin_symbol(Some("▲"))
         .end_symbol(Some("▼"))
         .track_symbol(Some("│"))
-        .thumb_symbol("█")
+        .thumb_symbol(THUMB)
         .thumb_style(*theme.ui.scrollbar_thumb)
         .track_style(*theme.ui.scrollbar_track)
         .begin_style(*theme.ui.scrollbar_thumb)

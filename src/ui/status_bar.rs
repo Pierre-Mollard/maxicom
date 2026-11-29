@@ -60,6 +60,7 @@
 //! | `{profiles}`        | The link's profiles in stack order, empty when none     | `board, proj`    |
 //! | `{device_title}`    | The window title the device set (OSC 0 / 2), or empty   | `root@board: ~`  |
 //! | `{device_icon_name}`| The icon name the device set (OSC 0 / 1), or empty      | `board`          |
+//! | `{clients}`         | How many API clients are connected, empty when none     | `2`              |
 //!
 //! ## Formats
 //! `{name:spec}` with spec `[<>^][0][width][h]`, close to Rust's and C's:
@@ -121,15 +122,22 @@
 //! | `profiles`                      | `profile`                                  | The link has profiles laid over the config               |
 //! | `device_title`                  | `title`                                    | The device set a window title (`{device_title}`)         |
 //! | `device_icon_name`              | `icon_name`                                | The device set an icon name (`{device_icon_name}`)       |
+//! | `clients`                       | `client`                                   | An API client is connected (`{clients}`)                 |
+//! | `client_busy`                   | `client_acting`                            | A client's command runs, or one ran within a second      |
+//! | `client_reading`                | —                                          | A client read within a second, or its `wait-for` waits   |
 //!
 //! ## Style Keywords
 //! - **Modifiers**: `bold`, `dim`, `italic`, `underlined` (`underline`), `reversed` (`reverse`), `reset` (`default`), `crossed`, `slow_blink` (`sblink`), `rapid_blink` (`rblink`)
 //! - **Visibility**: `hide`, `hidden`, `none` (omits the span completely)
-//! - **Theme Palette Names**: `main` (or `primary`), `secondary`, `ternary`, `text`, `muted`, `warn` (`warning`), `good` (`ok`, `success`), `unselected`; `selection` and `selection_raw` are the background of `[ui.selection]` / `[ui.selection_raw]`, `search` the one of `[search.search_indicator]`; `border` the color of `[ui.border_panel]`, `bar` the bar's background, `match` / `match_active` the search highlights' backgrounds, `link` the current link's color, its saved `color` or the palette's `links`, as in the session browser
+//! - **Theme Palette Names**: `main` (or `primary`), `secondary`, `ternary`, `text`, `muted`, `warn` (`warning`), `good` (`ok`, `success`), `unselected`, `api`; `selection` and `selection_raw` are the background of `[ui.selection]` / `[ui.selection_raw]`, `search` the one of `[search.search_indicator]`; `border` the color of `[ui.border_panel]`, `bar` the bar's background, `match` / `match_active` the search highlights' backgrounds, `link` the current link's color, its saved `color` or the palette's `links`, as in the session browser
 //! - **Standard Named Colors**: `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `gray`, `darkgray`, `white`, or hex `#RRGGBB`
 //! - **Explicit Foregrounds**: `fg=<color>` or simply `<color>`
 //! - **Explicit Backgrounds**: `bg=<color>` (e.g. `bg=main`, `bg=red`, `bg=#1e1e2e`)
 //! - **Clearing**: `fg=none` / `fg=reset`, `bg=none` / `bg=reset`
+//! - **Sweep**: `sweep=<color>`, over the block's other colors: the bar's background, a cell
+//!   of that color moving back and forth across the block, the cells it left fading behind
+//!   it, the text in the bar's color on the bright cells and in the sweep's on the others
+//!   (MAX-286); none with `[ui] animations` off
 //! - **Mouse**: `click=<action>` runs a keymap action (`help`, `settings`, `quit`, ...) when the
 //!   block is clicked. `hover=<style>` styles a clickable block under the mouse pointer
 //!   (`hover=(bg=main fg=black)`, `hover=none` for none), over the `hover` option of
@@ -166,6 +174,7 @@
 //! | `{send_file}` `{send_percent}` `{send_rate}` `{send_eta}`  | `cancel`                  |
 //! | `{trigger_count}`, `{trigger_names}`                       | `triggers`                |
 //! | `{plot}`                                                   | `plot-freeze`             |
+//! | `{clients}`                                                | `clients`                 |
 //!
 //! The scroll and pan actions a `click=` can run: `scroll-up`, `scroll-down`, `page-up`,
 //! `page-down`, `scroll-to-top`, `scroll-to-bottom`, `pan-left`, `pan-right`, `pan-home` (back
@@ -217,6 +226,7 @@ use crate::{
     glyphs::drawn_text,
     link::LinkKind,
     ui::{
+        animation::blend,
         common::{pan_left_indicator, pan_right_indicator},
         transfer_row::clock,
     },
@@ -311,8 +321,8 @@ fn compile_hover(words: &str, theme: &ThemeConfig) -> Option<Style> {
             StyleWord::Reset => Style::default(),
             StyleWord::Fg(color) => style.fg(color),
             StyleWord::Bg(color) => style.bg(color),
-            // a hover has no link to take the color of
-            StyleWord::LinkFg(_) | StyleWord::LinkBg(_) => style,
+            // a hover has no link to take the color of, nor a band
+            StyleWord::LinkFg(_) | StyleWord::LinkBg(_) | StyleWord::Sweep { .. } => style,
         };
     }
     Some(style)
@@ -544,6 +554,7 @@ impl Var {
             }
             Self::TriggerCount | Self::TriggerNames => KeyBindingAction::Triggers,
             Self::Plot => KeyBindingAction::PlotFreeze,
+            Self::Clients => KeyBindingAction::Clients,
             Self::Port
             | Self::RxBytes
             | Self::TxBytes
@@ -557,9 +568,7 @@ impl Var {
             | Self::ReplaySize
             | Self::Profiles
             | Self::DeviceTitle
-            | Self::DeviceIconName
-            // TODO: (MAX-286) the clients popup (step 5)
-            | Self::Clients => return None,
+            | Self::DeviceIconName => return None,
         };
         Some(ClickAction::Run(action))
     }
@@ -787,6 +796,13 @@ enum StyleWord {
     Bg(Color),
     LinkFg(PaletteColors),
     LinkBg(PaletteColors),
+    /// `sweep=<color>` (MAX-286): a cell of that background moving back and forth across
+    /// the block, its trail fading toward the block's background, the bar's when the block's
+    /// isn't RGB (the terminal's own)
+    Sweep {
+        color: Color,
+        behind: Color,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1055,16 +1071,17 @@ impl CompiledTemplate {
 
     /// The spans, and where the clickable ones are in the line (start column, width) with what
     /// a click runs (MAX-125). In plain text each variable is clickable on its own, not the
-    /// text around it
+    /// text around it. True when a block's sweep is drawn (MAX-286)
     fn spans_and_clicks(
         &self,
         app: &App,
         base_style: Style,
         time_format: &str,
         fit: Fit,
-    ) -> (Vec<Span<'_>>, Vec<ClickSpot>) {
+    ) -> (Vec<Span<'_>>, Vec<ClickSpot>, bool) {
         let mut spans = Vec::with_capacity(self.segments.len());
         let mut clicks = Vec::new();
+        let mut swept = false;
         let mut col: u16 = 0;
         for segment in &self.segments {
             match segment {
@@ -1105,23 +1122,29 @@ impl CompiledTemplate {
                     {
                         continue;
                     }
-                    let Some(span_style) = resolve_style(style, base_style, app) else {
+                    let Some((span_style, sweep)) = resolve_style(style, base_style, app) else {
                         continue;
                     };
                     let content = fill_text(text, app, time_format, fit.compact);
                     if !content.is_empty() {
-                        let span = Span::styled(content, span_style);
-                        let width = span.width() as u16;
+                        let width = content.width() as u16;
                         if let Some(click) = *click {
                             clicks.push((col, width, click, *hover));
                         }
                         col = col.saturating_add(width);
-                        spans.push(span);
+                        match sweep.filter(|_| app.settings().ui.animations) {
+                            Some(colors) => {
+                                let step = app.animation_step();
+                                spans.extend(swept_spans(&content, span_style, colors, step));
+                                swept = true;
+                            }
+                            None => spans.push(Span::styled(content, span_style)),
+                        }
                     }
                 }
             }
         }
-        (spans, clicks)
+        (spans, clicks, swept)
     }
 }
 
@@ -1219,9 +1242,14 @@ fn fill_text<'a>(
     }
 }
 
-/// None when the style resolves to `hide`
-fn resolve_style(exprs: &[StyleExpr], base_style: Style, app: &App) -> Option<Style> {
+/// The block's style and its sweep's colors (MAX-286); none when it resolves to `hide`
+fn resolve_style(
+    exprs: &[StyleExpr],
+    base_style: Style,
+    app: &App,
+) -> Option<(Style, Option<(Color, Color)>)> {
     let mut style = base_style;
+    let mut sweep = None;
     for expr in exprs {
         for word in expr.resolve(app) {
             style = match *word {
@@ -1232,10 +1260,73 @@ fn resolve_style(exprs: &[StyleExpr], base_style: Style, app: &App) -> Option<St
                 StyleWord::Bg(color) => style.bg(color),
                 StyleWord::LinkFg(palette) => style.fg(link_color(&palette, app)),
                 StyleWord::LinkBg(palette) => style.bg(link_color(&palette, app)),
+                StyleWord::Sweep { color, behind } => {
+                    sweep = Some((color, behind));
+                    style
+                }
             };
         }
     }
-    Some(style)
+    Some((style, sweep))
+}
+
+/// How bright the sweep's head is, then each cell it left, the newest first (MAX-286): the
+/// trail fades behind it, as OpenCode's spinner
+const SWEEP_TRAIL: [f32; 6] = [1.0, 0.7, 0.48, 0.3, 0.17, 0.08];
+
+/// The animation steps the sweep's head stays on a cell: 120 ms
+const SWEEP_STEPS: u64 = 3;
+
+/// A cell this bright or more takes the bar's color for its text, a dimmer one the sweep's
+const SWEEP_SOLID: f32 = 0.5;
+
+/// The sweep's head over `cells` cells after `moves` moves (MAX-286): one cell a move, from
+/// one end to the other and back
+fn sweep_head(cells: usize, moves: u64) -> usize {
+    if cells <= 1 {
+        return 0;
+    }
+    let round = 2 * (cells - 1) as u64;
+    let at = (moves % round) as usize;
+    if at < cells { at } else { round as usize - at }
+}
+
+/// Each cell's brightness at animation step `step`, one move every `SWEEP_STEPS` (MAX-286): the
+/// head's cell, then the cells of its last moves fading, the brightest kept where they cross
+/// at a turn
+fn sweep_levels(cells: usize, step: u64) -> Vec<f32> {
+    let moves = step / SWEEP_STEPS;
+    let mut levels = vec![0.0; cells];
+    for (back, &level) in SWEEP_TRAIL.iter().enumerate() {
+        let Some(at) = moves.checked_sub(back as u64) else {
+            break;
+        };
+        let cell = sweep_head(cells, at);
+        levels[cell] = f32::max(levels[cell], level);
+    }
+    levels
+}
+
+/// A block's text with the sweep in `color` at `step` (MAX-286), over every other color of
+/// the block: a span per cell, each cell's background blended from `behind` (the bar's) toward
+/// `color` by its brightness, its text in one of the two, never mixed: `behind` on the bright
+/// cells, `color` on the dim ones, as reversed. Where the colors aren't RGB no blend is
+/// possible: the bright cells take `color`, the others `behind`
+fn swept_spans(
+    content: &str,
+    style: Style,
+    (color, behind): (Color, Color),
+    step: u64,
+) -> Vec<Span<'static>> {
+    let levels = sweep_levels(content.chars().count(), step);
+    (content.chars().zip(levels))
+        .map(|(ch, level)| {
+            let solid = level >= SWEEP_SOLID;
+            let bg = blend(behind, color, level).unwrap_or(if solid { color } else { behind });
+            let fg = if solid { behind } else { color };
+            Span::styled(ch.to_string(), style.bg(bg).fg(fg))
+        })
+        .collect()
 }
 
 /// The current link's color in the session browser: the one it's saved with (MAX-201), else by
@@ -1362,7 +1453,10 @@ fn compile_style_words(resolved: &str, theme: &ThemeConfig) -> Vec<StyleWord> {
             "link" | "fg=link" => Some(StyleWord::LinkFg(theme.palette)),
             "bg=link" => Some(StyleWord::LinkBg(theme.palette)),
             _ => {
-                if let Some(c) = part.strip_prefix("fg=") {
+                if let Some(c) = part.strip_prefix("sweep=") {
+                    let behind = theme.ui.status_bar.bg.unwrap_or(Color::Black);
+                    resolve_color(c, theme).map(|color| StyleWord::Sweep { color, behind })
+                } else if let Some(c) = part.strip_prefix("fg=") {
                     resolve_color(c, theme).map(StyleWord::Fg)
                 } else if let Some(c) = part.strip_prefix("bg=") {
                     resolve_color(c, theme).map(StyleWord::Bg)
@@ -1386,6 +1480,7 @@ fn resolve_color(name: &str, theme: &ThemeConfig) -> Option<Color> {
         "warn" | "warning" => Some(theme.palette.text_warn),
         "good" | "ok" | "success" => Some(theme.palette.text_good),
         "unselected" => Some(theme.palette.unselected),
+        "api" => Some(theme.palette.api),
         "selection" => theme.ui.selection.bg,
         "selection_raw" => theme.ui.selection_raw.bg,
         "search" => theme.search.search_indicator.bg,
@@ -1428,9 +1523,6 @@ fn tokenize_spec(spec: &str) -> Vec<&str> {
     tokens
 }
 
-/// Draws the status bar; returns its clickable blocks with their hover style (MAX-131), the
-/// left part's first, then the center's, then the right's, as they are drawn over each other
-/// (MAX-125)
 /// A part of the bar as drawn: its spans, and its clickable blocks
 type DrawnPart<'a> = (Vec<Span<'a>>, Vec<ClickSpot>);
 
@@ -1464,17 +1556,20 @@ fn fits(room: u16, widths @ [left, center, right]: [u16; 3]) -> bool {
     center_start(room, widths).is_some()
 }
 
+/// Draws the status bar; returns its clickable blocks with their hover style (MAX-131), the
+/// left part's first, then the center's, then the right's, as they are drawn over each other
+/// (MAX-125), and whether a block's sweep is drawn (MAX-286)
 pub fn render_status_bar<'a>(
     app: &'a App,
     frame: &mut Frame,
     area: Rect,
     theme: &ThemeConfig,
     status_bar: &'a CompiledStatusBar,
-) -> Vec<ClickTarget> {
+) -> (Vec<ClickTarget>, bool) {
     let mut targets = Vec::new();
     let over_view = app.status_bar_over_view();
     if !app.show_status_bar() && !over_view {
-        return targets;
+        return (targets, false);
     }
     // the view's row it covers, cleared so no text shows through (MAX-181)
     if over_view {
@@ -1509,8 +1604,11 @@ pub fn render_status_bar<'a>(
     // a part as drawn: none when empty or blank (it would take room, and cut the `─` of the
     // border), and in the border a space keeps the text off the dashes unless the part has one
     // there
+    let swept = std::cell::Cell::new(false);
     let part = |template: &'a CompiledTemplate, fit: Fit| -> Option<DrawnPart<'a>> {
-        let (mut spans, mut clicks) = template.spans_and_clicks(app, base_style, time_format, fit);
+        let (mut spans, mut clicks, sweeps) =
+            template.spans_and_clicks(app, base_style, time_format, fit);
+        swept.set(swept.get() || sweeps);
         let blank = spans.iter().all(|span| span.content.trim().is_empty());
         if blank {
             return None;
@@ -1546,6 +1644,7 @@ pub fn render_status_bar<'a>(
         .chain(status_bar.prios.iter().map(|&prio| compact(Some(prio))));
     let mut parts = [None, None, None];
     for fit in tries {
+        swept.set(false);
         parts = templates.map(|template| part(template, fit));
         if fits(room, widths(&parts)) {
             break;
@@ -1602,7 +1701,7 @@ pub fn render_status_bar<'a>(
         };
         frame.render_widget(Paragraph::new(line), area);
     }
-    targets
+    (targets, swept.get())
 }
 
 #[cfg(test)]

@@ -15,6 +15,7 @@ use crate::{
 };
 
 pub mod alert;
+pub mod clients;
 pub mod command_line;
 pub mod directory;
 pub mod filepath;

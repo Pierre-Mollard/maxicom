@@ -1,5 +1,6 @@
 /// View, render screen from state (app)
 /// Using the 'ratatui' crate
+pub mod animation;
 pub mod common;
 pub mod data_display;
 pub mod layout;
@@ -39,6 +40,7 @@ use crate::{
                 render_detached_popup, render_disconnected_popup, render_error_popup,
                 render_loading_popup, render_no_device_popup, render_restore_popup,
             },
+            clients::render_clients_popup,
             command_line::render_command_line,
             directory::{render_directory_popup, render_link_form_popup},
             filepath::{render_filepath_popup, render_screenshot_popup},
@@ -241,6 +243,15 @@ pub fn render(
         }
     }
 
+    // a client reading: the comets run around the box, over its title, buttons and scrollbar;
+    // the status bar drawn after keeps its own colors (MAX-286)
+    if app.show_borders() && app.settings().ui.animations && app.client_reading() {
+        let (api, step) = (theme.palette.api, app.animation_step());
+        let (buf, area) = (frame.buffer_mut(), layout.monitor_outer);
+        animation::draw_border_comet(buf, area, api, animation::comet_under(api), step);
+        app.drew_animation();
+    }
+
     if let Some(prompt_rect) = layout.prompt_area {
         render_input_prompt(app, frame, prompt_rect, theme);
     }
@@ -251,8 +262,11 @@ pub fn render(
     }
 
     if let Some(status_rect) = layout.status_bar_area {
-        let targets = render_status_bar(app, frame, status_rect, theme, status_bar);
+        let (targets, swept) = render_status_bar(app, frame, status_rect, theme, status_bar);
         app.frame_map_mut().click_targets.extend(targets);
+        if swept {
+            app.drew_animation();
+        }
     }
 
     render_active_overlay(app, frame, theme, layout.status_bar_area);
@@ -271,6 +285,7 @@ pub fn render(
                         PopupTarget::DirectoryRow(_)
                             | PopupTarget::SessionRow(_)
                             | PopupTarget::MarkRow(_)
+                            | PopupTarget::ClientRow(_)
                             | PopupTarget::TriggerRow(_)
                             | PopupTarget::ProfileRow(_)
                     );
@@ -365,6 +380,9 @@ fn render_active_overlay(
         }
         Some(Overlay::Notices(browser)) => {
             render_notices_popup(app, browser, frame, theme, &mut targets)
+        }
+        Some(Overlay::Clients(browser)) => {
+            render_clients_popup(app, browser, frame, theme, &mut targets)
         }
         Some(Overlay::Query(view)) => render_query_popup(app, view, frame, theme, &mut targets),
         Some(Overlay::Directory(directory)) => {

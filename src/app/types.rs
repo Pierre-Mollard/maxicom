@@ -237,6 +237,8 @@ pub struct FrameMap {
     pub click_targets: Vec<ClickTarget>,
     /// The toasts as drawn, over everything, with their ids: a click dismisses one (MAX-197)
     pub toasts: Vec<(Rect, u64)>,
+    /// The animation step drawn, when an animation shows (MAX-286)
+    pub animated: Option<u64>,
 }
 
 /// A panel beside the history: the raw bytes or the plot, both shown when in different places
@@ -452,6 +454,7 @@ impl FrameMap {
         self.side_handles.clear();
         self.click_targets.clear();
         self.toasts.clear();
+        self.animated = None;
     }
 
     /// The toast drawn under a screen cell (MAX-197)

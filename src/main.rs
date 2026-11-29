@@ -541,13 +541,21 @@ impl Runtime {
                 }
                 // the clients dropped, the server still listening (MAX-287)
                 UpdateEffect::DisconnectClients => {
-                    let count = (self.api_server.as_mut()).map_or(0, api::Server::disconnect_all);
+                    let count =
+                        (self.api_server.as_mut()).map_or(0, |server| server.disconnect_all(app));
                     app.clients_dropped();
                     let note = match count {
                         1 => "Disconnected 1 API client".to_string(),
                         n => format!("Disconnected {n} API clients"),
                     };
-                    app.present(&caller, Report::from(vec![Note::info(note)]));
+                    let note = Note::info(note).in_slot(notification::API_SLOT);
+                    app.present(&caller, Report::from(vec![note]));
+                }
+                // one client dropped, the app's side done (MAX-286)
+                UpdateEffect::DisconnectClient(conn) => {
+                    if let Some(server) = self.api_server.as_mut() {
+                        server.disconnect(app, conn);
+                    }
                 }
                 UpdateEffect::ReloadConfig => self.reload(app, &caller),
                 _ => {}
@@ -832,14 +840,18 @@ fn sync_api(server: &mut Option<api::Server>, instance: &api::Instance, app: &mu
                 Ok(started) => {
                     let location = started.location().to_string();
                     *server = Some(started);
-                    app.show_note(Note::info(format!("API listening on {location}")));
+                    let note = Note::info(format!("API listening on {location}"));
+                    app.show_note(note.in_slot(notification::API_SLOT));
                 }
-                Err(err) => app.show_note(Note::warn(format!("API not started: {err}"))),
+                Err(err) => {
+                    let note = Note::warn(format!("API not started: {err}"));
+                    app.show_note(note.in_slot(notification::API_SLOT));
+                }
             }
         }
         (false, true) => {
             *server = None;
-            app.show_note(Note::info("API stopped"));
+            app.show_note(Note::info("API stopped").in_slot(notification::API_SLOT));
         }
         (true, true) | (false, false) => {}
     }

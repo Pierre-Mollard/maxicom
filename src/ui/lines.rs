@@ -33,7 +33,7 @@ use crate::{
     ui::{
         PostRenderEffect,
         common::{
-            apply_selection_to_spans, border_style_for, draw_scrollbar_marks, flash_style,
+            THUMB, apply_selection_to_spans, border_style_for, draw_scrollbar_marks, flash_style,
             ghost_over, highlight_spans, mark_style, prompt_view, render_search_bar,
         },
         data_display::format_entry_content,
@@ -1010,7 +1010,7 @@ pub fn render_monitor(
                 .begin_symbol(Some("▲"))
                 .end_symbol(Some("▼"))
                 .track_symbol(Some("│"))
-                .thumb_symbol("█")
+                .thumb_symbol(THUMB)
                 .thumb_style(*theme.ui.scrollbar_thumb)
                 .track_style(*theme.ui.scrollbar_track)
                 .begin_style(*theme.ui.scrollbar_thumb)

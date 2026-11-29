@@ -77,14 +77,14 @@ The scrollbar shows each mark's letter at its place in the whole history,
 so marks far up or down are easy to find. On the thumb, the letter takes
 the thumb's color behind it.
 
-A mark set by an [API](api.md) client, a script or an agent, shows in
-`mark_client`'s color instead (magenta), its letter, its tick on the
-scrollbar and the flash of a jump to it, so you can tell its marks from
-yours. A mark you set again on the same letter is yours.
+A mark set by an [API](api.md) client, a script or an agent, shows in the
+palette's [`api`](theme.md#palette) color instead (purple), its letter, its
+tick on the scrollbar and the flash of a jump to it, so you can tell its
+marks from yours. A mark you set again on the same letter is yours.
 
 Each part can be turned off in [`[ui.marks]`](settings.md#uimarks), and
 their colors are in the theme's [`[ui]`](theme.md#ui): `mark`,
-`scrollbar_mark`, `mark_client` and `flash`.
+`scrollbar_mark` and `flash`.
 
 ## When marks go
 

@@ -28,11 +28,11 @@ fn a_box_per_client_name() {
     app.client_connected(2);
     app.client_named(2, "py");
     app.client_ran(2, "status".to_string());
-    assert_eq!(boxes(&app), ["[client:py] API client 'py' connected ×1"]);
+    assert_eq!(boxes(&app), ["[api:py] API client 'py' connected ×1"]);
     app.client_gone(2);
     app.client_connected(3);
     app.client_named(3, "py");
-    assert_eq!(boxes(&app), ["[client:py] API client 'py' connected ×2"]);
+    assert_eq!(boxes(&app), ["[api:py] API client 'py' connected ×2"]);
 
     app.client_connected(4);
     app.client_named(4, "sh");
@@ -41,9 +41,9 @@ fn a_box_per_client_name() {
     assert_eq!(
         boxes(&app),
         [
-            "[client:py] API client 'py' connected ×2",
-            "[client:sh] API client 'sh' connected ×1",
-            "[client] An API client connected ×1",
+            "[api:py] API client 'py' connected ×2",
+            "[api:sh] API client 'sh' connected ×1",
+            "[api] An API client connected ×1",
         ]
     );
     // one line in the history for the two `py` connects
@@ -78,10 +78,7 @@ fn a_client_leaving_later_says_so() {
 
     app.notifications.dismiss_all();
     app.client_gone(1);
-    assert_eq!(
-        boxes(&app),
-        ["[client:mcp] API client 'mcp' disconnected ×1"]
-    );
+    assert_eq!(boxes(&app), ["[api:mcp] API client 'mcp' disconnected ×1"]);
     assert!(app.clients.is_empty());
 
     app.notifications.dismiss_all();
@@ -152,4 +149,69 @@ fn acting_and_reading() {
     assert_eq!((app.client_busy(), app.client_reading()), (false, true));
     app.client_gone(3);
     assert!(!app.client_reading());
+}
+
+/// MAX-286 (step 4a): the tick asks for a frame for an animation only after a frame that drew
+/// one, and only once its step moved on: no animation drawn, no frame.
+/// How: a fresh app ticked; a frame with an animation at a past step, then at the step now.
+#[test]
+fn animation_frames_only_while_one_shows() {
+    let mut app = crate::app::tests::app();
+    assert!(!app.tick());
+    app.frame_map_mut().animated = Some(app.animation_step().wrapping_sub(1));
+    assert!(app.tick());
+    app.frame_map_mut().clear();
+    assert!(!app.tick());
+}
+
+/// MAX-286 (step 5): the clients popup's rows and the `clients` value list each client by
+/// connection: its name, its jobs with what they wait for, its last command, its "Always"
+/// answers; disconnecting one from the popup cancels its jobs at once, says so in a note and
+/// not with a "disconnected" box, and leaves the others; one gone already gives no note.
+/// How: `py` with a `sleep` job and an always for the device, an unnamed client; the value;
+/// `py` disconnected, then again.
+#[test]
+fn rows_value_and_disconnect() {
+    use crate::commands::{Access, value::Value};
+    let mut app = crate::app::tests::app();
+    app.client_connected(1);
+    app.client_named(1, "py");
+    run_for(&mut app, 1, "sleep 60000");
+    app.allowed_always.push((1, Access::Device));
+    app.client_connected(2);
+    let rows = app.client_rows();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].name.as_deref(), Some("py"));
+    assert_eq!(rows[0].jobs.len(), 1);
+    assert_eq!(rows[0].jobs[0].1, "time");
+    assert_eq!(rows[0].always, [Access::Device]);
+    assert_eq!((rows[1].name.as_deref(), rows[1].jobs.len()), (None, 0));
+
+    let Ok(Value::List(value)) = crate::commands::query::clients(&mut app, &[]) else {
+        panic!("clients is a list");
+    };
+    let Value::Map(py) = &value[0] else {
+        panic!("a client is a map");
+    };
+    let field = |name: &str| {
+        py.iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, v)| v.clone())
+    };
+    assert_eq!(field("conn"), Some(Value::Int(1)));
+    assert_eq!(field("name"), Some(Value::text("py")));
+    assert_eq!(
+        field("always"),
+        Some(Value::List(vec![Value::text("device")]))
+    );
+    assert!(matches!(field("jobs"), Some(Value::List(jobs)) if jobs.len() == 1));
+    assert!(field("since").is_some() && field("last").is_none());
+
+    app.notifications.dismiss_all();
+    let note = app.disconnect_client(1).expect("a note");
+    assert_eq!(note.text, "Disconnected API client 'py'");
+    assert_eq!(app.jobs().running().count(), 0);
+    assert!(boxes(&app).is_empty(), "{:?}", boxes(&app));
+    assert_eq!(app.clients.keys().collect::<Vec<_>>(), [&2]);
+    assert!(app.disconnect_client(1).is_none());
 }

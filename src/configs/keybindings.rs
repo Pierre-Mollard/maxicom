@@ -73,6 +73,7 @@ pub enum KeyBindingAction {
     CommandLine,
     CancelCommands,
     DisconnectClients,
+    Clients,
     ToggleTriggers,
     Triggers,
     Profiles,

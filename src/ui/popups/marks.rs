@@ -29,7 +29,7 @@ const TEXT_WIDTH: usize = 60;
 const NO_TIME: &str = "--:--:--";
 
 /// The marks popup (MAX-164): one row per mark, its letter, its line's time and text, a
-/// client's mark its letter in `mark_client` and the client's name before the text (MAX-286),
+/// client's mark its letter in the palette's `api` color and the client's name before the text (MAX-286),
 /// the selected one reversed, the buttons in the bottom border. As wide as its longest row, the
 /// screen's size at most
 pub fn render_marks_popup(
@@ -69,7 +69,7 @@ pub fn render_marks_popup(
 
     let empty = empty_text(app);
     // each row's text as Pretty shows it: in its colors, the other escape sequences left out
-    let client = theme.ui.mark_client.remove_modifier(Modifier::BOLD);
+    let client = Style::default().fg(theme.palette.api);
     let texts: Vec<Vec<Span>> = (browser.rows.iter())
         .map(|row| {
             let text = format_line_content(&row.text, LineDisplayMode::Pretty, theme);
@@ -134,7 +134,7 @@ pub fn render_marks_popup(
             let pad = (inner.width as usize).saturating_sub(row_width(0) + text_width(&text));
             let letter_style = match row.owner {
                 MarkOwner::User => base.fg(theme.palette.secondary),
-                MarkOwner::Client(_) => base.patch(*theme.ui.mark_client),
+                MarkOwner::Client(_) => base.fg(theme.palette.api),
             }
             .add_modifier(Modifier::BOLD);
             let mut spans = vec![

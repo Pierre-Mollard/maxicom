@@ -120,6 +120,7 @@ pub enum AppAction {
     Mark(MarkAction),
     OpenMarks,
     OpenNotices,
+    OpenClients,
     Answer(Box<Answer>),
     CloseOverlay,
     Quit,

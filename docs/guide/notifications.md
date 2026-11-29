@@ -43,6 +43,12 @@ doesn't stack a box per press:
   mode, Add CR...): its box shows its last value. Two different settings still
   show two boxes.
 
+Each [API](api.md#connecting-and-leaving) program has its box too, by its
+name: a script connecting again and again counts `×N` in one box. The API's
+notifications, these and its own (listening, stopped, programs dropped),
+have a border in the theme's `api` color, their title still saying their
+level.
+
 ## Your own notifications
 
 The `notify` command shows one of yours, at the level you choose:

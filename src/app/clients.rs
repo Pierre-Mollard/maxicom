@@ -7,8 +7,9 @@ use jiff::Timestamp;
 
 use super::App;
 use crate::{
-    commands::{Origin, jobs::Wait},
-    notification::ToastLevel,
+    commands::{Origin, jobs::Wait, query::wait_word, report::Note},
+    notification::{API_SLOT, ToastLevel},
+    overlays::ClientRow,
 };
 
 /// How long a client's command or read shows after it, so the quickest one is seen
@@ -19,8 +20,6 @@ const SHOWN_FOR: Duration = Duration::from_secs(1);
 #[derive(Debug, Clone)]
 pub struct Client {
     pub name: Option<String>,
-    // TODO: (MAX-286) read by the clients popup (step 5)
-    #[expect(dead_code, reason = "read by the clients popup, MAX-286 step 5")]
     pub since: Timestamp,
     pub last_command: Option<(String, Instant)>,
     pub last_read: Option<Instant>,
@@ -28,11 +27,11 @@ pub struct Client {
 }
 
 impl Client {
-    /// The box of its notices: one per name, one for all the unnamed
+    /// The box of its notices: one per name, the API's own for all the unnamed
     fn key(&self) -> String {
         match &self.name {
-            Some(name) => format!("client:{name}"),
-            None => "client".to_string(),
+            Some(name) => format!("api:{name}"),
+            None => API_SLOT.to_string(),
         }
     }
 
@@ -126,6 +125,46 @@ impl App {
         for client in self.clients.values_mut() {
             client.announced = false;
         }
+    }
+
+    /// The clients as the clients popup and its value list them (MAX-286), by connection:
+    /// each one's jobs running and what they wait for, its last command, its "Always" answers
+    pub fn client_rows(&self) -> Vec<ClientRow> {
+        let (now, at_now) = (Instant::now(), Timestamp::now());
+        let then = |at: Instant| {
+            let ago = jiff::SignedDuration::try_from(now.duration_since(at)).unwrap_or_default();
+            at_now.checked_sub(ago).unwrap_or(at_now)
+        };
+        (self.clients.iter())
+            .map(|(&conn, client)| ClientRow {
+                conn,
+                name: client.name.clone(),
+                since: client.since,
+                jobs: (self.jobs.running())
+                    .filter(|job| matches!(job.origin(), Origin::Client { conn: of, .. } if *of == conn))
+                    .map(|job| (job.id(), wait_word(job.wait())))
+                    .collect(),
+                last: (client.last_command.as_ref()).map(|(line, at)| (line.clone(), then(*at))),
+                always: (self.allowed_always.iter())
+                    .filter(|(of, _)| *of == conn)
+                    .map(|&(_, access)| access)
+                    .collect(),
+            })
+            .collect()
+    }
+
+    /// The user dropped the client of `conn` from the clients popup (MAX-286): its jobs
+    /// cancelled at once, gone from the list without its "disconnected" box, the note saying
+    /// it instead; the loop closes its connection. None when it was gone already
+    pub fn disconnect_client(&mut self, conn: u64) -> Option<Note> {
+        let client = self.clients.get_mut(&conn)?;
+        client.announced = false;
+        let label = match &client.name {
+            Some(name) => format!("'{name}'"),
+            None => format!("client {conn}"),
+        };
+        self.client_gone(conn);
+        Some(Note::info(format!("Disconnected API client {label}")).in_slot(API_SLOT))
     }
 
     /// A client's connection closed (MAX-284): its jobs cancelled, the mash one of them waited

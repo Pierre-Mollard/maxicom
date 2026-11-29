@@ -573,9 +573,26 @@ impl Server {
         }
     }
 
-    /// Every client dropped (MAX-287): each connection shut down, its subscriptions gone; the
-    /// server goes on listening. How many there were
-    pub fn disconnect_all(&mut self) -> usize {
+    /// The client of `conn` dropped (MAX-286), its jobs cancelled by the app already: the
+    /// `run`s that ended answered first (`CANCELLED`), then its connection shut down, its
+    /// subscription and its other `run`s gone. False when it was gone already
+    pub fn disconnect(&mut self, app: &mut App, conn: u64) -> bool {
+        self.answer_runs(app);
+        let Some(replies) = self.replies.remove(&conn) else {
+            return false;
+        };
+        let _ = replies.send(Outgoing::Disconnect);
+        self.subscriptions.remove(&conn);
+        self.names.remove(&conn);
+        self.runs.retain(|_, (of, _)| *of != conn);
+        true
+    }
+
+    /// Every client dropped (MAX-287), their jobs cancelled by the app already: the `run`s that
+    /// ended answered first (`CANCELLED`, MAX-286), then each connection shut down, its
+    /// subscriptions gone; the server goes on listening. How many there were
+    pub fn disconnect_all(&mut self, app: &mut App) -> usize {
+        self.answer_runs(app);
         for replies in self.replies.values() {
             let _ = replies.send(Outgoing::Disconnect);
         }
@@ -644,11 +661,7 @@ impl Server {
         for conn in std::mem::take(&mut self.closed) {
             app.client_gone(conn);
         }
-        for (job, outcome) in app.finished_runs() {
-            if let Some((conn, id)) = self.runs.remove(&job) {
-                self.reply(conn, rpc::reply(&id, run_result(job, &outcome)));
-            }
-        }
+        self.answer_runs(app);
         let events: Vec<&Logged> = app.events.after(published).collect();
         for logged in &events {
             self.tell(
@@ -685,6 +698,15 @@ impl Server {
             ..now
         });
         count
+    }
+
+    /// The `run`s whose job ended answered, with what it did or why it stopped (MAX-284)
+    fn answer_runs(&mut self, app: &mut App) {
+        for (job, outcome) in app.finished_runs() {
+            if let Some((conn, id)) = self.runs.remove(&job) {
+                self.reply(conn, rpc::reply(&id, run_result(job, &outcome)));
+            }
+        }
     }
 
     /// `run {command}` (MAX-284): a command line as typed, run as a job of this connection

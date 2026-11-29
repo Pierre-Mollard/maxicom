@@ -362,6 +362,7 @@ mod socket {
     #[test]
     fn disconnect_all_closes_the_clients() {
         let mut server = TestServer::start("drop");
+        let mut app = crate::app::tests::app();
         let mut one = Client::connect(&server);
         let mut two = Client::connect(&server);
         one.send(r#"{"jsonrpc":"2.0","id":1,"method":"hello"}"#);
@@ -369,10 +370,10 @@ mod socket {
         answer_requests(&mut server, 2);
         one.reply();
         two.reply();
-        assert_eq!(server.disconnect_all(), 2);
+        assert_eq!(server.disconnect_all(&mut app), 2);
         assert!(one.closed(), "the first client still connected");
         assert!(two.closed(), "the second client still connected");
-        assert_eq!(server.disconnect_all(), 0);
+        assert_eq!(server.disconnect_all(&mut app), 0);
 
         let mut three = Client::connect(&server);
         three.send(r#"{"jsonrpc":"2.0","id":3,"method":"hello"}"#);
@@ -879,6 +880,52 @@ mod socket {
             0,
             "the job outlived its client"
         );
+    }
+
+    /// MAX-286 (step 5): `disconnect` drops one client: its `run` whose job the app cancelled
+    /// answered `CANCELLED` first, then its connection shut down, which it sees closed, the app
+    /// hearing it gone; another keeps its own; a connection gone already is no disconnect.
+    /// How: two clients said hello, the first's `run` in a long `sleep`, the first dropped as
+    /// the popup does (the app, then the server), the second asked again; then the first again.
+    #[test]
+    fn one_client_disconnected() {
+        let mut server = TestServer::start("drop-one");
+        let mut app = crate::app::tests::app();
+        let instance = Instance::now();
+        let mut first = Client::connect(&server);
+        let mut second = Client::connect(&server);
+        first.send(r#"{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"a"}}"#);
+        second.send(r#"{"jsonrpc":"2.0","id":2,"method":"hello","params":{"client":"b"}}"#);
+        serve_requests(&mut server, &mut app, 2);
+        first.reply();
+        second.reply();
+        let conn = (app.clients.iter())
+            .find(|(_, client)| client.name.as_deref() == Some("a"))
+            .map(|(conn, _)| *conn)
+            .unwrap();
+        // its `run` waiting in a `sleep`: answered cancelled, then the connection closed
+        first.send(r#"{"jsonrpc":"2.0","id":4,"method":"run","params":{"command":"sleep 60000"}}"#);
+        serve_requests(&mut server, &mut app, 1);
+        assert!(app.disconnect_client(conn).is_some());
+        assert!(server.disconnect(&mut app, conn));
+        let cancelled = first.reply();
+        assert_eq!(cancelled["id"], json!(4));
+        assert_eq!(
+            cancelled["error"]["code"],
+            json!(rpc::CANCELLED),
+            "{cancelled}"
+        );
+        assert!(first.closed());
+        let start = Instant::now();
+        while app.clients.contains_key(&conn) {
+            assert!(start.elapsed() < Duration::from_secs(5), "the client stays");
+            server.serve(&mut app, &instance);
+            thread::sleep(Duration::from_millis(5));
+        }
+        second.send(r#"{"jsonrpc":"2.0","id":3,"method":"hello"}"#);
+        serve_requests(&mut server, &mut app, 1);
+        assert_eq!(second.reply()["id"], json!(3));
+        assert!(!server.disconnect(&mut app, conn));
     }
 
     /// MAX-296: a `run` or a `send` with `announce` gets a `job` notification with its id

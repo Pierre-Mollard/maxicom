@@ -754,6 +754,13 @@ pub static COMMANDS: &[CommandSpec] = {
             "Open the notifications said since the start, to read one again",
         ),
         CommandSpec::popup(
+            "clients",
+            &[],
+            A::Clients,
+            query::clients,
+            "Open the API clients: d disconnects one",
+        ),
+        CommandSpec::popup(
             "marks",
             &[],
             A::Marks,

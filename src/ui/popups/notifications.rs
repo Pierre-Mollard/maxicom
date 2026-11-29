@@ -73,7 +73,11 @@ pub fn render_notifications(
             ToastLevel::Info => *theme.notification.info,
         };
 
-        let border_color = toast.level.color();
+        // the API's notices in its own color, their title still saying their level (MAX-286)
+        let border_color = match toast.is_api() {
+            true => theme.palette.api,
+            false => toast.level.color(),
+        };
 
         let raw_first_line_len = toast
             .message
