@@ -43,11 +43,13 @@ pub struct Request {
     pub params: Option<Json>,
 }
 
-/// A JSON-RPC error: its code and message
+/// A JSON-RPC error: its code, its message, and the data some errors carry (MCP's
+/// unsupported version, MAX-149)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RpcError {
     pub code: i64,
     pub message: String,
+    pub data: Option<Box<Json>>,
 }
 
 impl RpcError {
@@ -56,6 +58,7 @@ impl RpcError {
         Self {
             code: PARSE_ERROR,
             message: message.into(),
+            data: None,
         }
     }
 
@@ -64,6 +67,7 @@ impl RpcError {
         Self {
             code: INVALID_REQUEST,
             message: message.into(),
+            data: None,
         }
     }
 
@@ -71,6 +75,7 @@ impl RpcError {
         Self {
             code: METHOD_NOT_FOUND,
             message: format!("no method '{method}'"),
+            data: None,
         }
     }
 
@@ -79,6 +84,7 @@ impl RpcError {
         Self {
             code: INVALID_PARAMS,
             message: message.into(),
+            data: None,
         }
     }
 
@@ -97,6 +103,7 @@ impl RpcError {
         Self {
             code,
             message: error.to_string(),
+            data: None,
         }
     }
 
@@ -105,6 +112,7 @@ impl RpcError {
         Self {
             code: REFUSED,
             message: message.into(),
+            data: None,
         }
     }
 
@@ -121,7 +129,11 @@ impl RpcError {
             0 => failure.message.clone(),
             n => format!("{} ({n} more not run)", failure.message),
         };
-        Self { code, message }
+        Self {
+            code,
+            message,
+            data: None,
+        }
     }
 
     /// `query`'s line isn't one query (MAX-284): an action, or several commands
@@ -129,6 +141,7 @@ impl RpcError {
         Self {
             code: NOT_A_QUERY,
             message: message.into(),
+            data: None,
         }
     }
 }
@@ -201,10 +214,13 @@ pub fn reply(id: &Json, result: Result<Json, RpcError>) -> String {
     message.insert("id".to_string(), id.clone());
     match result {
         Ok(result) => message.insert("result".to_string(), result),
-        Err(error) => message.insert(
-            "error".to_string(),
-            json!({ "code": error.code, "message": error.message }),
-        ),
+        Err(error) => {
+            let mut object = json!({ "code": error.code, "message": error.message });
+            if let Some(data) = error.data {
+                object["data"] = *data;
+            }
+            message.insert("error".to_string(), object)
+        }
     };
     Json::Object(message).to_string()
 }

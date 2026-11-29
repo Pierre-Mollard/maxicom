@@ -178,6 +178,7 @@ impl Connection {
                 Some(error) => Err(RpcError {
                     code: error["code"].as_i64().unwrap_or_default(),
                     message: error["message"].as_str().unwrap_or_default().to_string(),
+                    data: error.get("data").cloned().map(Box::new),
                 }),
                 None => Ok(message.remove("result").unwrap_or_default()),
             });

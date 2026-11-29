@@ -1,0 +1,235 @@
+//! `maxicom mcp`: an MCP server over stdio (MAX-149), started by an AI client, the agent, as
+//! its child process. Two sides: the agent's, stdio, here (JSON-RPC lines from the agent on
+//! stdin, to it on stdout, nothing else there: the server's own messages go to stderr), and
+//! the maxicoms', their API sockets (step 4). Each request of the agent runs on its own call
+//! thread, so a long call doesn't hold the others; stdin closing ends the server
+mod protocol;
+
+use std::{
+    collections::HashSet,
+    io::{self, BufRead, Write},
+    process::ExitCode,
+    sync::{Arc, Mutex},
+    thread::JoinHandle,
+};
+
+use serde_json::Value as Json;
+
+use crate::api::rpc::{self, RpcError};
+
+use protocol::{Answer, Handshake};
+
+/// `maxicom mcp` with `args`, the words after `mcp`
+pub fn main(args: Vec<String>) -> ExitCode {
+    match args.first().map(String::as_str) {
+        None => {}
+        Some("--help" | "-h") if args.len() == 1 => {
+            print_help();
+            return ExitCode::SUCCESS;
+        }
+        Some(arg) => {
+            eprintln!("maxicom mcp: unknown argument '{arg}'");
+            eprintln!("See maxicom mcp --help.");
+            return ExitCode::from(2); // a usage error, as maxicom cli's
+        }
+    }
+    let to_agent = Arc::new(ToAgent::new(io::stdout()));
+    // the call threads still running end with the process
+    let _call_threads = serve_agent(io::stdin().lock(), &to_agent);
+    ExitCode::SUCCESS
+}
+
+/// The agent's side of stdio, its writing half: the lines to the agent, one message each,
+/// written whole by the call threads that share it
+pub struct ToAgent<W> {
+    stdout: Mutex<W>,
+}
+
+impl<W: Write> ToAgent<W> {
+    pub fn new(stdout: W) -> Self {
+        Self {
+            stdout: Mutex::new(stdout),
+        }
+    }
+
+    /// Writes `line` and its newline: an agent gone (it quit) is left to stdin's end
+    fn send(&self, line: &str) {
+        let mut stdout = (self.stdout.lock()).unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _ = writeln!(stdout, "{line}").and_then(|()| stdout.flush());
+    }
+}
+
+/// The agent's requests still running, by their id's JSON text: a request cancelled is taken
+/// out, and its call thread then sends no reply
+#[derive(Default)]
+struct RunningCalls {
+    ids: Mutex<HashSet<String>>,
+}
+
+impl RunningCalls {
+    fn start(&self, id: &Json) {
+        self.lock().insert(id.to_string());
+    }
+
+    /// Takes `id` out: whether it was still running, so its reply is due
+    fn finish(&self, id: &Json) -> bool {
+        self.lock().remove(&id.to_string())
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.ids
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// Reads the agent's requests from `from_agent` until its end, each one answered on its own
+/// call thread through `to_agent`. Returns the call threads still running then, for the tests
+/// to wait for
+pub fn serve_agent<W: Write + Send + 'static>(
+    mut from_agent: impl BufRead,
+    to_agent: &Arc<ToAgent<W>>,
+) -> Vec<JoinHandle<()>> {
+    let mut call_threads: Vec<JoinHandle<()>> = Vec::new();
+    let running = Arc::new(RunningCalls::default());
+    let handshake = Arc::new(Handshake::default());
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match read_line(&mut from_agent, &mut line) {
+            Ok(Line::End) | Err(_) => break,
+            Ok(Line::TooLong) => {
+                let message = format!("a line is {} bytes at most", rpc::MAX_LINE);
+                eprintln!("maxicom mcp: {message}");
+                to_agent.send(&rpc::reply(&Json::Null, Err(RpcError::parse(message))));
+                continue;
+            }
+            Ok(Line::Read) => {}
+        }
+        let text = line.trim_ascii();
+        if text.is_empty() {
+            continue;
+        }
+        let request = match rpc::parse(text) {
+            Ok(request) => request,
+            // the agent's reply to a request of ours: none sent yet
+            Err(_) if is_response(text) => continue,
+            Err(refusal) => {
+                eprintln!("maxicom mcp: {}", refusal.error.message);
+                to_agent.send(&rpc::reply(&refusal.id, Err(refusal.error)));
+                continue;
+            }
+        };
+        // a notification gets no reply
+        let Some(id) = request.id.clone() else {
+            if request.method == "notifications/cancelled" {
+                cancel(&running, request.params.as_ref());
+            }
+            continue;
+        };
+        call_threads.retain(|call| !call.is_finished());
+        running.start(&id);
+        let to_agent = Arc::clone(to_agent);
+        let running = Arc::clone(&running);
+        let handshake = Arc::clone(&handshake);
+        // named by the agent's id, as a debugger lists it
+        let spawned = std::thread::Builder::new()
+            .name(format!("mcp-call {id}"))
+            .spawn(move || {
+                let answer = protocol::answer(&request, &handshake);
+                if !running.finish(&id) {
+                    return;
+                }
+                match answer {
+                    Answer::Reply(reply) => to_agent.send(&rpc::reply(&id, reply)),
+                    // held open, no reply: it carries no notification
+                    Answer::Listening(acknowledged) => to_agent.send(&acknowledged),
+                }
+            });
+        match spawned {
+            Ok(call) => call_threads.push(call),
+            Err(err) => eprintln!("maxicom mcp: no thread for a call: {err}"),
+        }
+    }
+    call_threads
+}
+
+/// `notifications/cancelled`: the request it names gets no reply. An unknown or ended one is
+/// ignored, as the spec says
+// TODO: (MAX-149) step 4: cancel the API job too
+fn cancel(running: &RunningCalls, params: Option<&Json>) {
+    if let Some(id) = params.and_then(|params| params.get("requestId"))
+        && running.finish(id)
+    {
+        eprintln!("maxicom mcp: call {id} cancelled");
+    }
+}
+
+/// What reading a line gave
+enum Line {
+    /// a line, its newline included unless the input ended there
+    Read,
+    /// a line longer than `rpc::MAX_LINE`, skipped up to its newline
+    TooLong,
+    /// the end of the input
+    End,
+}
+
+/// Reads a line into `line`, at most `rpc::MAX_LINE` bytes kept: a longer one is skipped
+fn read_line(input: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<Line> {
+    let mut limited = io::Read::take(&mut *input, rpc::MAX_LINE as u64);
+    if limited.read_until(b'\n', line)? == 0 {
+        return Ok(Line::End);
+    }
+    if line.last() == Some(&b'\n') || line.len() < rpc::MAX_LINE {
+        return Ok(Line::Read);
+    }
+    // the rest of the line, dropped as it comes
+    loop {
+        let buffer = input.fill_buf()?;
+        match memchr::memchr(b'\n', buffer) {
+            Some(end) => {
+                input.consume(end + 1);
+                return Ok(Line::TooLong);
+            }
+            None if buffer.is_empty() => return Ok(Line::TooLong),
+            None => {
+                let read = buffer.len();
+                input.consume(read);
+            }
+        }
+    }
+}
+
+/// Whether `text` is a JSON-RPC response: no method, a result or an error
+fn is_response(text: &[u8]) -> bool {
+    match serde_json::from_slice::<Json>(text) {
+        Ok(Json::Object(object)) => {
+            !object.contains_key("method")
+                && (object.contains_key("result") || object.contains_key("error"))
+        }
+        _ => false,
+    }
+}
+
+fn print_help() {
+    println!(
+        "\
+maxicom mcp — an MCP server for AI clients, over stdio
+
+Usage:
+  maxicom mcp
+
+  Started by an AI client (Claude Code, OpenCode, Codex CLI...) as its MCP
+  server: claude mcp add maxicom -- maxicom mcp. It reaches the maxicoms
+  running on this computer; for a bench, the client runs ssh bench maxicom mcp.
+
+Options:
+  -h, --help               Print help
+"
+    );
+}
+
+#[cfg(test)]
+#[path = "tests/mcp.rs"]
+mod tests;

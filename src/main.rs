@@ -51,6 +51,7 @@ mod glyphs;
 mod headless;
 mod inputs;
 mod link;
+mod mcp;
 mod notification;
 mod overlays;
 mod paths;
@@ -194,13 +195,16 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
     if let Some(shell) = args::completions() {
         return Ok(completion::print_script(&shell));
     }
-    // the clients of a running maxicom, which need no settings: one action (MAX-285), or a
-    // session over stdio (MAX-292)
+    // the clients of a running maxicom, which need no settings: one action (MAX-285), a
+    // session over stdio (MAX-292), or an AI client's MCP server (MAX-149)
     if let Some(args) = args::after("cli") {
         return Ok(cli::main(args));
     }
     if let Some(args) = args::after("api") {
         return Ok(cli::bridge(args));
+    }
+    if let Some(args) = args::after("mcp") {
+        return Ok(mcp::main(args));
     }
 
     // `--config` first: the other options need the settings it gives (MAX-206)

@@ -249,6 +249,7 @@ fn exit_codes_of_errors() {
     let error = |code| RpcError {
         code,
         message: String::new(),
+        data: None,
     };
     assert_eq!(exit_of(&error(rpc::REFUSED)), Exit::Refused);
     assert_eq!(exit_of(&error(rpc::REFUSED_BY_USER)), Exit::Refused);
