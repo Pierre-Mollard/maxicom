@@ -515,6 +515,49 @@ fn flock_holders() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// CI failure 2026-11-28: a lock held is found while other locks come and go, as the tests
+/// running beside do: `/proc/locks` read in parts can skip its line, so a file not found is
+/// read again. Before the fix about one read in a hundred missed it here.
+/// How: a temp file locked, a thread locking and unlocking 200 others, 500 lookups.
+#[cfg(target_os = "linux")]
+#[test]
+fn flock_holder_while_locks_churn() {
+    use std::{
+        os::fd::AsRawFd,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+    let dir = temp_dir("flock_churn");
+    let locked = dir.join("ttyFAKE0");
+    let file = fs::File::create(&locked).unwrap();
+    assert_eq!(unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) }, 0);
+    let others: Vec<fs::File> = (0..200)
+        .map(|n| fs::File::create(dir.join(format!("other{n}"))).unwrap())
+        .collect();
+    let stop = Arc::new(AtomicBool::new(false));
+    let churning = Arc::clone(&stop);
+    let churn = std::thread::spawn(move || {
+        while !churning.load(Ordering::Relaxed) {
+            for how in [libc::LOCK_EX, libc::LOCK_UN] {
+                for other in &others {
+                    unsafe { libc::flock(other.as_raw_fd(), how) };
+                }
+            }
+        }
+    });
+    let me = std::process::id() as libc::pid_t;
+    let path = locked.to_str().unwrap();
+    let misses = (0..500)
+        .filter(|_| flock_holder(path, "/proc/locks") != Some(me))
+        .count();
+    stop.store(true, Ordering::Relaxed);
+    churn.join().unwrap();
+    assert_eq!(misses, 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// MAX-268 (CI failure 2026-11-21): a binary PID whose first byte is an ASCII digit, followed
 /// by a byte that reads as whitespace, is still read as binary: PID 3127 is `37 0C 00 00`
 /// little-endian, `'7'` and a form feed, once read as the text PID 7. A short text PID of 4

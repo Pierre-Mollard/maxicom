@@ -603,8 +603,15 @@ impl Drop for UucpLock {
     }
 }
 
+/// How many times `/proc/locks` is read before a file is said free
+#[cfg(target_os = "linux")]
+const LOCKS_READS: usize = 3;
+
 /// The process with a `flock` or `fcntl` lock on `port` in `locks` (`/proc/locks`, which every
-/// user can read): its lines name the file by its filesystem's `major:minor` (hex) and inode
+/// user can read): its lines name the file by its filesystem's `major:minor` (hex) and inode.
+/// The kernel gives the file a page per read, and a lock taken or dropped between two reads
+/// can skip a line of another lock still held (a CI failure, 2026-11-28): a line found is
+/// always true, so a file not found is read again, `LOCKS_READS` times at most
 #[cfg(target_os = "linux")]
 pub fn flock_holder(port: &str, locks: &str) -> Option<libc::pid_t> {
     use std::os::unix::fs::MetadataExt;
@@ -616,7 +623,15 @@ pub fn flock_holder(port: &str, locks: &str) -> Option<libc::pid_t> {
         libc::minor(dev),
         meta.ino()
     );
-    let text = std::fs::read_to_string(locks).ok()?;
+    (0..LOCKS_READS).find_map(|_| {
+        let text = std::fs::read_to_string(locks).ok()?;
+        holder_in(&text, &file)
+    })
+}
+
+/// The process whose lock line in `text` (`/proc/locks`) names `file` (`major:minor:inode`)
+#[cfg(target_os = "linux")]
+fn holder_in(text: &str, file: &str) -> Option<libc::pid_t> {
     text.lines().find_map(|line| {
         // `1: FLOCK  ADVISORY  WRITE 1234 00:05:567 0 EOF`; a waiter's line has `->` second
         let fields: Vec<&str> = line.split_whitespace().collect();
