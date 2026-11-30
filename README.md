@@ -11,7 +11,8 @@
 <p align="center">
   It opens a serial port or a device over TCP (raw, telnet or RFC 2217): a terminal emulator
   for shells and full-screen programs, a line mode for logs, the raw bytes in hex beside them,
-  live plots, and every session backed up. minicom's keys and options work as they are.
+  live plots, and every session backed up. Scripts and AI agents can drive it through its API.
+  minicom's keys and options work as they are.
   <br><br>
   Highly configurable and modular: keys, colors, highlights, triggers and the status bar, with
   per-device profiles laid on top, all reloaded live without a restart.
@@ -92,6 +93,10 @@ Every screenshot below comes from the [user guide](https://pierre-mollard.github
   minicom and picocom
 - A command line (`send`, `dtr`, `break`, `mash`...), named command lines on
   keys, triggers that answer boot prompts
+- An API for your scripts and AI agents, off by default: `maxicom cli` from
+  the shell, a Python client, `maxicom mcp` for Claude Code, Codex CLI or
+  OpenCode, a headless mode for benches. Your permissions decide what they may
+  do, and the screen shows when they act
 - minicom's keys and options: `maxicom -D /dev/ttyUSB0 -b 115200`, then
   `Ctrl-a z` for the help
 - Keys, colors, highlights and the status bar all configurable, per-device
@@ -172,6 +177,11 @@ Its pages, which GitHub also shows:
 - [File transfers](docs/guide/file-transfers.md)
 - [Notifications](docs/guide/notifications.md)
 - [Command line](docs/guide/command-line.md)
+- [API](docs/guide/api.md)
+  - [API protocol](docs/guide/protocol.md)
+  - [Scripting](docs/guide/scripting.md)
+  - [Headless](docs/guide/headless.md)
+  - [AI agents (MCP)](docs/guide/mcp.md)
 - [Settings](docs/guide/settings.md)
 - [Keybindings](docs/guide/keybindings.md)
 - [Theme](docs/guide/theme.md)

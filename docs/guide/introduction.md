@@ -14,7 +14,9 @@ Beyond the basics, it gives you:
   the screen: select text and its bytes light up;
 - live plots of the numbers your device prints;
 - a command line, and triggers that answer boot prompts for you;
-- a status bar you can rewrite.
+- a status bar you can rewrite;
+- an [API](api.md), off by default, for your scripts and for AI agents
+  through [`maxicom mcp`](mcp.md), under permissions you set.
 
 ![maxicom in terminal mode on a board's shell, the status bar in the bottom border](images/overview.png)
 

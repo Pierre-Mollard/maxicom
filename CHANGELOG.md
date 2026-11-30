@@ -8,8 +8,54 @@ you says so in an "Upgrading" section.
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-11-30
+
+### Upgrading
+
+The default status bar changed (see Added): the mode badge sweeps while an
+API program acts, and `API n` shows at the right end. A `config.toml`
+written before holds the old `left` and `right` in `[ui.status_bar]`, and
+`--write-config` keeps them as your values: delete the two to get the new
+default, or copy them from
+[The default](https://pierre-mollard.github.io/maxicom/status-bar.html#the-default).
+
+Run [`maxicom --write-config`](https://pierre-mollard.github.io/maxicom/settings.html#updating-the-files)
+to get `animations` in `[ui]` and the palette's new `api` color in your
+files.
+
 ### Added
 
+- [AI agents (MCP)](https://pierre-mollard.github.io/maxicom/mcp.html):
+  `maxicom mcp` is an MCP server, for Claude Code, OpenCode, Codex CLI, Pi
+  or another agent. The agent starts it, and it reaches the maxicoms running
+  on the computer through their API: `list_instances`, `status`,
+  `get_screen`, `read_output`, `wait_for` and `query` read, `send`, `reset`
+  and `run` act, under your `[api]` permissions (with the defaults, the
+  agent reads but can't reach the device). What the device says goes to the
+  agent as data, in a block of its own, never as instructions. A call the
+  agent cancels stops in maxicom too. The guide page sets it up for each
+  agent, for a bench on another computer and for several maxicoms.
+- You see what API programs do, in the theme's new `api` color (purple):
+  `API 2` at the right end of the status bar while programs are connected,
+  the mode badge sweeping while one's command runs, comets around the
+  history's box while one reads or waits for the device, a notification box
+  per program (`connected ×50` for a script calling again and again), and
+  their marks in that color, with the program's name in the marks popup.
+  `animations = false` in `[ui]` stops the sweep and the comets. See
+  [In the TUI](https://pierre-mollard.github.io/maxicom/api.html#in-the-tui).
+- `clients` opens the API programs connected, also from a click on
+  `API n`: what each one runs and waits for, its last command, what you
+  let it do, and `d` to drop one. `query clients` gives the same list to a
+  program. New status bar variable `{clients}`, conditions `clients`,
+  `client_busy` and `client_reading`, and the block style `sweep=<color>`.
+  See [The clients popup](https://pierre-mollard.github.io/maxicom/api.html#the-clients-popup).
+- `wait-for-since <offset> <ms> <text>...` waits for a text counting the
+  bytes from an offset `raw` gave, so a board's first boot line can't come
+  in between a reset and the wait. See
+  [Waiting for the device](https://pierre-mollard.github.io/maxicom/command-line.html#waiting-for-the-device-wait-for).
+- In the API, `run` and `send` take `announce`: a `job` notification gives
+  the job's number at once, to `cancel` that job alone while others run.
+  See [API protocol](https://pierre-mollard.github.io/maxicom/protocol.html).
 - [Scripting](https://pierre-mollard.github.io/maxicom/scripting.html): a
   guide page on driving maxicom from your own scripts, and a Python client
   in `examples/python/maxicom.py`, the standard library only. It follows the
@@ -28,6 +74,9 @@ you says so in an "Upgrading" section.
 - Two command-line examples in the guide sent a backslash and an `r`
   instead of a carriage return: `send "flash\r"` takes the escape, single
   quotes don't.
+- On Linux, the program holding a port in use could go unnamed while other
+  programs took and dropped locks: `/proc/locks` is read again when the
+  port's line is missing.
 
 ## [0.1.5] - 2026-11-28
 
@@ -828,7 +877,8 @@ The first release. Everything below is described in the
   [status bar](https://pierre-mollard.github.io/maxicom/status-bar.html),
   reloaded while it runs (`Ctrl-a r`).
 
-[Unreleased]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.5...HEAD
+[Unreleased]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.6...HEAD
+[0.1.6]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.2...v0.1.3
