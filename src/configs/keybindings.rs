@@ -1159,6 +1159,13 @@ fn named_commands(
         if invocations.is_empty() {
             return Err(refuse("nothing to run".to_string()));
         }
+        // its errors say which named command they stopped (MAX-301)
+        let invocations = (invocations.into_iter())
+            .map(|invocation| Invocation {
+                named: Some(name.clone()),
+                ..invocation
+            })
+            .collect();
         named.push(NamedCommand {
             name: name.clone(),
             run: entry.run.trim().to_string(),

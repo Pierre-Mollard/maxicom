@@ -163,6 +163,7 @@ impl KeyBindingAction {
                 let invocation = Invocation {
                     spec,
                     args: Vec::new(),
+                    named: None,
                 };
                 Action::App(AppAction::QueueCommands(vec![invocation]))
             }

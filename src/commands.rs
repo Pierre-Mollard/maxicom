@@ -364,6 +364,8 @@ const fn arg(name: &'static str, kind: ArgKind) -> ArgSpec {
 pub struct Invocation {
     pub spec: &'static CommandSpec,
     pub args: Vec<ArgValue>,
+    /// The named command of `[commands]` it runs as part of (MAX-301), for its errors
+    pub named: Option<String>,
 }
 
 impl Invocation {
@@ -712,7 +714,13 @@ pub static COMMANDS: &[CommandSpec] = {
             query::triggers,
             "Open the triggers",
         ),
-        CommandSpec::action("profiles", A::Profiles, "Open the profiles").asking(Asks::Always),
+        CommandSpec::popup(
+            "profiles",
+            &[],
+            A::Profiles,
+            query::profiles,
+            "Open the profiles",
+        ),
         CommandSpec::action(
             "plot-freeze",
             A::PlotFreeze,
@@ -1396,8 +1404,10 @@ pub static COMMANDS: &[CommandSpec] = {
             ],
             build::trigger,
             "Arm, disarm or toggle the triggers, or reset their counts; or the one named's. \
-             add <name> <match> <run> [rearm|silent|disarmed|mark=<letter>]...: one until quit; \
-             remove <name>: one added",
+             add <name> <match> <run> [rearm|silent|disarmed|mark=<letter>]...: one until quit, \
+             <run> one word, a command line in single quotes ('send x; notify info \"y\"'), \
+             add needing the access its run needs (control for notify), not device; \
+             remove <name>: one added, control access",
         )
         .reaching_device()
         .repeating(),
@@ -1803,6 +1813,7 @@ fn invocation(words: &[Word]) -> Result<Invocation, CommandError> {
     Ok(Invocation {
         spec,
         args: parse_args(spec, rest)?,
+        named: None,
     })
 }
 

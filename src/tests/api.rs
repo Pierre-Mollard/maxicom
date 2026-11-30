@@ -724,9 +724,10 @@ mod socket {
     /// MAX-284 (step 3a): `run {command}` runs a command line as a job of the connection,
     /// under the name its `hello` gave: the reply comes when the job ends, with its notes and
     /// its queries' values; a stopped job is an error of its kind (`REFUSED` for the levels,
-    /// the message saying how many didn't run); a line that doesn't parse is refused at once.
+    /// the message saying how many didn't run), its `data` what ran before as a result gives
+    /// it, none when nothing did (MAX-301); a line that doesn't parse is refused at once.
     /// How: `hello` named, `run` of `status; sleep 1` (its job, still running, listed with the
-    /// name), `send x; send y` with device off,
+    /// name), `send x; send y` and `status; send x` with device off,
     /// `nope`, a missing `command`.
     #[test]
     fn run_replies_when_its_job_ends() {
@@ -757,6 +758,17 @@ mod socket {
             refused["error"]["message"],
             json!("send: device access is off in [api] (1 more not run)")
         );
+        assert!(refused["error"].get("data").is_none(), "nothing ran before");
+
+        // what ran before the stop, as a result gives it (MAX-301)
+        client.send(
+            r#"{"jsonrpc":"2.0","id":6,"method":"run","params":{"command":"status; send x"}}"#,
+        );
+        let stopped = serve_until_reply(&mut server, &mut app, &mut client);
+        assert_eq!(stopped["error"]["code"], json!(rpc::REFUSED), "{stopped}");
+        let data = &stopped["error"]["data"];
+        assert_eq!(data["values"][0]["query"], json!("status"), "{stopped}");
+        assert_eq!(data["notes"], json!([]), "{stopped}");
 
         client.send(r#"{"jsonrpc":"2.0","id":4,"method":"run","params":{"command":"nope"}}"#);
         let unknown = serve_until_reply(&mut server, &mut app, &mut client);

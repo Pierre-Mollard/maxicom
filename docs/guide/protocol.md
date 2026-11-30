@@ -129,7 +129,9 @@ either a `result` or an `error`:
 ```
 
 An error is an object with a `code`, a number (see [Errors](#errors)), and a
-`message`, a text meant for people. maxicom never sends `data`.
+`message`, a text meant for people. A `run` whose line stopped part way has
+`data` too when the commands before gave something: its `job`, `notes` and
+`values`, as its result would. No other error has `data`.
 
 An error about the line itself, when maxicom can't tell which request it
 was, has `"id": null`. A request whose `id` is `null` is answered with
@@ -180,7 +182,7 @@ See [Notifications](#notifications) for each of them.
 | --- | --- |
 | Batches: an array of requests | Refused with -32600: one request per line |
 | `params` by position (an array) | Refused with -32602 |
-| An error's `data` | Never sent |
+| An error's `data` | Only a stopped `run`'s, what ran before |
 | A notification gets no reply | The same, even when it fails |
 | The transport is left open | Newline-delimited JSON on a local socket |
 
@@ -290,7 +292,12 @@ with `"job": null`.
 
 When the job stops before its end, the reply is an error. Its message names
 the command and why, and how many commands were left: `"send: device access
-is off in [api] (1 more not run)"`.
+is off in [api] (1 more not run)"`. A command of a named command (from
+`[commands]`) has that name first: `"board-reset: dtr: a TCP link has no
+control lines, its bridge sets them (2 more not run)"`.
+
+When the commands before it gave notes or values, the error's `data` holds
+them, as the result would: `{"job": 4, "notes": [...], "values": [...]}`.
 
 | Code | The job stopped because |
 | --- | --- |

@@ -332,12 +332,13 @@ system left it. Under hardware flow control, RTS is the driver's and stays
 
 #### Popups that answer
 
-`marks`, `triggers`, `notifications` and `clients` open their popup for
-you. In a trigger's or a profile's line, where no popup can open, they give
-their content instead, and the line goes on: the marks of each mode (a
-client's with its name in `client`), each trigger with its counts, its
-last fire and where it comes from, the notifications said, the [API](api.md#the-clients-popup)
-clients connected.
+`marks`, `triggers`, `notifications`, `clients` and `profiles` open their
+popup for you. In a trigger's or a profile's line, where no popup can open,
+they give their content instead, and the line goes on: the marks of each
+mode (a client's with its name in `client`), each trigger with its counts,
+its last fire and where it comes from, the notifications said, the
+[API](api.md#the-clients-popup) clients connected, the profiles of the
+folder with their description and whether each is on and laid.
 
 #### The screen
 

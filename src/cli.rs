@@ -227,9 +227,19 @@ fn run(connection: &mut Connection, line: &str, json: bool) -> Exit {
         (Ok(result), true) => print_lines([result.to_string()]),
         (Ok(result), false) => print_lines(result_lines(&result)),
         (Err(error), true) => {
-            print_lines([json!({ "code": error.code, "message": error.message }).to_string()]);
+            let mut object = json!({ "code": error.code, "message": error.message });
+            if let Some(data) = error.data {
+                object["data"] = *data;
+            }
+            print_lines([object.to_string()]);
         }
-        (Err(error), false) => eprintln!("maxicom cli: {}", error.message),
+        // what ran before it stopped, as a result's, then why (MAX-301)
+        (Err(error), false) => {
+            if let Some(data) = &error.data {
+                print_lines(result_lines(data));
+            }
+            eprintln!("maxicom cli: {}", error.message);
+        }
     }
     exit
 }

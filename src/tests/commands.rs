@@ -791,7 +791,6 @@ fn commands_that_ask_the_user() {
             "enter-search-backward",
             "help",
             "link-settings",
-            "profiles",
             "quit",
             "record",
             "resize-dialog",

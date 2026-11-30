@@ -721,7 +721,8 @@ pub fn wait_for_since(app: &App, args: &[ArgValue]) -> Result<Action, String> {
 fn ran(name: &str, args: &[ArgValue]) -> String {
     let spec = crate::commands::find_by_name(name).expect("a command of the registry");
     let args = args.to_vec();
-    crate::commands::Invocation { spec, args }.text()
+    let named = None;
+    crate::commands::Invocation { spec, args, named }.text()
 }
 
 /// The texts waited for from now on, on an open link: what came in before doesn't count; its

@@ -140,8 +140,13 @@ impl App {
                     command: invocation.spec.name,
                     reason,
                 };
+                // inside a named command, its name first: the one typed (MAX-301)
+                let message = match &invocation.named {
+                    Some(named) => format!("{named}: {error}"),
+                    None => error.to_string(),
+                };
                 if let Some(job) = caller.job {
-                    self.fail_job_as(job, error.to_string(), kind);
+                    self.fail_job_as(job, message, kind);
                 }
                 None
             }

@@ -407,7 +407,7 @@ fn wait_for_tool() -> Json {
         "name": "wait_for",
         "title": "Wait for the device",
         "description": "Waits until one of the texts comes in from the device, e.g. \
-            [\"PASS\", \"FAIL\", \"Guru Meditation\"]: one call says which came first. Gives \
+            [\"PASS\", \"FAIL\", \"panic\"]: one call says which came first. Gives \
             the lines around the match, and the offset after them for read_output. The texts \
             are matched as they are, across reads. A timeout is an error with the last lines. \
             With `since`, the bytes from that offset count too: give the `since` that send, \
@@ -667,17 +667,31 @@ fn send(call: &Call) -> Json {
     }
 }
 
+/// Why `reset` failed (MAX-301): the named command it ran and its run line, the error, then
+/// where that command comes from, the same for any board and any link
+fn reset_failed(command: &str, run: Option<&str>, error: &str) -> String {
+    let ran = match run {
+        Some(run) => format!("`{command}` (`{run}`)"),
+        None => format!("`{command}`"),
+    };
+    format!(
+        "{ran} failed: {error}. `{command}` is a maxicom named command: the board's profile or \
+         the user's [commands] define it, `query commands {command}` shows it."
+    )
+}
+
 /// `reset`, the board reset through maxicom's named commands
 fn reset_tool() -> Json {
     json!({
         "name": "reset",
         "title": "Reset the board",
-        "description": "Resets the board through maxicom: `run` (the default) restarts it, \
-            `bootloader` starts its bootloader, as the board's profile defines them (DTR and \
-            RTS). With `wait_for`, then waits for one of those texts from the reset on, e.g. \
-            [\"rst:\", \"Guru Meditation\"], as the wait_for tool does, with `elapsed_ms` from \
-            the reset to the match: a boot time. Without it, gives `since`, the offset the \
-            reset started at, for wait_for or read_output.",
+        "description": "Resets the board through maxicom's named commands: `run` (the \
+            default) runs `board-reset`, `bootloader` runs `bootloader`, as the board's profile \
+            or the user's [commands] define them (`query commands board-reset` shows one). With \
+            `wait_for`, then waits for one of those texts from the reset on, e.g. \
+            [\"login:\", \"panic\"], as the wait_for tool does, with `elapsed_ms` from the \
+            reset to the match: a boot time. Without it, gives `since`, the offset the reset \
+            started at, for wait_for or read_output.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -740,11 +754,17 @@ fn reset(call: &Call) -> Json {
         Ok(Ok(_)) => {}
         Ok(Err(error)) if error.code == rpc::UNKNOWN_COMMAND => {
             return tool_error(&format!(
-                "this maxicom has no `{command}` command: the board's profile defines it \
-                 (`esp32` has both), or the user's [commands]"
+                "this maxicom has no `{command}` command: lay the board's profile if it has one \
+                 (`query profiles` lists them, `profile load <name>` lays one), or define it in \
+                 the user's [commands]"
             ));
         }
-        Ok(Err(error)) => return tool_error(&error.message),
+        Ok(Err(error)) => {
+            // what it ran, read after: the failure is said even without it
+            let named = call.query(maxicom, &format!("commands {command}")).ok();
+            let run = named.as_ref().and_then(|named| named["run"].as_str());
+            return tool_error(&reset_failed(command, run, &error.message));
+        }
         Err(lost) => return tool_error(&lost_reason(lost)),
     }
     let Some(patterns) = patterns else {
@@ -911,14 +931,32 @@ fn run_line(call: &Call) -> Json {
     let since = newest(call, &found.connection).ok();
     let mut result = match found.connection.run(line, call.cancel) {
         Ok(Ok(result)) => result,
-        Ok(Err(error)) => return tool_error(&error.message),
+        // what ran before it stopped too (MAX-301)
+        Ok(Err(error)) => {
+            let ran = error.data.as_deref().map(|ran| ran_text(ran, ""));
+            return tool_error(&match ran {
+                Some(ran) => format!("{}\nBefore it stopped:\n{ran}", error.message),
+                None => error.message,
+            });
+        }
         Err(lost) => return tool_error(&lost_reason(lost)),
     };
+    let mut text = ran_text(&result, "Done.");
+    if let Some(since) = since {
+        text += &format!("\nread_output or wait_for with since={since} gives what came in since.");
+        result["since"] = json!(since);
+    }
+    text_result(text, result)
+}
+
+/// A `run`'s notes and values as text, `none` when it gave no note: its result's, or what ran
+/// before it stopped (MAX-301)
+fn ran_text(result: &Json, none: &str) -> String {
     let notes: Vec<&str> = (result["notes"].as_array().into_iter().flatten())
         .filter_map(Json::as_str)
         .collect();
     let mut text = match notes.is_empty() {
-        true => "Done.".to_string(),
+        true => none.to_string(),
         false => notes.join("\n"),
     };
     // the getters' values in the line can hold the device's text
@@ -926,14 +964,13 @@ fn run_line(call: &Call) -> Json {
         .as_array()
         .is_some_and(|values| !values.is_empty())
     {
-        text += "\nValues:\n";
+        if !text.is_empty() {
+            text += "\n";
+        }
+        text += "Values:\n";
         text += &device_block(&result["values"].to_string());
     }
-    if let Some(since) = since {
-        text += &format!("\nread_output or wait_for with since={since} gives what came in since.");
-        result["since"] = json!(since);
-    }
-    text_result(text, result)
+    text
 }
 
 /// A tool that failed: why, for the model to read

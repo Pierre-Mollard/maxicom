@@ -360,6 +360,25 @@ fn mark(row: MarkRow) -> (String, Value) {
     (row.letter.to_string(), Value::Map(entries))
 }
 
+/// `profiles` (MAX-301), for a trigger, a profile or a client (the user gets the popup): each
+/// profile of the folder by name, as the popup lists it: its description, whether it's on and
+/// laid, why its file doesn't read; then the ones laid with no file
+pub fn profiles(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
+    let laid = app.profiles().to_vec();
+    let rows = app.profile_rows().into_iter().map(|row| {
+        let mut entries = vec![
+            ("description".to_string(), Value::Text(row.description)),
+            ("enabled".to_string(), Value::Bool(row.enabled)),
+            ("laid".to_string(), Value::Bool(laid.contains(&row.name))),
+        ];
+        if let Some(error) = row.error {
+            entries.push(("error".to_string(), Value::Text(error)));
+        }
+        (row.name, Value::Map(entries))
+    });
+    Ok(Value::Map(rows.collect()))
+}
+
 /// `triggers` (MAX-283), for a trigger, a profile or a client (the user gets the popup):
 /// each trigger by name, its text and chain, whether it is armed, rearms, is silent, the
 /// mark it puts, how many times it fired and when it last did, where it comes from (MAX-302)

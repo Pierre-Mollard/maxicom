@@ -2839,3 +2839,46 @@ fn group_load_reads_lines_not_bytes() {
     assert!(!rows.iter().any(|row| row == "aa 0999"), "{rows:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// MAX-301: `profiles` gives a trigger, a profile or a client each profile of the folder by
+/// name, as the popup lists it: its description, whether it's on and laid; then a laid one
+/// with no file, with why.
+/// How: a folder with `board` (a description) and `off` (enabled = false), `board` and
+/// `gone` laid.
+#[test]
+fn profiles_value_lists_the_folder() {
+    let dir = crate::capture::tests::temp_dir("profiles_value");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("board.toml"), "description = \"the board\"\n").unwrap();
+    std::fs::write(dir.join("off.toml"), "enabled = false\n").unwrap();
+    let mut app = app_on("/dev/ttyUSB0");
+    app.profiles_dir = dir.clone();
+    let keys = KeyResolver::try_new(&KeyBindingsConfig::default()).unwrap();
+    let stack = vec!["board".to_string(), "gone".to_string()];
+    app.apply_profiles(
+        stack,
+        keys,
+        Vec::new(),
+        crate::configs::PlotsConfig::default(),
+    );
+    let value = crate::commands::query::profiles(&mut app, &[]).unwrap();
+    assert_eq!(
+        value.lines(),
+        [
+            "board:",
+            "  description: the board",
+            "  enabled: true",
+            "  laid: true",
+            "off:",
+            "  description: ",
+            "  enabled: false",
+            "  laid: false",
+            "gone:",
+            "  description: ",
+            "  enabled: true",
+            "  laid: true",
+            "  error: no file",
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

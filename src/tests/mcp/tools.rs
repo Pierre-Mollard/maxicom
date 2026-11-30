@@ -64,7 +64,8 @@ fn access_reads_as_a_line() {
 }
 
 /// MAX-296: every tool but `list_instances` takes `instance`; the ones that only read say
-/// so, `run`, `send` and `reset` say they can change things; an unknown name is no tool.
+/// so, `run`, `send` and `reset` say they can change things; none names a target (MAX-301);
+/// an unknown name is no tool.
 #[test]
 fn definitions() {
     for tool in super::definitions() {
@@ -75,6 +76,11 @@ fn definitions() {
             name != "list_instances",
             "{name}"
         );
+        // generic: no target's names or output (MAX-301)
+        let text = tool.to_string().to_lowercase();
+        for target in ["esp32", "arduino", "u-boot", "guru meditation", "rst:"] {
+            assert!(!text.contains(target), "{name} names {target}");
+        }
         let writes = matches!(name, "run" | "send" | "reset");
         assert_eq!(tool["annotations"]["readOnlyHint"], !writes, "{name}");
         assert_eq!(
@@ -115,4 +121,22 @@ fn lines_around_a_match() {
     assert_eq!(around(bytes, at, 6).0, 0);
     let at = page.find("line 28").unwrap();
     assert_eq!(around(bytes, at, 7).1, bytes.len());
+}
+
+/// MAX-301: a failed reset says which named command ran, its run line when maxicom gave it,
+/// the error, and where the command comes from; nothing of a board or a link kind in it.
+#[test]
+fn reset_failure_says_what_ran() {
+    let error = "dtr: a TCP link has no control lines, its bridge sets them (2 more not run)";
+    assert_eq!(
+        reset_failed("board-reset", Some("dtr off; sleep 100; dtr on"), error),
+        "`board-reset` (`dtr off; sleep 100; dtr on`) failed: dtr: a TCP link has no control \
+         lines, its bridge sets them (2 more not run). `board-reset` is a maxicom named command: \
+         the board's profile or the user's [commands] define it, `query commands board-reset` \
+         shows it."
+    );
+    assert!(
+        reset_failed("bootloader", None, "x").starts_with("`bootloader` failed: x. "),
+        "no run line read"
+    );
 }

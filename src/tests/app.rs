@@ -102,6 +102,48 @@ fn command_line_runs_a_named_command() {
     assert_eq!(toast.message, "twice takes no argument");
 }
 
+/// MAX-301: a named command runs as it is on any link: the built-in `board-reset` (DTR) is
+/// refused on a raw TCP link, its error naming it before the command that stopped it; a
+/// user's `board-reset` that sends a line runs there.
+/// How: the default keymap, then one whose `board-reset` is `send-line reset`, each run from
+/// the command line with the link's address set to a TCP one.
+#[test]
+fn named_board_reset_on_a_tcp_link() {
+    use crate::configs::keybindings::NamedCommandConfig;
+    let run_line = |app: &mut App, line: &str| {
+        app.update(KeyBindingAction::CommandLine.to_action(app));
+        app.update(Action::Overlay(DialogAction::Paste(line.to_string())));
+        app.update(Action::Overlay(DialogAction::Confirm));
+        let mut sent = Vec::new();
+        while let Some((caller, action)) = app.next_command_action(Instant::now()) {
+            if let UpdateEffect::Transmit(bytes) = app.update_for(&caller, action) {
+                sent.extend(bytes);
+            }
+        }
+        sent
+    };
+    let mut app = app();
+    app.link
+        .set_address("tcp://localhost:4000".parse::<Address>().unwrap());
+
+    assert!(run_line(&mut app, "board-reset").is_empty());
+    let toast = app.notifications.active_toasts().last().unwrap();
+    assert_eq!(
+        toast.message,
+        "board-reset: dtr: a TCP link has no control lines, its bridge sets them (2 more not run)"
+    );
+
+    let mut config = KeyBindingsConfig::default();
+    let reset = NamedCommandConfig {
+        run: "send-line reset".to_string(),
+        help: String::new(),
+    };
+    config.commands.insert("board-reset".into(), reset);
+    app.key_resolver = KeyResolver::try_new(&config).unwrap();
+    let sent = run_line(&mut app, "board-reset");
+    assert!(sent.starts_with(b"reset"), "{sent:?}");
+}
+
 /// MAX-185: a `links.toml` that doesn't load is said, the app running without its links;
 /// one that loads says nothing.
 /// How: an error then links set.

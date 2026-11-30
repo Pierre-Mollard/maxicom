@@ -460,18 +460,24 @@ impl Subscription {
 }
 
 /// A `run`'s reply once its job ended (MAX-284): its number, the notes its commands gave and
-/// its queries' values, each with its query's name; or why it stopped
+/// its queries' values, each with its query's name; or why it stopped, with what the commands
+/// before gave as its `data` when they gave anything (MAX-301)
 fn run_result(job: JobId, outcome: &Outcome) -> Result<Json, RpcError> {
-    if let Some(failure) = &outcome.failure {
-        return Err(RpcError::job(failure));
-    }
     let values: Vec<Json> = (outcome.answers.iter())
         .map(|answer| {
             let value = json(&answer.value);
             json!({ "query": answer.query, "command": answer.command, "value": value })
         })
         .collect();
-    Ok(json!({ "job": job, "notes": outcome.notes, "values": values }))
+    let ran = |values| json!({ "job": job, "notes": outcome.notes, "values": values });
+    let Some(failure) = &outcome.failure else {
+        return Ok(ran(values));
+    };
+    let mut error = RpcError::job(failure);
+    if !outcome.notes.is_empty() || !values.is_empty() {
+        error.data = Some(Box::new(ran(values)));
+    }
+    Err(error)
 }
 
 /// A logged event as a subscriber gets it, the params of an `event` notification: its number,
@@ -742,6 +748,7 @@ impl Server {
         let invocation = Invocation {
             spec,
             args: vec![ArgValue::Bytes(bytes)],
+            named: None,
         };
         self.start_run(conn, app, request, vec![invocation])
     }
