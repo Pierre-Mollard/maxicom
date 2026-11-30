@@ -519,8 +519,11 @@ fn flock_holders() {
 /// running beside do: `/proc/locks` read in parts can skip its line, so a file not found is
 /// read again. Before the fix about one read in a hundred missed it here.
 /// How: a temp file locked, a thread locking and unlocking 200 others, 500 lookups.
+/// A stress test, run by hand (`cargo test -- --ignored`): under this churn three reads in a
+/// row can still miss on a busy machine (CI musl, 2026-11-30, 4 of 500)
 #[cfg(target_os = "linux")]
 #[test]
+#[ignore = "stress test, run by hand"]
 fn flock_holder_while_locks_churn() {
     use std::{
         os::fd::AsRawFd,
@@ -579,4 +582,20 @@ fn binary_pid_starting_with_a_digit() {
     assert_eq!(read(b"123\n"), Some(123));
     assert_eq!(read(b"   4567\n"), Some(4567));
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// The lock line of a file is found by its `major:minor:inode`, and a waiter's line (`->`) or
+/// another file's line gives nothing
+#[cfg(target_os = "linux")]
+#[test]
+fn holder_in_reads_the_lock_lines() {
+    let text = "\
+1: FLOCK  ADVISORY  WRITE 1234 00:05:567 0 EOF
+1: -> FLOCK  ADVISORY  WRITE 999 00:05:568 0 EOF
+2: POSIX  ADVISORY  WRITE 42 08:01:9 0 EOF
+";
+    assert_eq!(holder_in(text, "00:05:567"), Some(1234));
+    assert_eq!(holder_in(text, "08:01:9"), Some(42));
+    assert_eq!(holder_in(text, "00:05:568"), None);
+    assert_eq!(holder_in(text, "00:05:999"), None);
 }

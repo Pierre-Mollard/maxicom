@@ -607,6 +607,11 @@ impl Drop for UucpLock {
 #[cfg(target_os = "linux")]
 const LOCKS_READS: usize = 3;
 
+/// The buffer `/proc/locks` is read into: the kernel gives at most a page per read, and a
+/// buffer this big takes a whole page each time
+#[cfg(target_os = "linux")]
+const LOCKS_CHUNK: usize = 64 * 1024;
+
 /// The process with a `flock` or `fcntl` lock on `port` in `locks` (`/proc/locks`, which every
 /// user can read): its lines name the file by its filesystem's `major:minor` (hex) and inode.
 /// The kernel gives the file a page per read, and a lock taken or dropped between two reads
@@ -624,9 +629,28 @@ pub fn flock_holder(port: &str, locks: &str) -> Option<libc::pid_t> {
         meta.ino()
     );
     (0..LOCKS_READS).find_map(|_| {
-        let text = std::fs::read_to_string(locks).ok()?;
+        let text = read_locks(locks).ok()?;
         holder_in(&text, &file)
     })
+}
+
+/// `/proc/locks` read a page at a time: `read_to_string` starts from a small buffer, and its
+/// many short reads each give a lock coming or going a chance to skip a line (CI, 2026-11-30)
+#[cfg(target_os = "linux")]
+fn read_locks(locks: &str) -> io::Result<String> {
+    use std::io::Read;
+    let mut file = fs::File::open(locks)?;
+    let mut bytes = Vec::new();
+    let mut chunk = vec![0; LOCKS_CHUNK];
+    loop {
+        match file.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => bytes.extend_from_slice(&chunk[..n]),
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(err),
+        }
+    }
+    String::from_utf8(bytes).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
 }
 
 /// The process whose lock line in `text` (`/proc/locks`) names `file` (`major:minor:inode`)
