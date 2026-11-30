@@ -10,11 +10,14 @@ use std::{
 use jiff::Timestamp;
 
 use crate::{
-    app::{App, mash::Mash, wait_for::TextWatch},
+    app::{App, mash::Mash, triggers::Trigger, wait_for::TextWatch},
     capture::Stream,
     clock,
-    commands::{ArgKind, ArgValue, query, value::Value},
-    configs::{Mode, TextEncoding, links::SavedLink},
+    commands::{
+        ArgKind, ArgValue, query,
+        value::{self, Value},
+    },
+    configs::{Mode, TextEncoding, links::SavedLink, triggers::TriggerRule},
     inputs::{Action, AppAction, MarkAction, PendingMark, SearchModeAction, SelectEnd},
     link::{
         Address, LinkConfig, LinkKind,
@@ -740,14 +743,37 @@ fn watch_texts(
 }
 
 /// `trigger on|off|toggle|reset [name]` (MAX-6): all the triggers, or the one named. Toggled,
-/// all of them are armed when none is, else disarmed; reset, their counts (MAX-220)
+/// all of them are armed when none is, else disarmed; reset, their counts (MAX-220).
+/// `trigger add <name> <match> <run> [option]...` and `trigger remove <name>` (MAX-302): one
+/// added at runtime, checked as a `triggers.toml` rule, and only such a one removed
 pub fn trigger(app: &App, args: &[ArgValue]) -> Result<Action, String> {
-    let (state, name) = match args {
-        [ArgValue::Enum(state)] => (*state, None),
-        [ArgValue::Enum(state), ArgValue::String(name)] => (*state, Some(name.clone())),
-        _ => unreachable!("trigger takes on, off, toggle or reset, then a name"),
+    let (state, name, rest) = match args {
+        [ArgValue::Enum(state)] => (*state, None, &[][..]),
+        [ArgValue::Enum(state), ArgValue::String(name), rest @ ..] => {
+            (*state, Some(name.clone()), rest)
+        }
+        _ => unreachable!("trigger takes a state, then a name"),
     };
     let triggers = app.triggers();
+    let found = |name: &str| triggers.iter().find(|trigger| trigger.name == name);
+    match (state, &name) {
+        ("add", Some(name)) => return trigger_add(found(name), name.clone(), rest),
+        ("add", None) => return Err("add takes a name, a match and a run".to_string()),
+        ("remove", Some(name)) if rest.is_empty() => {
+            return match found(name) {
+                None => Err(format!("no trigger named '{name}'")),
+                Some(trigger) if !trigger.is_added() => Err(format!(
+                    "'{name}' is from the config: disarm it with trigger off {name}"
+                )),
+                Some(_) => Ok(Action::App(AppAction::RemoveTrigger(name.clone()))),
+            };
+        }
+        ("remove", None) => return Err("remove takes a name".to_string()),
+        (state, Some(_)) if !rest.is_empty() => {
+            return Err(format!("{state} takes a name only"));
+        }
+        _ => {}
+    }
     if triggers.is_empty() {
         return Err("triggers.toml has no trigger".to_string());
     }
@@ -765,6 +791,49 @@ pub fn trigger(app: &App, args: &[ArgValue]) -> Result<Action, String> {
         _ => !named.clone().any(|trigger| trigger.is_armed()),
     };
     Ok(Action::App(AppAction::ArmTriggers { on, name }))
+}
+
+/// The options of `trigger add` (MAX-302), after its run: a `triggers.toml` rule's keys, armed
+/// unless `disarmed`
+pub const TRIGGER_OPTIONS: &[&str] = &[
+    "rearm", "silent", "disarmed", "mark=a", "mark=b", "mark=c", "mark=d", "mark=e", "mark=f",
+    "mark=g", "mark=h", "mark=i", "mark=j", "mark=k", "mark=l", "mark=m", "mark=n", "mark=o",
+    "mark=p", "mark=q", "mark=r", "mark=s", "mark=t", "mark=u", "mark=v", "mark=w", "mark=x",
+    "mark=y", "mark=z",
+];
+
+/// `trigger add`'s rule (MAX-302), from its match, run and options; refused over a trigger of
+/// the config, one added before replaced
+fn trigger_add(found: Option<&Trigger>, name: String, rest: &[ArgValue]) -> Result<Action, String> {
+    let (text, run, options) = match rest {
+        [ArgValue::Bytes(text), ArgValue::String(run), options @ ..] => (text, run, options),
+        _ => return Err("add takes a name, a match and a run".to_string()),
+    };
+    if found.is_some_and(|trigger| !trigger.is_added()) {
+        return Err(format!(
+            "'{name}' is from the config: give the new one another name"
+        ));
+    }
+    let mut rule = TriggerRule {
+        text: value::escaped(text),
+        run: run.clone(),
+        rearm: false,
+        armed: true,
+        silent: false,
+        mark: None,
+    };
+    for option in options {
+        match option {
+            ArgValue::Enum("rearm") => rule.rearm = true,
+            ArgValue::Enum("silent") => rule.silent = true,
+            ArgValue::Enum("disarmed") => rule.armed = false,
+            ArgValue::Enum(mark) => rule.mark = mark.strip_prefix("mark=").map(String::from),
+            _ => unreachable!("an option is one of TRIGGER_OPTIONS"),
+        }
+    }
+    // said now, to the one adding it
+    rule.compile(&name).map_err(|err| err.to_string())?;
+    Ok(Action::App(AppAction::AddTrigger { name, rule }))
 }
 
 /// `plot [name]` (MAX-222): the plot named, `off`, or alone the next one in the file's order,

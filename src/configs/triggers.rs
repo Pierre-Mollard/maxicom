@@ -74,51 +74,55 @@ impl Default for TriggersConfig {
     }
 }
 
+impl TriggerRule {
+    /// The rule named `name`, compiled: a file's, a profile's or `trigger add`'s (MAX-302)
+    pub fn compile(&self, name: &str) -> Result<Trigger, TriggerError> {
+        let error = |kind| TriggerError {
+            rule: name.to_string(),
+            kind,
+        };
+        let text =
+            tokenizer::unescape(&self.text).map_err(|e| error(TriggerErrorKind::BadMatch(e)))?;
+        let matcher =
+            StreamMatcher::new(&text).ok_or_else(|| error(TriggerErrorKind::EmptyMatch))?;
+        let invocations =
+            commands::parse(&self.run).map_err(|e| error(TriggerErrorKind::BadRun(e)))?;
+        if invocations.is_empty() {
+            return Err(error(TriggerErrorKind::EmptyRun));
+        }
+        let mark = match self
+            .mark
+            .as_deref()
+            .map(|mark| mark.chars().collect::<Vec<_>>())
+        {
+            None => None,
+            Some(letter) => match letter[..] {
+                [letter] if letter.is_ascii_lowercase() => Some(letter),
+                _ => {
+                    return Err(error(TriggerErrorKind::BadMark(
+                        self.mark.clone().unwrap_or_default(),
+                    )));
+                }
+            },
+        };
+        Ok(Trigger::new(
+            name.to_string(),
+            self.text.clone(),
+            matcher,
+            self.run.trim().to_string(),
+            invocations,
+            self.rearm,
+            self.armed,
+        )
+        .with_silent(self.silent)
+        .with_mark(mark))
+    }
+}
+
 impl TriggersConfig {
     pub fn compile(&self) -> Result<Vec<Trigger>, TriggerError> {
-        self.rules
-            .iter()
-            .map(|(name, rule)| {
-                let error = |kind| TriggerError {
-                    rule: name.clone(),
-                    kind,
-                };
-                let text = tokenizer::unescape(&rule.text)
-                    .map_err(|e| error(TriggerErrorKind::BadMatch(e)))?;
-                let matcher =
-                    StreamMatcher::new(&text).ok_or_else(|| error(TriggerErrorKind::EmptyMatch))?;
-                let invocations =
-                    commands::parse(&rule.run).map_err(|e| error(TriggerErrorKind::BadRun(e)))?;
-                if invocations.is_empty() {
-                    return Err(error(TriggerErrorKind::EmptyRun));
-                }
-                let mark = match rule
-                    .mark
-                    .as_deref()
-                    .map(|mark| mark.chars().collect::<Vec<_>>())
-                {
-                    None => None,
-                    Some(letter) => match letter[..] {
-                        [letter] if letter.is_ascii_lowercase() => Some(letter),
-                        _ => {
-                            return Err(error(TriggerErrorKind::BadMark(
-                                rule.mark.clone().unwrap_or_default(),
-                            )));
-                        }
-                    },
-                };
-                Ok(Trigger::new(
-                    name.clone(),
-                    rule.text.clone(),
-                    matcher,
-                    rule.run.trim().to_string(),
-                    invocations,
-                    rule.rearm,
-                    rule.armed,
-                )
-                .with_silent(rule.silent)
-                .with_mark(mark))
-            })
+        (self.rules.iter())
+            .map(|(name, rule)| rule.compile(name))
             .collect()
     }
 

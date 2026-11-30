@@ -120,7 +120,8 @@ switch to another device. `trigger reset` sets them back to zero, or
 
 `Ctrl-a T` (or Triggers in the right-click menu) lists the triggers with
 their state, `◎` armed and `○` disarmed, and how many times each fired. The
-selected trigger's rule shows on the side, with its mark and its count.
+selected trigger's rule shows on the side, with its mark, its count and
+where it comes from.
 
 ![The trigger browser: login armed, the selected u-boot rule on the side](images/triggers.png)
 
@@ -142,12 +143,63 @@ On top of the [popup keys](popups.md):
 | `toggle-triggers` | Toggles them all (no key by default) |
 | `trigger on\|off\|toggle [name]` | Arms, disarms or toggles all, or the one named |
 | `trigger reset [name]` | Sets the counts back to zero, or the one named's |
+| `trigger add <name> <match> <run> [options]` | Adds a trigger until you quit, see [Adding triggers at runtime](#adding-triggers-at-runtime) |
+| `trigger remove <name>` | Removes an added trigger |
 
 Since `trigger` is a command, one key can arm a trigger and reset the board:
 
 ```text
 trigger on u-boot; dtr off; rts on; rts off
 ```
+
+## Adding triggers at runtime
+
+`trigger add` makes a trigger without touching `triggers.toml`. A test or a
+program connected through the [API](api.md) or [MCP](mcp.md) can set up the
+triggers it needs this way, even over SSH or from another user's maxicom:
+
+```text
+trigger add reset "resetting ..." 'notify info "board reset"' rearm silent mark=c
+```
+
+It takes a name, the text to match and the command line to run, then any of
+these options:
+
+| Option | Means |
+| --- | --- |
+| `rearm` | Stays armed after it fires, as `rearm = true` |
+| `silent` | Fires without its notice, as `silent = true` |
+| `mark=<letter>` | Puts that [mark](marks.md) on the line matched, as `mark = "c"` |
+| `disarmed` | Starts disarmed: an added trigger is armed by default |
+
+Put the command line in single quotes: they keep its own double quotes and
+its `;` as they are. The match takes the command line's escapes in double
+quotes, `"\x1b[7mBoot menu"`, and none in single quotes.
+
+The rule is checked like one of the file, and an error says what's wrong
+with it. A name taken by a trigger of the file or of a profile is refused.
+Adding a name you added before replaces that trigger, its count starting
+again.
+
+An added trigger lasts until you quit. It is never written to a file, and it
+stays through a reload of the config or a profile change, even when the file
+gets a trigger of the same name: the added one wins. A program's triggers
+stay when it disconnects too.
+
+`trigger remove <name>` takes an added trigger away. A trigger of the file
+can't be removed: `trigger off <name>` disarms it.
+
+In the [trigger browser](#the-trigger-browser), `From` says where each one
+comes from: the file or a profile, `trigger add`, or the program that added
+it, in the API's color. The `triggers` value gives it as `from`: `config`,
+`user` or `client`, a program's name in `client`.
+
+### What a program may add
+
+An added trigger runs its command line later, on its own. So a program
+needs the access its line needs: a trigger that sends to the device needs
+`device`, one that only calls `notify` needs `control`. See
+[Permissions](api.md#permissions). Removing one needs `control`.
 
 ## In the status bar
 
@@ -167,3 +219,4 @@ field) stops the file from loading, naming the rule. On a reload, the
 running triggers stay.
 
 A successful reload applies the file, each trigger armed or not as it says.
+The triggers added with `trigger add` stay as they are.

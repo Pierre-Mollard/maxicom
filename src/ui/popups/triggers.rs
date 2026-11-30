@@ -9,7 +9,10 @@ use ratatui::{
 use unicode_width::UnicodeWidthStr;
 
 use crate::{
-    app::{App, triggers::Trigger},
+    app::{
+        App,
+        triggers::{Trigger, TriggerSource},
+    },
     configs::{KeyPattern, ThemeConfig, keybindings::KeyBindingDialogAction},
     overlays::{PopupTarget, TriggerBrowser},
     paths::shorten_home,
@@ -164,7 +167,7 @@ fn count_width(trigger: &Trigger) -> usize {
 const NAME_WIDTH: usize = 20;
 
 /// The rows of the config
-const FIELDS: usize = 6;
+const FIELDS: usize = 7;
 
 /// A trigger's config: each field's name padded, its value and style. Armed in the status
 /// bar's color, the text matched and the line run in the settings' colors
@@ -185,6 +188,15 @@ fn config(trigger: &Trigger, theme: &ThemeConfig) -> [(&'static str, String, Sty
         0 => ("never".to_string(), muted),
         1 => ("once".to_string(), plain),
         hits => (format!("{hits} times"), plain),
+    };
+    // an added one until quit, a client's in the API's color (MAX-302)
+    let (from, from_style) = match &trigger.source {
+        TriggerSource::Config => ("the file or a profile".to_string(), muted),
+        TriggerSource::User => ("trigger add, until quit".to_string(), plain),
+        TriggerSource::Client(name) => (
+            format!("{}, until quit", name.as_deref().unwrap_or("client")),
+            Style::default().fg(theme.palette.api),
+        ),
     };
     let fires = match (trigger.rearm, trigger.silent) {
         (true, false) => "each time, it stays armed",
@@ -207,6 +219,7 @@ fn config(trigger: &Trigger, theme: &ThemeConfig) -> [(&'static str, String, Sty
         ("Fires  ", fires.to_string(), plain),
         ("Mark   ", mark, mark_style),
         ("Fired  ", fired, fired_style),
+        ("From   ", from, from_style),
     ]
 }
 

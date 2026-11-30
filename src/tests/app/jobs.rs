@@ -440,6 +440,79 @@ fn clients_run_within_their_levels() {
     assert_eq!(run(&mut app, &trigger, "send x"), b"x");
 }
 
+/// MAX-302: `trigger add` needs the highest access its run needs, `control` at least, as the
+/// run runs later as maxicom's own: under the default levels (control on, device off) a client
+/// adds a `notify` trigger, not a `send` one, nor one whose run has a `send` after a `notify`;
+/// with device on `ask`, the ask is for `device`. `trigger remove` needs `control` only.
+/// How: `trigger add` / `remove` chains pushed for a client, the levels changed between.
+#[test]
+fn trigger_add_needs_what_its_run_reaches() {
+    use crate::configs::Level;
+    let mut app = app();
+    let client = Origin::Client {
+        conn: 1,
+        name: Some("script".to_string()),
+    };
+    let run = |app: &mut App, line: &str| {
+        app.jobs
+            .push(client.clone(), crate::commands::parse(line).unwrap());
+        while let Some((caller, action)) = app.next_command_action(Instant::now()) {
+            let _ = app.update_for(&caller, action);
+        }
+        let toasts = app.notifications.active_toasts();
+        toasts.last().unwrap().message.clone()
+    };
+    let names =
+        |app: &App| -> Vec<String> { (app.triggers().iter()).map(|t| t.name.clone()).collect() };
+    let access = |line: &str| crate::commands::parse(line).unwrap()[0].access();
+
+    assert_eq!(access("trigger add a x 'notify info hi'"), Access::Control);
+    assert_eq!(
+        access("trigger add a x 'status'"),
+        Access::Control,
+        "control at least"
+    );
+    assert_eq!(
+        access("trigger add a x 'notify info hi; send y'"),
+        Access::Device
+    );
+    assert_eq!(
+        access("trigger add a x 'nope'"),
+        Access::Device,
+        "unparsed: the most"
+    );
+    assert_eq!(access("trigger remove a"), Access::Control);
+    assert_eq!(access("trigger on a"), Access::Device);
+
+    assert_eq!(
+        run(&mut app, "trigger add up ok 'notify info up'"),
+        "Trigger up added, armed"
+    );
+    assert_eq!(
+        run(&mut app, "trigger add boot x 'send y'"),
+        "trigger: device access is off in [api]"
+    );
+    assert_eq!(
+        run(
+            &mut app,
+            "trigger add boot x 'notify info hi; send y' disarmed"
+        ),
+        "trigger: device access is off in [api]"
+    );
+    assert_eq!(names(&app), ["up"]);
+
+    app.settings.api.device = Level::Ask;
+    run(&mut app, "trigger add boot x 'send y'");
+    let asked = app.asked().unwrap();
+    assert_eq!(asked.access, Access::Device);
+    assert_eq!(asked.command, "trigger add boot \"x\" send\\ y");
+    app.update(Action::Overlay(DialogAction::Close));
+
+    app.settings.api.device = Level::Off;
+    assert_eq!(run(&mut app, "trigger remove up"), "Trigger up removed");
+    assert!(names(&app).is_empty());
+}
+
 /// MAX-287 (step 4): each API connection owns its jobs: its chains run in order, beside the
 /// other clients', and its `cancel` stops only its own, as a trigger's does.
 /// How: two clients each waiting in a `sleep`, the first one's `cancel`, then the second's

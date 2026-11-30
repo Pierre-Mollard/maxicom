@@ -25,6 +25,8 @@ pub struct Trigger {
     pub hits: u32,
     /// When it last fired, since then too (MAX-283)
     pub last_hit: Option<Timestamp>,
+    /// The config's, or added by `trigger add` (MAX-302)
+    pub source: TriggerSource,
     armed: bool,
     matcher: StreamMatcher,
 }
@@ -49,6 +51,7 @@ impl Trigger {
             mark: None,
             hits: 0,
             last_hit: None,
+            source: TriggerSource::Config,
             armed,
             matcher,
         }
@@ -62,6 +65,16 @@ impl Trigger {
     pub fn with_mark(mut self, mark: Option<char>) -> Self {
         self.mark = mark;
         self
+    }
+
+    pub fn with_source(mut self, source: TriggerSource) -> Self {
+        self.source = source;
+        self
+    }
+
+    /// Added by `trigger add` (MAX-302): kept across a reload, removable
+    pub fn is_added(&self) -> bool {
+        self.source != TriggerSource::Config
     }
 
     pub fn is_armed(&self) -> bool {
@@ -97,6 +110,18 @@ impl Trigger {
         }
         Some(end)
     }
+}
+
+/// Where a trigger comes from (MAX-302)
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum TriggerSource {
+    /// `triggers.toml` or a laid profile
+    #[default]
+    Config,
+    /// `trigger add` by the user: a key, the command line, a trigger, a profile hook
+    User,
+    /// `trigger add` by an API client, by the name its `hello` gave
+    Client(Option<String>),
 }
 
 /// Finds a text in a stream of chunks, one search per chunk. The last bytes of a chunk are

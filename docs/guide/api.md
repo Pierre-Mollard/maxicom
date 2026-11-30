@@ -485,6 +485,11 @@ to `on`. With no answer within `ask_timeout`
 `set answer-queries` counts as `device`: with it on, maxicom answers the
 device's queries by itself.
 
+`trigger add` counts as what its command line reaches, `control` at least:
+the trigger runs that line later on its own, so a trigger that sends needs
+`device`. `trigger remove` counts as `control`. See
+[Adding triggers at runtime](triggers.md#adding-triggers-at-runtime).
+
 To know which level a command needs, query `commands` with its name: its
 `access` says `read`, `control` or `device`. `hello` gives the program its
 levels.

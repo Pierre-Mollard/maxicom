@@ -387,10 +387,21 @@ impl Invocation {
     }
 
     /// What it reaches (MAX-287): its spec's access, but `set answer-queries` reaches the
-    /// device, maxicom then writing its answers to the device's queries on its own
+    /// device, maxicom then writing its answers to the device's queries on its own.
+    /// `trigger add` reaches what its run does, which runs later as maxicom's own, `control`
+    /// at least; `trigger remove` only maxicom's state (MAX-302)
     pub fn access(&self) -> Access {
         match (self.spec.name, self.args.as_slice()) {
             ("set", [ArgValue::Enum("answer-queries"), ..]) => Access::Device,
+            ("trigger", [ArgValue::Enum("add"), _, _, ArgValue::String(run), ..]) => {
+                // a run that doesn't parse is refused when built: the most, meanwhile
+                let reached = parse(run).map(|run| run.iter().map(Invocation::access).max());
+                match reached {
+                    Ok(Some(access)) => access.max(Access::Control),
+                    _ => Access::Device,
+                }
+            }
+            ("trigger", [ArgValue::Enum("remove"), ..]) => Access::Control,
             _ => self.spec.access,
         }
     }
@@ -1357,17 +1368,39 @@ pub static COMMANDS: &[CommandSpec] = {
         CommandSpec::build(
             "trigger",
             &[
-                arg("state", ArgKind::Enum(&["on", "off", "toggle", "reset"])),
+                arg(
+                    "state",
+                    ArgKind::Enum(&["on", "off", "toggle", "reset", "add", "remove"]),
+                ),
                 ArgSpec {
                     name: "name",
                     kind: ArgKind::Trigger,
                     optional: true,
                 },
+                // `add`'s (MAX-302)
+                ArgSpec {
+                    name: "match",
+                    kind: ArgKind::Bytes,
+                    optional: true,
+                },
+                ArgSpec {
+                    name: "run",
+                    kind: ArgKind::String,
+                    optional: true,
+                },
+                ArgSpec {
+                    name: "option",
+                    kind: ArgKind::Enum(build::TRIGGER_OPTIONS),
+                    optional: true,
+                },
             ],
             build::trigger,
-            "Arm, disarm or toggle the triggers, or reset their counts; or the one named's",
+            "Arm, disarm or toggle the triggers, or reset their counts; or the one named's. \
+             add <name> <match> <run> [rearm|silent|disarmed|mark=<letter>]...: one until quit; \
+             remove <name>: one added",
         )
-        .reaching_device(),
+        .reaching_device()
+        .repeating(),
         CommandSpec::build(
             "plot",
             &[ArgSpec {

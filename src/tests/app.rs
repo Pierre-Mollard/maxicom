@@ -714,6 +714,139 @@ fn arming_triggers() {
     assert_eq!(last_toast(&app), "triggers.toml has no trigger");
 }
 
+/// MAX-302: `trigger add` makes a trigger at runtime, armed unless `disarmed`, checked as a
+/// file rule, its options set; added again it replaces the added one; over a config trigger
+/// it is refused, and so is removing one. A reload keeps the added ones, over a config one of
+/// the same name; `trigger remove` takes them away. A client's is marked as its.
+/// How: the two examples (`login`, `u-boot`) as the config, command lines, a reload, then an
+/// `AddTrigger` from a client.
+#[test]
+fn adding_triggers() {
+    use crate::app::triggers::TriggerSource;
+    let mut app = app();
+    let config = || (crate::configs::triggers::tests::two_examples().compile()).unwrap();
+    app.set_triggers(config());
+    let run = |app: &mut App, line: &str| {
+        app.update(Action::App(AppAction::QueueCommands(
+            crate::commands::parse(line).unwrap(),
+        )));
+        while let Some((caller, action)) = app.next_command_action(Instant::now()) {
+            app.update_for(&caller, action);
+        }
+        let toasts = app.notifications.active_toasts();
+        toasts.last().unwrap().message.clone()
+    };
+    let names =
+        |app: &App| -> Vec<String> { (app.triggers().iter()).map(|t| t.name.clone()).collect() };
+
+    assert_eq!(
+        run(
+            &mut app,
+            r#"trigger add reset "resetting ..." 'notify info "reset"' rearm silent mark=c"#
+        ),
+        "Trigger reset added, armed"
+    );
+    let added = &app.triggers()[2];
+    assert_eq!(added.name, "reset");
+    assert_eq!(added.text, "resetting ...");
+    assert_eq!(added.run, r#"notify info "reset""#);
+    assert!(added.is_armed() && added.rearm && added.silent);
+    assert_eq!(added.mark, Some('c'));
+    assert_eq!(added.source, TriggerSource::User);
+    app.feed_rx(b"resetting ...\r\n");
+    assert_eq!(app.triggers()[2].hits, 1, "it fires");
+
+    assert_eq!(
+        run(&mut app, r#"trigger add reset "Hit\r" 'send x' disarmed"#),
+        "Trigger reset replaced, disarmed"
+    );
+    let replaced = &app.triggers()[2];
+    assert_eq!(replaced.text, "Hit\\r", "escaped as a file writes it");
+    assert!(!replaced.is_armed() && !replaced.rearm && replaced.mark.is_none());
+    assert_eq!(replaced.hits, 0, "a new one");
+
+    // refused: over the config, a bad rule, a missing part, words after a name
+    let refused = [
+        (
+            "trigger add login x 'send y'",
+            "trigger: 'login' is from the config: give the new one another name",
+        ),
+        ("trigger add x '' 'send y'", "trigger: [x]: match is empty"),
+        (
+            "trigger add x y",
+            "trigger: add takes a name, a match and a run",
+        ),
+        (
+            "trigger add",
+            "trigger: add takes a name, a match and a run",
+        ),
+        (
+            "trigger remove login",
+            "trigger: 'login' is from the config: disarm it with trigger off login",
+        ),
+        ("trigger remove nope", "trigger: no trigger named 'nope'"),
+        ("trigger remove", "trigger: remove takes a name"),
+        ("trigger on login extra", "trigger: on takes a name only"),
+    ];
+    for (line, error) in refused {
+        assert_eq!(run(&mut app, line), error, "{line}");
+    }
+    assert!(run(&mut app, "trigger add x y 'nope'").starts_with("trigger: [x]: run: "));
+    assert_eq!(names(&app), ["login", "u-boot", "reset"]);
+
+    // a reload keeps it, over a config trigger of its name
+    run(&mut app, "trigger add u-boot2 boot 'send y'");
+    let mut reloaded = config();
+    reloaded.extend(
+        (crate::configs::TriggersConfig::default()
+            .compile()
+            .unwrap()
+            .into_iter())
+        .filter(|t| t.name == "panic"),
+    );
+    let mut reset = reloaded[0].clone();
+    reset.name = "reset".to_string();
+    reloaded.push(reset);
+    app.set_triggers(reloaded);
+    assert_eq!(
+        names(&app),
+        ["login", "u-boot", "panic", "reset", "u-boot2"]
+    );
+    assert!(
+        app.triggers()[3].is_added(),
+        "the added one over the file's"
+    );
+
+    assert_eq!(
+        run(&mut app, "trigger remove reset"),
+        "Trigger reset removed"
+    );
+    assert_eq!(names(&app), ["login", "u-boot", "panic", "u-boot2"]);
+
+    // a client's, by the name its hello gave
+    let rule = crate::configs::triggers::TriggerRule {
+        text: "ok".to_string(),
+        run: "send y".to_string(),
+        rearm: false,
+        armed: true,
+        silent: false,
+        mark: None,
+    };
+    let client = Origin::Client {
+        conn: 1,
+        name: Some("maxicom mcp".to_string()),
+    };
+    let add = AppAction::AddTrigger {
+        name: "ok".to_string(),
+        rule,
+    };
+    let _ = app.update_from(&client, Action::App(add));
+    assert_eq!(
+        app.triggers()[4].source,
+        TriggerSource::Client(Some("maxicom mcp".to_string()))
+    );
+}
+
 /// MAX-6: `mash` sends its text at once then every interval, the rest of its line
 /// waiting; its text coming in ends it and the line goes on. The timeout, a key typed for
 /// the device and `cancel` stop it and the rest of its line. It refuses a second mash, a
@@ -3601,6 +3734,11 @@ fn every_command_shows_what_it_did() {
         ("wait-for-ms 100 OK", "info Waiting for 'OK'"),
         ("wait-for-since 0 100 OK", "info Waiting for 'OK'"),
         ("trigger on", "error trigger: triggers.toml has no trigger"),
+        (
+            "trigger add a x 'notify info hi'",
+            "info Trigger a added, armed",
+        ),
+        ("trigger remove a", "error trigger: no trigger named 'a'"),
         ("plot", "info [plot] Plot key-value"),
         ("profile", "info [profiles] No profile laid"),
         ("flow hw", ""),

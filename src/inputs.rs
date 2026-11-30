@@ -18,7 +18,7 @@ use crate::{
     commands::{Invocation, report::Answer},
     configs::{
         KeyBindingAction, KeyPattern, Mode, TextEncoding, keybindings::KeyBindingDialogAction,
-        links::SavedLink,
+        links::SavedLink, triggers::TriggerRule,
     },
     inputs::mouse::handle_mouse,
     link::{
@@ -107,6 +107,8 @@ pub enum AppAction {
     ToggleTriggers,
     ArmTriggers { on: bool, name: Option<String> },
     ResetTriggers(Option<String>),
+    AddTrigger { name: String, rule: TriggerRule },
+    RemoveTrigger(String),
     ShowPlot(Option<String>),
     TogglePlotFreeze,
     ShowProfiles,

@@ -8,7 +8,7 @@ use super::{
     value::Value,
 };
 use crate::{
-    app::{App, marks::MarkOwner, selection::Selected},
+    app::{App, marks::MarkOwner, selection::Selected, triggers::TriggerSource},
     configs::Mode,
     link::{LinkKind, serial::LineLevel},
     overlays::{MarkRow, SettingKey},
@@ -362,7 +362,7 @@ fn mark(row: MarkRow) -> (String, Value) {
 
 /// `triggers` (MAX-283), for a trigger, a profile or a client (the user gets the popup):
 /// each trigger by name, its text and chain, whether it is armed, rearms, is silent, the
-/// mark it puts, how many times it fired and when it last did
+/// mark it puts, how many times it fired and when it last did, where it comes from (MAX-302)
 pub fn triggers(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
     let triggers = app.triggers().iter().map(|trigger| {
         let mut entries = vec![
@@ -379,6 +379,17 @@ pub fn triggers(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
         ];
         if let Some(at) = trigger.last_hit {
             entries.push(("last".to_string(), time(at)));
+        }
+        // where it comes from, a client's by its name as a mark's (MAX-302)
+        let from = match &trigger.source {
+            TriggerSource::Config => "config",
+            TriggerSource::User => "user",
+            TriggerSource::Client(_) => "client",
+        };
+        entries.push(("from".to_string(), Value::text(from)));
+        if let TriggerSource::Client(name) = &trigger.source {
+            let name = name.as_deref().unwrap_or("client");
+            entries.push(("client".to_string(), Value::text(name)));
         }
         (trigger.name.clone(), Value::Map(entries))
     });

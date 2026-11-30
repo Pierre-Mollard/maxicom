@@ -335,8 +335,8 @@ system left it. Under hardware flow control, RTS is the driver's and stays
 `marks`, `triggers`, `notifications` and `clients` open their popup for
 you. In a trigger's or a profile's line, where no popup can open, they give
 their content instead, and the line goes on: the marks of each mode (a
-client's with its name in `client`), each trigger with its counts and its
-last fire, the notifications said, the [API](api.md#the-clients-popup)
+client's with its name in `client`), each trigger with its counts, its
+last fire and where it comes from, the notifications said, the [API](api.md#the-clients-popup)
 clients connected.
 
 #### The screen
@@ -481,6 +481,10 @@ search starts from the oldest one kept, and a note says so.
 `trigger on|off|toggle [name]` arms, disarms or toggles all the triggers,
 or the one named. `trigger reset [name]` sets their counts back to zero. The
 names complete. See [Triggers](triggers.md).
+
+`trigger add <name> <match> <run> [options]` adds a trigger until you quit,
+and `trigger remove <name>` removes it. See
+[Adding triggers at runtime](triggers.md#adding-triggers-at-runtime).
 
 ### Plots
 

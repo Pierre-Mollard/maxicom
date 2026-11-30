@@ -5042,9 +5042,10 @@ fn trigger_browser_fits_its_text() {
             .position(|row| row.contains('└'))
             .unwrap();
     let height = bottom - top + 1;
-    // the config (6 rows with the mark and the count, MAX-220) and its title, no padding on
-    // top (MAX-183)
-    assert_eq!(height, 6 + 1 + 2 + 3);
+    // the config (6 rows with the mark and the count, MAX-220, 7 with where it comes from,
+    // MAX-302) and its title, no padding on top (MAX-183)
+    assert_eq!(height, 7 + 1 + 2 + 3);
+    assert!(has(&rows, "From   the file or a profile"), "{rows:#?}");
     h.app.update(Action::Overlay(DialogAction::Down));
     assert_eq!(popup_width(&mut h), width);
 

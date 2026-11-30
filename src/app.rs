@@ -21,7 +21,7 @@ use crate::{
         selection::{ClickCounter, CopySide, LogicalPosition, MouseUnit, Selected},
         term_answers::answer_bytes,
         terminal_mode::ShellSignal,
-        triggers::Trigger,
+        triggers::{Trigger, TriggerSource},
         types::{FocusTarget, FrameAreas, FrameMap, ScrollbarMap, SidePanel, ViewportSize},
         wait_for::TextWatch,
     },
@@ -43,6 +43,7 @@ use crate::{
             PrefixPlace, PrefixWrapBehavior, RawSideOrientation, SPLIT_PERCENT_MAX,
             SPLIT_PERCENT_MIN, on_off,
         },
+        triggers::TriggerRule,
     },
     event::{Cause, Event, EventLog, SettingValue},
     inputs::{
@@ -1391,7 +1392,7 @@ impl App {
     /// The rules of `triggers.toml`, at startup and on a reload (MAX-6)
     /// The triggers of the config and its profiles, each keeping the count and the last fire
     /// of the one of the same name it replaces (MAX-220): a reload or a profile lay doesn't
-    /// reset them
+    /// reset them. The added ones stay, after them, over one of the same name (MAX-302)
     pub fn set_triggers(&mut self, mut triggers: Vec<Trigger>) {
         for trigger in &mut triggers {
             if let Some(old) = self.triggers.iter().find(|old| old.name == trigger.name) {
@@ -1399,7 +1400,48 @@ impl App {
                 trigger.last_hit = old.last_hit;
             }
         }
+        let added: Vec<Trigger> = std::mem::take(&mut self.triggers)
+            .into_iter()
+            .filter(Trigger::is_added)
+            .collect();
+        triggers.retain(|trigger| !added.iter().any(|kept| kept.name == trigger.name));
+        triggers.extend(added);
         self.triggers = triggers;
+    }
+
+    /// `trigger add` (MAX-302): the rule, checked when the command was read, as the
+    /// `origin`'s, until quit or `trigger remove`. It replaces one added before under that
+    /// name, its count starting again
+    fn add_trigger(&mut self, name: &str, rule: &TriggerRule, origin: &Origin) -> Note {
+        let source = match origin {
+            Origin::Client { name, .. } => TriggerSource::Client(name.clone()),
+            _ => TriggerSource::User,
+        };
+        let trigger = match rule.compile(name) {
+            Ok(trigger) => trigger.with_source(source),
+            Err(err) => return Note::warn(err.to_string()),
+        };
+        let armed = if trigger.is_armed() {
+            "armed"
+        } else {
+            "disarmed"
+        };
+        match self.triggers.iter().position(|old| old.name == name) {
+            Some(at) => {
+                self.triggers[at] = trigger;
+                Note::info(format!("Trigger {name} replaced, {armed}"))
+            }
+            None => {
+                self.triggers.push(trigger);
+                Note::info(format!("Trigger {name} added, {armed}"))
+            }
+        }
+    }
+
+    /// `trigger remove` (MAX-302): an added trigger, the command having checked it is one
+    fn remove_trigger(&mut self, name: &str) -> Note {
+        (self.triggers).retain(|trigger| !(trigger.is_added() && trigger.name == name));
+        Note::info(format!("Trigger {name} removed"))
     }
 
     /// The saved links, at start and on a reload: a file that doesn't load is said, the app
@@ -2249,6 +2291,14 @@ impl App {
             }
             AppAction::ResetTriggers(name) => {
                 report.notes.push(self.reset_trigger_hits(name.as_deref()));
+                UpdateEffect::None
+            }
+            AppAction::AddTrigger { name, rule } => {
+                report.notes.push(self.add_trigger(&name, &rule, origin));
+                UpdateEffect::None
+            }
+            AppAction::RemoveTrigger(name) => {
+                report.notes.push(self.remove_trigger(&name));
                 UpdateEffect::None
             }
             AppAction::ShowPlot(name) => {

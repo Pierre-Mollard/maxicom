@@ -1,6 +1,6 @@
 //! The queries' values for a known state (MAX-283)
 use super::*;
-use crate::commands::QueryFn;
+use crate::commands::{Origin, QueryFn};
 use crate::{
     app::tests::app,
     configs::settings::ByteSize,
@@ -70,7 +70,7 @@ fn commands_shows_one_command() {
     assert!(mark.contains(&"    optional: true".to_string()), "{mark:?}");
     let trigger = lines(&mut app, &named("trigger"));
     assert!(
-        trigger.contains(&"    values: on, off, toggle, reset".to_string()),
+        trigger.contains(&"    values: on, off, toggle, reset, add, remove".to_string()),
         "{trigger:?}"
     );
     assert!(
@@ -328,6 +328,42 @@ fn triggers_gives_each_trigger() {
         ]
     );
     assert!(login[7].starts_with("  last: "), "{login:?}");
+    assert_eq!(lines[at + 9], "  from: config");
+
+    // MAX-302: an added one, the user's or a client's by its name
+    let add = |app: &mut App, origin: &Origin, name: &str| {
+        let rule = crate::configs::triggers::TriggerRule {
+            text: "x".to_string(),
+            run: "notify info x".to_string(),
+            rearm: false,
+            armed: true,
+            silent: false,
+            mark: None,
+        };
+        let name = name.to_string();
+        let action = Action::App(AppAction::AddTrigger { name, rule });
+        let _ = app.update_from(origin, action);
+    };
+    add(&mut app, &Origin::CommandLine, "mine");
+    let client = Origin::Client {
+        conn: 1,
+        name: Some("maxicom mcp".to_string()),
+    };
+    add(&mut app, &client, "theirs");
+    let lines = triggers(&mut app, &[]).unwrap().lines();
+    let from = |name: &str| {
+        let at = lines
+            .iter()
+            .position(|line| *line == format!("{name}:"))
+            .unwrap();
+        (lines[at + 1..].iter())
+            .take_while(|line| line.starts_with("  "))
+            .filter(|line| line.starts_with("  from: ") || line.starts_with("  client: "))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(from("mine"), ["  from: user"]);
+    assert_eq!(from("theirs"), ["  from: client", "  client: maxicom mcp"]);
 }
 
 /// MAX-283 (step 7): `history` gives line mode's last lines, oldest first, each with its
