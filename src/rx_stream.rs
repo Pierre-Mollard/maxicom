@@ -7,6 +7,8 @@
 
 use std::{collections::VecDeque, ops::Range};
 
+use jiff::Timestamp;
+
 /// The least bytes kept, whatever `rx_bytes` says
 const MIN_CAPACITY: usize = 64 * 1024;
 
@@ -16,6 +18,9 @@ pub struct RxStream {
     /// The offset of `bytes[0]`
     start: u64,
     capacity: usize,
+    /// When the reads came in (MAX-300): a read's first offset and its time, in order. A read
+    /// in the same millisecond as the one before adds none: its bytes take that one's time
+    times: VecDeque<(u64, Timestamp)>,
 }
 
 impl RxStream {
@@ -25,16 +30,35 @@ impl RxStream {
             bytes: VecDeque::new(),
             start: 0,
             capacity: capacity.max(MIN_CAPACITY),
+            times: VecDeque::new(),
         }
     }
 
-    /// Adds a read, the oldest bytes dropped past the ceiling; returns its first byte's offset
+    /// Adds a read come in now, the oldest bytes dropped past the ceiling; returns its first
+    /// byte's offset
     pub fn push(&mut self, bytes: &[u8]) -> u64 {
+        self.push_at(bytes, Timestamp::now())
+    }
+
+    /// Adds a read come in `at`, as `push`
+    pub fn push_at(&mut self, bytes: &[u8], at: Timestamp) -> u64 {
         let offset = self.end();
+        let same_ms = |(_, last): &(u64, Timestamp)| last.as_millisecond() == at.as_millisecond();
+        if !bytes.is_empty() && !self.times.back().is_some_and(same_ms) {
+            self.times.push_back((offset, at));
+        }
         self.bytes.extend(bytes);
         if let Some(over) = self.bytes.len().checked_sub(self.capacity) {
             self.bytes.drain(..over);
             self.start += over as u64;
+            // the read holding the first byte kept stays
+            while self
+                .times
+                .get(1)
+                .is_some_and(|&(next, _)| next <= self.start)
+            {
+                self.times.pop_front();
+            }
         }
         offset
     }
@@ -42,6 +66,16 @@ impl RxStream {
     pub fn clear(&mut self) {
         self.start = self.end();
         self.bytes.clear();
+        self.times.clear();
+    }
+
+    /// When the byte at `offset` came in: its read's time (MAX-300); none when it isn't kept
+    pub fn time_of(&self, offset: u64) -> Option<Timestamp> {
+        if !(self.start..self.end()).contains(&offset) {
+            return None;
+        }
+        let read = self.times.partition_point(|&(first, _)| first <= offset);
+        Some(self.times.get(read.checked_sub(1)?)?.1)
     }
 
     /// The first byte kept

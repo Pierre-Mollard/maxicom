@@ -1225,6 +1225,20 @@ pub static COMMANDS: &[CommandSpec] = {
             "Show the bytes received from <offset> on",
         ),
         CommandSpec::query(
+            "raw-time",
+            &[ArgSpec {
+                name: "offset",
+                kind: ArgKind::Int {
+                    min: 0,
+                    max: i64::MAX,
+                    suggestions: &[],
+                },
+                optional: false,
+            }],
+            query::raw_time,
+            "Show when the byte at <offset> came in",
+        ),
+        CommandSpec::query(
             "term-size",
             &[],
             query::term_size,

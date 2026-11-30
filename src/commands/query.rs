@@ -626,6 +626,29 @@ pub fn raw_since(app: &mut App, args: &[ArgValue]) -> Result<Value, String> {
     Ok(raw_value(app, window))
 }
 
+/// `raw-time <offset>` (MAX-300): when the byte at `offset` came in, the time of the read it
+/// came with; refused for a byte not kept or not come yet
+pub fn raw_time(app: &mut App, args: &[ArgValue]) -> Result<Value, String> {
+    let [ArgValue::Int(offset)] = args else {
+        unreachable!("raw-time takes an offset");
+    };
+    let offset = number(*offset);
+    match app.rx_bytes.time_of(offset) {
+        Some(at) => Ok(time(at)),
+        None => {
+            let kept = bytes_kept(app);
+            match kept.is_empty() {
+                true => Err(format!("byte {offset} isn't there: none is")),
+                false => Err(format!(
+                    "byte {offset} isn't there: {} to {}",
+                    kept.start,
+                    kept.end - 1
+                )),
+            }
+        }
+    }
+}
+
 /// The offsets of the bytes received still kept
 fn bytes_kept(app: &App) -> std::ops::Range<u64> {
     app.rx_bytes.start()..app.rx_bytes.end()

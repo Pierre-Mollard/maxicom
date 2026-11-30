@@ -5,13 +5,17 @@
 use std::{sync::Arc, time::Duration};
 
 use base64::prelude::*;
+use jiff::Timestamp;
 use serde_json::{Value as Json, json};
 
 use super::{
     maxicoms::{Cancel, Lost, Maxicom, Maxicoms},
     output,
 };
-use crate::api::{client::Found, rpc};
+use crate::{
+    api::{client::Found, rpc},
+    commands::query::utc,
+};
 
 /// How long a tool waits for a maxicom that never waits (a query): one busy longer is said
 const CALL_WAIT: Duration = Duration::from_secs(10);
@@ -265,15 +269,17 @@ fn read_output_tool() -> Json {
         "title": "Read the device's output",
         "description": "What the device sent, as text lines: escape sequences taken out, \
             runs of the same line collapsed. Without `since`, the latest; with it, from that \
-            byte offset on, so give the `next` of the last call to follow the output. The \
-            offsets are the ones `wait_for` and `reset` take.",
+            byte offset on, so give the `next` of the last call to follow the output, or the \
+            `since` of send, run or reset for what came after them. The offsets are the ones \
+            `wait_for` takes.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "since": {
                     "type": "integer",
                     "minimum": 0,
-                    "description": "The byte offset to read from: a `next` given before",
+                    "description": "The byte offset to read from: a `next` given before, or \
+                        the `since` of send, run or reset",
                 },
                 "max_bytes": {
                     "type": "integer",
@@ -404,8 +410,10 @@ fn wait_for_tool() -> Json {
             [\"PASS\", \"FAIL\", \"Guru Meditation\"]: one call says which came first. Gives \
             the lines around the match, and the offset after them for read_output. The texts \
             are matched as they are, across reads. A timeout is an error with the last lines. \
-            With `since`, the bytes from that offset count too, e.g. the offset read before a \
-            reset.",
+            With `since`, the bytes from that offset count too: give the `since` that send, \
+            run or reset returned, so an answer that came before this call is found. Gives \
+            when the match came in (`at`) and `elapsed_ms`, the time from `since` to the match \
+            (from now without it).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -424,8 +432,9 @@ fn wait_for_tool() -> Json {
                 "since": {
                     "type": "integer",
                     "minimum": 0,
-                    "description": "A byte offset (a `next` of read_output): the bytes from \
-                        there count too. Left out: only what comes in from now on",
+                    "description": "A byte offset (a `since` of send, run or reset, a `next` \
+                        of read_output): the bytes from there count too. Left out: only what \
+                        comes in from now on",
                 },
                 "instance": instance_property(),
             },
@@ -446,15 +455,16 @@ fn wait_for(call: &Call) -> Json {
         Err(why) => return tool_error(&why),
     };
     let maxicom = &found.connection;
-    // from now on unless told: the offset taken before the wait, so nothing falls between
-    let since = match call.argument("since").and_then(Json::as_u64) {
-        Some(since) => since,
+    // from now on unless told: the offset taken before the wait, so nothing falls between;
+    // the times count from it, or from now (MAX-300)
+    let (since, since_at) = match call.argument("since").and_then(Json::as_u64) {
+        Some(since) => (since, None),
         None => match newest(call, maxicom) {
-            Ok(newest) => newest,
+            Ok(newest) => (newest, Some(Timestamp::now())),
             Err(why) => return tool_error(&why),
         },
     };
-    wait(call, maxicom, &patterns, ms, since)
+    wait(call, maxicom, &patterns, ms, (since, since_at))
 }
 
 /// The offset the next byte received will get
@@ -480,8 +490,16 @@ fn timeout_ms(call: &Call) -> u64 {
 }
 
 /// The wait for one of `patterns` in `maxicom`, `ms` at most, the bytes from `since` on
-/// counting: the text that came with the lines around it, or the timeout with the last lines
-fn wait(call: &Call, maxicom: &Maxicom, patterns: &[&str], ms: u64, since: u64) -> Json {
+/// counting: the text that came with the lines around it, or the timeout with the last lines.
+/// The match's time counts from `since_at`, else from when the byte at `since` came in
+/// (MAX-300)
+fn wait(
+    call: &Call,
+    maxicom: &Maxicom,
+    patterns: &[&str],
+    ms: u64,
+    (since, since_at): (u64, Option<Timestamp>),
+) -> Json {
     let texts: Vec<String> = patterns.iter().map(|pattern| quoted(pattern)).collect();
     let line = format!("wait-for-since {since} {ms} {}", texts.join(" "));
     let result = match maxicom.run(&line, call.cancel) {
@@ -507,12 +525,31 @@ fn wait(call: &Call, maxicom: &Maxicom, patterns: &[&str], ms: u64, since: u64) 
     let (lines, _) = output::lines(&bytes[from..to]);
     let lines = output::collapsed(lines);
     let next = page_start + to as u64;
+    let mut value = json!({ "matched": matched, "offset": offset, "next": next, "lines": lines });
+    // when it came, and how long after `since`: an answer's time, a boot's (MAX-300)
+    let time_of = |offset: u64| {
+        let at = call.query(maxicom, &format!("raw-time {offset}")).ok()?;
+        at.as_str()?.parse::<Timestamp>().ok()
+    };
+    let at = time_of(offset);
+    let since_at = since_at.or_else(|| time_of(since));
+    let mut after = String::new();
+    if let Some(at) = at {
+        value["at"] = json!(utc(at));
+    }
+    if let Some(since_at) = since_at {
+        value["since_at"] = json!(utc(since_at));
+    }
+    if let (Some(at), Some(since_at)) = (at, since_at) {
+        let elapsed = (at.as_millisecond() - since_at.as_millisecond()).max(0);
+        value["elapsed_ms"] = json!(elapsed);
+        after = format!(", {elapsed} ms after since={since}");
+    }
     let mut text = format!(
-        "'{matched}' came in at byte {offset}. The lines around it, then read_output with \
-         since={next} for what follows:\n"
+        "'{matched}' came in at byte {offset}{after}. The lines around it, then read_output \
+         with since={next} for what follows:\n"
     );
     text += &device_block(&lines.join("\n"));
-    let value = json!({ "matched": matched, "offset": offset, "next": next, "lines": lines });
     text_result(text, value)
 }
 
@@ -523,7 +560,10 @@ fn send_tool() -> Json {
         "title": "Send to the device",
         "description": "Sends text to the device as it is, then a line ending: by default the \
             one Enter sends in maxicom, as if the user typed the line. For a shell command, a \
-            firmware's console, an AT command. Read the answer with wait_for or read_output.",
+            firmware's console, an AT command. With `wait_for`, then waits for one of those \
+            texts in the answer, as the wait_for tool does: one call for a command and its \
+            answer, with `elapsed_ms` from the send to the match. Without it, gives `since`, \
+            the offset from before the send, for wait_for or read_output.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -533,6 +573,18 @@ fn send_tool() -> Json {
                     "enum": ["enter", "none", "cr", "lf", "crlf"],
                     "description": "After the text: `enter` (the default, maxicom's), \
                         `none`, or one of its own",
+                },
+                "wait_for": {
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 1 },
+                    "minItems": 1,
+                    "description": "Texts to wait for after the send, its answer",
+                },
+                "timeout_ms": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_WAIT_MS,
+                    "description": "How long to wait at most, 10000 by default",
                 },
                 "instance": instance_property(),
             },
@@ -552,6 +604,11 @@ fn send(call: &Call) -> Json {
         return tool_error("send needs a \"text\"");
     };
     let ending = call.argument("line_ending").and_then(Json::as_str);
+    let waits = call.argument("wait_for").is_some();
+    let patterns = patterns(call, "wait_for");
+    if waits && patterns.is_none() {
+        return tool_error("\"wait_for\" takes texts, none empty");
+    }
     let found = match call.maxicom() {
         Ok(found) => found,
         Err(why) => return tool_error(&why),
@@ -575,13 +632,38 @@ fn send(call: &Call) -> Json {
         }
     };
     let bytes = [text.as_bytes(), ending].concat();
+    // taken first: the answer comes after it, however fast (MAX-300). Without read access
+    // the text still goes, its offset unknown, unless it is to be waited for
+    let since = match newest(call, maxicom) {
+        Ok(since) => Some(since),
+        Err(why) if patterns.is_some() => return tool_error(&why),
+        Err(_) => None,
+    };
+    let sent_at = Timestamp::now();
     match maxicom.send(&bytes, call.cancel) {
-        Ok(Ok(_)) => text_result(
-            format!("Sent {} bytes.", bytes.len()),
-            json!({ "sent": bytes.len() }),
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => return tool_error(&error.message),
+        Err(lost) => return tool_error(&lost_reason(lost)),
+    }
+    if let (Some(patterns), Some(since)) = (patterns, since) {
+        return wait(
+            call,
+            maxicom,
+            &patterns,
+            timeout_ms(call),
+            (since, Some(sent_at)),
+        );
+    }
+    let sent = bytes.len();
+    match since {
+        Some(since) => text_result(
+            format!(
+                "Sent {sent} bytes from byte {since}: wait_for or read_output with \
+                 since={since} gives the answer."
+            ),
+            json!({ "sent": sent, "since": since }),
         ),
-        Ok(Err(error)) => tool_error(&error.message),
-        Err(lost) => tool_error(&lost_reason(lost)),
+        None => text_result(format!("Sent {sent} bytes."), json!({ "sent": sent })),
     }
 }
 
@@ -593,8 +675,9 @@ fn reset_tool() -> Json {
         "description": "Resets the board through maxicom: `run` (the default) restarts it, \
             `bootloader` starts its bootloader, as the board's profile defines them (DTR and \
             RTS). With `wait_for`, then waits for one of those texts from the reset on, e.g. \
-            [\"rst:\", \"Guru Meditation\"], as the wait_for tool does. Gives the offset the \
-            reset started at, for read_output.",
+            [\"rst:\", \"Guru Meditation\"], as the wait_for tool does, with `elapsed_ms` from \
+            the reset to the match: a boot time. Without it, gives `since`, the offset the \
+            reset started at, for wait_for or read_output.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -652,6 +735,7 @@ fn reset(call: &Call) -> Json {
         Ok(since) => since,
         Err(why) => return tool_error(&why),
     };
+    let reset_at = Timestamp::now();
     match maxicom.run(command, call.cancel) {
         Ok(Ok(_)) => {}
         Ok(Err(error)) if error.code == rpc::UNKNOWN_COMMAND => {
@@ -672,6 +756,7 @@ fn reset(call: &Call) -> Json {
             json!({ "command": command, "since": since }),
         );
     };
+    let since = (since, Some(reset_at));
     wait(call, maxicom, &patterns, timeout_ms(call), since)
 }
 
@@ -794,7 +879,8 @@ fn run_tool() -> Json {
             `detach` before flashing with another tool and `attach` after. `query` with \
             `commands` lists every command, `commands <name>` one's usage and the access it \
             needs. The user's [api] levels hold each command: a refused one says so. Waits \
-            for the line to end.",
+            for the line to end. Gives `since`, the offset from before the line, for wait_for \
+            or read_output: what a `send-line` in it brought.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -820,7 +906,10 @@ fn run_line(call: &Call) -> Json {
         Ok(found) => found,
         Err(why) => return tool_error(&why),
     };
-    let result = match found.connection.run(line, call.cancel) {
+    // taken first, as `send` does: a `send-line` in the line has its answer after it
+    // (MAX-300); unknown without read access
+    let since = newest(call, &found.connection).ok();
+    let mut result = match found.connection.run(line, call.cancel) {
         Ok(Ok(result)) => result,
         Ok(Err(error)) => return tool_error(&error.message),
         Err(lost) => return tool_error(&lost_reason(lost)),
@@ -839,6 +928,10 @@ fn run_line(call: &Call) -> Json {
     {
         text += "\nValues:\n";
         text += &device_block(&result["values"].to_string());
+    }
+    if let Some(since) = since {
+        text += &format!("\nread_output or wait_for with since={since} gives what came in since.");
+        result["since"] = json!(since);
     }
     text_result(text, result)
 }

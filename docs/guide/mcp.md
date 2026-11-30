@@ -135,14 +135,14 @@ The tools that read:
 | `status` | One maxicom's state: its link and whether it's open, the line settings, DTR and RTS, the mode, the bytes received and sent, the jobs running, what it lets the agent do |
 | `get_screen` | The terminal screen as text |
 | `read_output` | What the device sent, as lines: the escape sequences taken out, a run of the same line given once with `… ×N`, a `filter` keeping the lines that hold one of its texts |
-| `wait_for` | Waits until one of its texts comes in, and gives the lines around it. A timeout (10 seconds by default) is an error with the last lines |
+| `wait_for` | Waits until one of its texts comes in, and gives the lines around it, when it came and how long after it started. A timeout (10 seconds by default) is an error with the last lines |
 | `query` | One value, as a [getter](command-line.md#reading-the-state) gives it: `status`, `history`, `get local-echo`... |
 
 The tools that act, which your `[api]` levels hold:
 
 | Tool | Does |
 | --- | --- |
-| `send` | Sends text to the device, then a line ending: by default the one Enter sends in maxicom |
+| `send` | Sends text to the device, then a line ending: by default the one Enter sends in maxicom. Waits for its answer when given texts |
 | `reset` | Resets the board through `board-reset`, or starts its bootloader through `bootloader`, then waits for its texts when given some |
 | `run` | Runs a command line, as you type it on the [command line](command-line.md): `detach` before flashing with another tool, `attach` after, `set local-echo on`... |
 
@@ -156,15 +156,28 @@ text that didn't come in.
 
 ### Following the output
 
-`read_output`, `wait_for` and `reset` count the bytes received the same
-way, by offset, as [`raw-since`](command-line.md#bytes-lines-and-rows) does.
+`read_output`, `wait_for`, `send`, `run` and `reset` count the bytes
+received the same way, by offset, as [`raw-since`](command-line.md#bytes-lines-and-rows) does.
 Each answer gives `next`, the offset to read from next time: the agent
 follows the output without missing a line or reading one twice. A line not
 ended yet, a prompt waiting, is given whole again on the next read.
 
-`wait_for` with `since` counts the bytes from that offset too, and `reset`
-takes the offset before it resets: the board's first lines can't come in
-before the wait starts.
+`send`, `run` and `reset` take the offset before they act and give it as
+`since`. `wait_for` with that `since` counts the bytes from there, so an
+answer that came before the wait started is still found. `send` and
+`reset` can also wait themselves, given texts: one call for a command and
+its answer, or for a reset and the boot.
+
+### Timing
+
+On a match, `wait_for` gives `at`, when the matched text came in, and
+`elapsed_ms`, the time from its start to the match. Its start is the send
+or the reset when `send` or `reset` waits, the byte at `since` when one is
+given, else the moment the wait began. A `reset` waiting for the prompt
+gives the boot time; a `send` waiting for its answer gives the answer time.
+The time is the one of the read that brought the text: a few milliseconds
+early at most inside a long read. The [`raw-time`](command-line.md#reading-the-state)
+getter gives the same time for any byte kept.
 
 ## What the agent can do
 
@@ -231,11 +244,15 @@ tell you why it crashes. It chains the tools itself:
 | `run` `detach` | Frees the port for the flasher |
 | its shell: `idf.py -p /dev/ttyUSB0 flash` | Flashes the board |
 | `run` `attach` | Takes the port back |
-| `reset` with `wait_for: ["Guru Meditation", "app_main"]` | Restarts the board and waits for the crash or the app's start |
+| `reset` with `wait_for: ["Guru Meditation", "app_main"]` | Restarts the board and waits for the crash or the app's start, `elapsed_ms` saying how long after the reset |
 | `read_output` with `since` | Reads the backtrace that follows the crash |
 
 You allow the `run`, `reset` and their commands in the API popup as they
 come, and the agent answers with what the backtrace says.
+
+Once the fix boots, the agent checks the app on its console, one call per
+command: `send` `heap` with `wait_for: ["free"]` sends the command and
+gives its answer, and `elapsed_ms` how long the app took to answer.
 
 ## When it doesn't connect
 

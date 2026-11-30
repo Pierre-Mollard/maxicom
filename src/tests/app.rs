@@ -3594,6 +3594,7 @@ fn every_command_shows_what_it_did() {
         ("term-size", "popup Query"),
         ("raw", "popup Query"),
         ("raw-since 0", "popup Query"),
+        ("raw-time 0", "error raw-time: byte 0 isn't there: none is"),
         ("search x", ""),
         ("mash x y", "info Mashing until 'y'"),
         ("wait-for OK ERROR", "info Waiting for 'OK' or 'ERROR'"),

@@ -216,6 +216,7 @@ scripts first, and you can run them too.
 | `get [setting]` | Shows a setting's value, or every setting's |
 | `raw [from] [count]` | Shows the last bytes received as hex and text, 4096 by default, skipping `from` newest |
 | `raw-since <offset> [count]` | Shows the bytes received from an offset on |
+| `raw-time <offset>` | Shows when the byte at an offset came in, to the millisecond |
 | `history [from] [count]` | Shows the last lines of line mode's history |
 | `history-since <line> [count]` | Shows line mode's lines from a line number on, the way a script polls them |
 | `partial-line` | Shows the line mode line still coming in |

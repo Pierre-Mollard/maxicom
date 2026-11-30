@@ -585,6 +585,11 @@ from your offset until `start` plus the bytes' length reaches `newest`.
 `history-since` and `rows-since` work the same way, by numbers, 50 entries
 by default and 500 at most.
 
+`raw-time <offset>` gives when the byte at `offset` came in, as a
+[time](#times): the time of the read that brought it, so the bytes of one
+read share it. Reads less than a millisecond apart share the first one's
+time. A byte no longer kept, or not come yet, is an error.
+
 ### The selection
 
 `selection`, and `select` in a `run`'s `values`, give copy mode's

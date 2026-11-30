@@ -66,3 +66,33 @@ fn clear_keeps_the_offsets() {
     assert_eq!((stream.start(), stream.end()), (3, 3));
     assert_eq!(stream.push(b"d"), 3);
 }
+
+/// MAX-300: a byte's time is its read's; a read in the same millisecond as the one before
+/// takes its time; bytes dropped past the ceiling and cleared ones have none, nor one not
+/// come yet.
+/// How: reads at 0 ms, 0.5 ms and 7 ms, then the ceiling passed, then a clear.
+#[test]
+fn bytes_have_their_read_time() {
+    let at = |ms: i64, us: i64| {
+        jiff::Timestamp::from_microsecond(1_764_000_000_000_000 + ms * 1000 + us).unwrap()
+    };
+    let mut stream = RxStream::new(0);
+    stream.push_at(b"abc", at(0, 0));
+    stream.push_at(b"de", at(0, 500));
+    stream.push_at(b"", at(3, 0));
+    stream.push_at(b"fg", at(7, 0));
+    assert_eq!(stream.time_of(0), Some(at(0, 0)));
+    assert_eq!(stream.time_of(4), Some(at(0, 0)));
+    assert_eq!(stream.time_of(5), Some(at(7, 0)));
+    assert_eq!(stream.time_of(6), Some(at(7, 0)));
+    assert_eq!(stream.time_of(7), None);
+
+    // 64 KiB more: "abcde" and the first "f" dropped, the second "g" kept with its time
+    stream.push_at(&[b'x'; 64 * 1024 - 1], at(9, 0));
+    assert_eq!(stream.start(), 6);
+    assert_eq!(stream.time_of(5), None);
+    assert_eq!(stream.time_of(6), Some(at(7, 0)));
+    assert_eq!(stream.time_of(7), Some(at(9, 0)));
+    stream.clear();
+    assert_eq!(stream.time_of(7), None);
+}
