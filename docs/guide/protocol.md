@@ -274,7 +274,9 @@ is refused, or the ask popup shows it to you.
 
 Each entry of `values` has `query`, the getter's name (`"get"`), `command`,
 the getter as it ran (`"get local-echo"`), and `value`, its value. A
-`wait-for` is one of them: its value is the text that came in.
+`wait-for` is one of them: its value is the text that came in. A `select`
+is one too: its value is the [selection](#the-selection) it made, its
+`command` the `select` of the ends it took, past-the-end columns cut.
 
 ```json
 {"jsonrpc":"2.0","id":3,"method":"run","params":{"command":"set local-echo on; get local-echo"}}
@@ -582,6 +584,24 @@ starts at `oldest` with `cut` true: the bytes between are gone. When it is
 from your offset until `start` plus the bytes' length reaches `newest`.
 `history-since` and `rows-since` work the same way, by numbers, 50 entries
 by default and 500 at most.
+
+### The selection
+
+`selection`, and `select` in a `run`'s `values`, give copy mode's
+selection:
+
+| Field | Type | Is |
+| --- | --- | --- |
+| `mode` | string | `"line"` or `"terminal"` |
+| `line_wise` | boolean | It takes whole lines |
+| `from`, `to` | string | Its ends as `select` takes them: `"120"` for a whole line, `"120:4"` otherwise, so they can go back into a `select` |
+| `cut` | boolean | The text was cut after its first 500 lines |
+| `text` | string | What a copy would take, its lines joined by `\n` |
+
+The numbers are the ones of `history-since` in line mode and `rows-since`
+in terminal mode, where the screen's rows follow the scrollback's. Out of
+copy mode, in copy mode without a selection, and on the raw side panel,
+`selection` gives an empty object, `{}`.
 
 ### When the numbers start again
 

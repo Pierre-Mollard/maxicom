@@ -8,7 +8,7 @@ use super::{
     value::Value,
 };
 use crate::{
-    app::{App, marks::MarkOwner},
+    app::{App, marks::MarkOwner, selection::Selected},
     configs::Mode,
     link::{LinkKind, serial::LineLevel},
     overlays::{MarkRow, SettingKey},
@@ -412,6 +412,31 @@ fn page(len: usize, args: &[ArgValue]) -> (std::ops::Range<usize>, bool) {
     let end = len.saturating_sub(from);
     let start = end.saturating_sub(count);
     (start..end, start > 0)
+}
+
+/// A selection's value (MAX-299), what `select` answers a client: the mode, whether it takes
+/// whole lines, its ends as `select` takes them (`line`, `line:col`), and the text a yank
+/// copies, its first 500 lines (`cut` when there are more)
+pub fn selection_value(mode: Mode, selected: &Selected) -> Value {
+    let lines: Vec<&str> = selected.text.split('\n').collect();
+    let kept = lines.len().min(MAX_COUNT as usize);
+    Value::Map(vec![
+        ("mode".to_string(), Value::text(mode.as_str())),
+        ("line_wise".to_string(), Value::Bool(selected.line_wise)),
+        ("from".to_string(), Value::Text(selected.end(selected.from))),
+        ("to".to_string(), Value::Text(selected.end(selected.to))),
+        ("cut".to_string(), Value::Bool(kept < lines.len())),
+        ("text".to_string(), Value::Text(lines[..kept].join("\n"))),
+    ])
+}
+
+/// `selection` (MAX-299): copy mode's selection, as `select` answers it (`selection_value`);
+/// none (an empty map) out of copy mode, without a selection, or on the raw side panel
+pub fn selection(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
+    let mode = app.settings().mode;
+    Ok(app.selected().map_or(Value::Map(Vec::new()), |selected| {
+        selection_value(mode, &selected)
+    }))
 }
 
 /// `notifications [from] [count]` (MAX-283), for a trigger, a profile or a client (the user

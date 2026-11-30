@@ -1169,6 +1169,12 @@ pub static COMMANDS: &[CommandSpec] = {
             "Show the terminal cursor's row and column, from 0, and whether it shows",
         ),
         CommandSpec::query(
+            "selection",
+            &[],
+            query::selection,
+            "Show copy mode's selection: its ends as select takes them and its text",
+        ),
+        CommandSpec::query(
             "raw",
             &[
                 ArgSpec {

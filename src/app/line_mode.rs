@@ -957,6 +957,18 @@ impl LineMode {
         &mut self.copy_state
     }
 
+    /// The selection's text, what a yank copies (MAX-299)
+    pub fn selected_text(&self, settings: &SettingsConfig) -> Option<String> {
+        let mut source = LineModeTextSource {
+            history: &self.local_history,
+            partial: self.partial_entry(settings),
+            display_mode: settings.line_mode.display_mode,
+            raw_view: settings.raw_side.view,
+            view_height: self.scroller.view_height,
+        };
+        self.copy_state.selected_text(&mut source)
+    }
+
     /// The text of the copy cursor's line, as shown
     pub fn copy_line_text(&self, settings: &SettingsConfig) -> String {
         self.copy_line_display(settings).unwrap_or_default()

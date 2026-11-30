@@ -12871,3 +12871,140 @@ fn status_popup() {
     assert!(has(&rows, "mode: line"), "{rows:#?}");
     assert!(has(&rows, "Copy all"), "{rows:#?}");
 }
+
+/// MAX-299: `select` says what it selected: its ends as clamped, by the numbers it takes,
+/// its chars, a column past its line's end; a client also gets it as a value (mode, whole
+/// lines, ends, text), the user only the note. Terminal mode numbers its rows.
+/// How: the marked lines of each mode, `select` actions from the user and from a trigger.
+#[test]
+fn select_says_what_it_selected() {
+    use crate::commands::{Origin, value::Value};
+    let user = Origin::CommandLine;
+    let trigger = Origin::Trigger("t".to_string());
+    let select = |h: &mut Harness, origin: &Origin, from, to| {
+        let action = Action::App(AppAction::Select(from, to));
+        let (_, report) = h.app.update_from(origin, action);
+        let notes: Vec<String> = report.notes.into_iter().map(|note| note.text).collect();
+        (
+            notes,
+            report.answer.map(|answer| (answer.command, answer.value)),
+        )
+    };
+    let text = |text: &str| Value::text(text);
+    let (mut h, _) = marked_lines();
+    let (notes, answer) = select(&mut h, &user, (19, Some(3)), (19, Some(99)));
+    assert_eq!(
+        notes,
+        ["Selected 19:3 to 19:6, 4 chars (col 99 past the line end, cut to 6)"]
+    );
+    assert_eq!(answer, None);
+    let (notes, answer) = select(&mut h, &trigger, (21, None), (19, None));
+    assert_eq!(notes, ["Selected 19 to 21, 23 chars"]);
+    let value = Value::Map(vec![
+        ("mode".to_string(), text("line")),
+        ("line_wise".to_string(), Value::Bool(true)),
+        ("from".to_string(), text("19")),
+        ("to".to_string(), text("21")),
+        ("cut".to_string(), Value::Bool(false)),
+        ("text".to_string(), text("line 19\nline 20\nline 21")),
+    ]);
+    assert_eq!(answer, Some(("select 19 21".to_string(), value)));
+
+    let (mut h, _) = terminal_marked_lines();
+    let first = h.app.terminal_mode.rows_kept().start;
+    let (notes, _) = select(&mut h, &user, (19, Some(0)), (19, Some(3)));
+    let row = first + 19;
+    assert_eq!(notes, [format!("Selected {row}:0 to {row}:3, 4 chars")]);
+}
+
+/// MAX-299: the `selection` getter gives the value `select` answers, read any time; none (an
+/// empty map) out of copy mode, in it without a selection, and on the raw side panel.
+/// How: line mode's marked lines, `select` from a trigger, the getter, then copy mode left,
+/// entered bare, and a selection moved to the raw side.
+#[test]
+fn selection_getter_reads_the_selection() {
+    use crate::commands::{Origin, query, value::Value};
+    let trigger = Origin::Trigger("t".to_string());
+    let none = Value::Map(Vec::new());
+    let (mut h, _) = marked_lines();
+    let selection = |h: &mut Harness| query::selection(&mut h.app, &[]).unwrap();
+    assert_eq!(selection(&mut h), none);
+    let action = Action::App(AppAction::Select((19, Some(2)), (20, Some(3))));
+    let (_, report) = h.app.update_from(&trigger, action);
+    assert_eq!(selection(&mut h), report.answer.unwrap().value);
+    h.app.update(Action::App(AppAction::SelectClear));
+    assert_eq!(selection(&mut h), none);
+    h.app.update(Action::CopyMode(CopyModeAction::Enter));
+    assert!(h.app.is_copy_mode_active());
+    assert_eq!(selection(&mut h), none);
+    h.app.settings_mut().raw_side.view = RawSideView::Hex;
+    h.app
+        .update(Action::App(AppAction::Select((19, None), (20, None))));
+    h.app.update(Action::CopyMode(CopyModeAction::ToggleSide));
+    assert_eq!(h.app.line_mode.copy_state().side, CopySide::Raw);
+    assert_eq!(selection(&mut h), none);
+}
+
+/// MAX-299: `select` places its selection in the view, even one shown already: its middle on
+/// the middle row (a lone line where a jump centers it), its first line on the top row when
+/// it is taller than the view; in both modes.
+/// How: the marked lines of each mode, one line, five lines and thirty lines selected far up,
+/// then a line already on the live view.
+#[test]
+fn select_places_the_selection() {
+    let run = |h: &mut Harness, line: &str| {
+        h.app
+            .update(KeyBindingAction::CommandLine.to_action(&h.app));
+        (h.app).update(Action::Overlay(DialogAction::Paste(line.to_string())));
+        h.app.update(Action::Overlay(DialogAction::Confirm));
+        let now = std::time::Instant::now();
+        while let Some((caller, action)) = h.app.next_command_action(now) {
+            h.app.update_for(&caller, action);
+        }
+    };
+    // without `select`'s note over the rows
+    let row_after = |h: &mut Harness, line: &str, height: usize, row: usize| {
+        run(h, line);
+        h.app.update(Action::App(AppAction::DismissToasts));
+        text_rows(h, height)[row].clone()
+    };
+    let (mut h, height) = marked_lines();
+    let middle = height / 2;
+    let row = row_after(&mut h, "select 19 19", height, middle);
+    assert!(row.ends_with("line 19"), "{row}");
+    // five lines: two rows above the middle one
+    let row = row_after(&mut h, "select 19 23", height, middle - 2);
+    assert!(row.ends_with("line 19"), "{row}");
+    let row = row_after(&mut h, "select 10 40", height, 0);
+    assert!(row.ends_with("line 10"), "{row}");
+    run(&mut h, "select-clear");
+    h.app.line_mode.scroll_to_bottom();
+    let row = row_after(&mut h, "select 54 54", height, middle);
+    assert!(row.ends_with("line 54"), "{row}");
+
+    let (mut h, height) = terminal_marked_lines();
+    let first = h.app.terminal_mode.rows_kept().start;
+    let middle = (height - 1) / 2;
+    let select = |from: &str, to: &str| {
+        let at = |end: &str| match end.split_once(':') {
+            Some((l, c)) => format!("{}:{c}", first + l.parse::<u64>().unwrap()),
+            None => (first + end.parse::<u64>().unwrap()).to_string(),
+        };
+        format!("select {} {}", at(from), at(to))
+    };
+    assert_eq!(
+        row_after(&mut h, &select("19", "19"), height, middle),
+        "line 19"
+    );
+    assert_eq!(
+        row_after(&mut h, &select("19:0", "23:3"), height, middle - 2),
+        "line 19"
+    );
+    assert_eq!(row_after(&mut h, &select("10", "40"), height, 0), "line 10");
+    run(&mut h, "select-clear");
+    h.app.terminal_mode.scroll_to_bottom();
+    assert_eq!(
+        row_after(&mut h, &select("54", "54"), height, middle),
+        "line 54"
+    );
+}

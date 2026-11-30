@@ -18,7 +18,7 @@ use crate::{
             SEARCH_HISTORY_SIZE, SearchDirection, SearchHost, SearchModeKind, SearchState,
             SearchView, word_at,
         },
-        selection::{ClickCounter, CopySide, LogicalPosition, MouseUnit},
+        selection::{ClickCounter, CopySide, LogicalPosition, MouseUnit, Selected},
         term_answers::answer_bytes,
         terminal_mode::ShellSignal,
         triggers::Trigger,
@@ -32,7 +32,7 @@ use crate::{
         Access, Origin,
         jobs::{Caller, JobId, Jobs, Wait},
         query,
-        report::{Note, Report},
+        report::{Answer, Note, Report},
         value::Value,
     },
     configs::{
@@ -47,8 +47,8 @@ use crate::{
     event::{Cause, Event, EventLog, SettingValue},
     inputs::{
         Action, AppAction, ClickHoldAction, CopyModeAction, HistoryAction, LineInputAction,
-        MarkAction, PendingMark, ScrollbarAction, ScrollbarId, SearchModeAction, SideHandleAction,
-        SideViewAction, TerminalAction,
+        MarkAction, PendingMark, ScrollbarAction, ScrollbarId, SearchModeAction, SelectEnd,
+        SideHandleAction, SideViewAction, TerminalAction,
     },
     link::{
         Address, LinkConfig, LinkKind, LinkState,
@@ -2046,6 +2046,7 @@ impl App {
                 }
                 self.copy_action(CopyModeAction::Enter, report);
                 self.copy_action(CopyModeAction::SelectArea(from, to), report);
+                report.extend(self.select_report(origin, [from, to]));
                 UpdateEffect::None
             }
             AppAction::SelectClear if self.is_copy_mode_active() => {
@@ -3409,6 +3410,63 @@ impl App {
             Mode::Line => self.line_mode.copy_state().active,
             Mode::Terminal => self.terminal_mode.copy_state().active,
         }
+    }
+
+    /// Copy mode's selection by line numbers (MAX-299): none out of it, without one, or on the
+    /// raw side panel (its ends are bytes)
+    pub fn selected(&mut self) -> Option<Selected> {
+        let text = match self.settings.mode {
+            Mode::Line => self.line_mode.selected_text(&self.settings),
+            Mode::Terminal => self.terminal_mode.selected_text(),
+        }?;
+        let (state, first) = match self.settings.mode {
+            Mode::Line => (self.line_mode.copy_state(), self.line_mode.first_line()),
+            Mode::Terminal => (
+                self.terminal_mode.copy_state(),
+                self.terminal_mode.first_row(),
+            ),
+        };
+        let text_side = state.active && state.side == CopySide::Text;
+        let (start, end) = state.normalized_selection().filter(|_| text_side)?;
+        let number = |at: LogicalPosition| (first + at.line_idx as u64, at.char_idx);
+        Some(Selected {
+            line_wise: state.line_select,
+            from: number(start),
+            to: number(end),
+            text,
+        })
+    }
+
+    /// What `select` reports (MAX-299): the selection in a note, its ends as clamped, a column
+    /// past its line's end said; for anyone but the user its value too (the user has the note:
+    /// an answer would open a popup)
+    fn select_report(&mut self, origin: &Origin, mut asked: [SelectEnd; 2]) -> Report {
+        let Some(selected) = self.selected() else {
+            return Report::default();
+        };
+        // in the order `SelectArea` put them, which clamping keeps
+        asked.sort_by_key(|&(line, col)| (line, col.unwrap_or(0)));
+        let (from, to) = (selected.end(selected.from), selected.end(selected.to));
+        let chars = selected.text.chars().count();
+        let mut text = format!("Selected {from} to {to}, {chars} chars");
+        let clamps: Vec<String> = (asked.iter().zip([selected.from, selected.to]))
+            .filter_map(|(&(_, col), (_, got))| {
+                let col = col.filter(|&col| col != got)?;
+                Some(format!("col {col} past the line end, cut to {got}"))
+            })
+            .collect();
+        if !clamps.is_empty() {
+            text.push_str(&format!(" ({})", clamps.join(", ")));
+        }
+        let mut report = Report::from(Note::info(text));
+        if !origin.is_user() {
+            report.answer = Some(Answer {
+                query: "select",
+                command: format!("select {from} {to}"),
+                value: query::selection_value(self.settings.mode, &selected),
+            });
+        }
+        report
     }
 
     /// The left button pressed in the history or the raw panel, not released yet (MAX-191)

@@ -355,6 +355,7 @@ fn keymap_actions_are_the_action_commands() {
             "screen",
             "rows",
             "cursor",
+            "selection",
             "raw",
             "term-size",
             "commands",

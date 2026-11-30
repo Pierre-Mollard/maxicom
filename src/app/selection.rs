@@ -111,22 +111,49 @@ impl ClickCounter {
     }
 }
 
+/// A selection as `select` reports it and the `selection` getter gives it (MAX-299): its ends
+/// by line number (a history line's, a terminal row's) and column, whether it takes whole
+/// lines, and the text a yank copies
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Selected {
+    pub line_wise: bool,
+    pub from: (u64, usize),
+    pub to: (u64, usize),
+    pub text: String,
+}
+
+impl Selected {
+    /// An end as `select` takes it: `line` for whole lines, else `line:col`
+    pub fn end(&self, (line, col): (u64, usize)) -> String {
+        match self.line_wise {
+            true => line.to_string(),
+            false => format!("{line}:{col}"),
+        }
+    }
+}
+
 /// How the view follows a copy cursor move (MAX-143): by the fewest rows when the cursor steps
 /// out of it, centered when it jumps (`gg`, `G`, a search match) or wasn't shown before the move
-/// (the view was scrolled away from it)
+/// (the view was scrolled away from it). `select` places its whole selection (MAX-299)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reveal {
+    /// the fewest rows that show the cursor
     Edge,
+    /// the cursor on the middle row
     Center,
+    /// the selection's middle on the middle row, its start on the top row when taller than
+    /// the view; the view moves even when it shows the selection already
+    Area,
 }
 
 impl Reveal {
     pub fn for_move(action: &CopyModeAction, cursor_shown: bool) -> Self {
+        if matches!(action, CopyModeAction::SelectArea(..)) {
+            return Self::Area;
+        }
         let jump = matches!(
             action,
-            CopyModeAction::JumpToTop
-                | CopyModeAction::JumpToBottom
-                | CopyModeAction::SelectArea(..)
+            CopyModeAction::JumpToTop | CopyModeAction::JumpToBottom
         );
         if jump || !cursor_shown {
             Self::Center
@@ -226,6 +253,35 @@ impl CopyModeState {
             (end.char_idx, end.byte_idx) = (PAST_LINE_END, PAST_LINE_END);
         }
         Some((start, end))
+    }
+
+    /// The selection's text, what a yank copies: its lines joined by `\n`
+    pub fn selected_text<S: TextSource>(&self, source: &mut S) -> Option<String> {
+        let (start, end) = self.normalized_selection()?;
+        let mut text = String::new();
+        for idx in start.line_idx..=end.line_idx {
+            if let Some(line) = source.get_line_text(idx) {
+                let chars: Vec<char> = line.chars().collect();
+                let len = chars.len();
+                let from = if idx == start.line_idx {
+                    start.char_idx.min(len)
+                } else {
+                    0
+                };
+                let to = if idx == end.line_idx {
+                    (end.char_idx + 1).min(len)
+                } else {
+                    len
+                };
+                if from < to {
+                    text.extend(&chars[from..to]);
+                }
+                if idx != end.line_idx {
+                    text.push('\n');
+                }
+            }
+        }
+        Some(text)
     }
 
     pub fn is_selected(&self, row: usize, col: usize) -> bool {
@@ -497,30 +553,7 @@ impl CopyModeState {
                 CopyActionResult::Moved
             }
             CopyModeAction::Yank => {
-                if let Some((start, end)) = self.normalized_selection() {
-                    let mut yanked = String::new();
-                    for idx in start.line_idx..=end.line_idx {
-                        if let Some(text) = source.get_line_text(idx) {
-                            let chars: Vec<char> = text.chars().collect();
-                            let len = chars.len();
-                            let from = if idx == start.line_idx {
-                                start.char_idx.min(len)
-                            } else {
-                                0
-                            };
-                            let to = if idx == end.line_idx {
-                                (end.char_idx + 1).min(len)
-                            } else {
-                                len
-                            };
-                            if from < to {
-                                yanked.extend(&chars[from..to]);
-                            }
-                            if idx != end.line_idx {
-                                yanked.push('\n');
-                            }
-                        }
-                    }
+                if let Some(yanked) = self.selected_text(source) {
                     self.exit();
                     CopyActionResult::Yanked(yanked)
                 } else {

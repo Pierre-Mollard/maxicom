@@ -2016,6 +2016,7 @@ impl TerminalMode {
         let (top_visible, bottom_visible) = self.visible_lines();
         let shown = (top_visible..=bottom_visible).contains(&cursor_row);
         match reveal {
+            Reveal::Area => self.reveal_selection(view_h),
             _ if shown => {}
             Reveal::Edge if cursor_row < top_visible => {
                 self.scroll_to_bottom_line(cursor_row + (bottom_visible - top_visible));
@@ -2039,6 +2040,21 @@ impl TerminalMode {
         } else {
             self.scroller.offset_x = 0;
         }
+    }
+
+    /// Places the selection (MAX-299): its middle on the middle row (the lower of two, as a
+    /// centered line), its first row on the top row when it is taller than the view
+    fn reveal_selection(&mut self, view_height: usize) {
+        let cursor = self.copy_state.cursor.line_idx;
+        let anchor = self
+            .copy_state
+            .selection_anchor
+            .map_or(cursor, |at| at.line_idx);
+        let (from, to) = (anchor.min(cursor), anchor.max(cursor));
+        let shown = (self.get_vt100_size().0 as usize).min(view_height);
+        let rows = to - from + 1;
+        let above = (shown / 2).saturating_sub(rows / 2);
+        self.scroll_to_bottom_line((from + shown).saturating_sub(above + 1));
     }
 
     /// After data: the search text's lines from the first one it may have changed are to be
@@ -2126,6 +2142,18 @@ impl TerminalMode {
 
     pub fn copy_state_mut(&mut self) -> &mut CopyModeState {
         &mut self.copy_state
+    }
+
+    /// The selection's text, what a yank copies (MAX-299)
+    pub fn selected_text(&mut self) -> Option<String> {
+        let mut source = TerminalModeTextSource {
+            parser: &mut self.vt100_parser,
+            max_content_scrollback: self.max_content_scrollback,
+            live_bottom: self.live_bottom,
+            raw_view: RawSideView::Off,
+            view_height: self.scroller.view_height,
+        };
+        self.copy_state.selected_text(&mut source)
     }
 
     /// When world line `line` is blank, the last line above it with content (MAX-218)

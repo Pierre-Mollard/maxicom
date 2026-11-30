@@ -225,6 +225,7 @@ scripts first, and you can run them too.
 | `screen [text\|colors]` | Shows the terminal's screen, as text or with its colors |
 | `term-size` | Shows the terminal's rows and columns |
 | `cursor` | Shows the terminal cursor's row and column, and whether it shows |
+| `selection` | Shows copy mode's selection: its ends and its text |
 | `commands [name]` | Lists every command with its help, or shows one in detail |
 
 The answer opens in a popup, one line each. Enter or `c` copies the selected
@@ -349,7 +350,7 @@ colors` keeps the colors as escape sequences; the popup shows them as
 | --- | --- |
 | `search <text>` | Starts a search forward for the text in copy mode, the bar open on it |
 | `scroll-to <line>` | Centers the view on a line by its number, as a mark jump does: `history-since`'s number in line mode, `rows-since`'s in terminal mode. In copy mode, the cursor moves there. A line no longer kept is refused. |
-| `select <from> <to>` | Enters copy mode with a selection, to show something on screen. A position is a line number (the whole line) or `line:col`: `select 120 125`, `select 120:4 121:10`. |
+| `select <from> <to>` | Enters copy mode with a selection, to show something on screen, and brings it into view. A position is a line number (the whole line) or `line:col`: `select 120 125`, `select 120:4 121:10`. |
 | `select-clear` | Leaves copy mode, its selection gone. Does nothing out of copy mode. |
 | `screenshot <name>` | Saves the terminal at once, without the dialog. Terminal mode only. |
 
@@ -364,6 +365,31 @@ screen can be selected too. Columns count from 0, in characters in line
 mode and cells in terminal mode; a column past the end of its line stops
 at its end. `select` takes the place of copy mode and of a selection you
 were making; Esc leaves it as usual. Neither works on the alternate screen.
+
+#### What `select` shows
+
+`select` moves the view to its selection, even one already on screen: the
+selection's middle goes on the view's middle row. A selection taller than
+the view starts on its top row instead.
+
+It then says what it selected, with the ends as `select` takes them and the
+characters a copy would take, newlines included: `Selected 120:4 to 121:10,
+40 chars`. A column past the end of its line says so: `Selected 19:3 to
+19:6, 4 chars (col 99 past the line end, cut to 6)`.
+
+`selection` reads the selection at any time, whether `select`, the keys or
+the mouse made it:
+
+| Field | Is |
+| --- | --- |
+| `mode` | `line` or `terminal`, the mode shown |
+| `line_wise` | `true` when it takes whole lines |
+| `from`, `to` | Its ends as `select` takes them: `120` for a whole line, `120:4` otherwise |
+| `cut` | `true` when the text was cut after its first 500 lines |
+| `text` | What a copy would take |
+
+Out of copy mode, in copy mode without a selection, and on the raw side
+panel, it shows `none`.
 
 ### Waiting and stopping
 

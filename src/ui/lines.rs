@@ -177,7 +177,11 @@ pub fn render_monitor(
         _ if search_jump.is_some() => Some(Reveal::Center),
         reveal => reveal,
     };
-    let active_focus = if reveal.is_some() {
+    // `select` places its selection, from its start (MAX-299)
+    let area_start = copy_range.map(|(start, _)| (start.line_idx, start.char_idx));
+    let active_focus = if reveal == Some(Reveal::Area) {
+        area_start.or(Some(copy_cursor))
+    } else if reveal.is_some() {
         Some(copy_cursor)
     } else if is_copy_active {
         None
@@ -648,9 +652,21 @@ pub fn render_monitor(
             Some((bottom.max(min_bottom) + 1).saturating_sub(content_height))
         };
 
+        // `select`'s selection: its middle on the middle row, or its start on the top row
+        // when it is taller than the view, whose rows past the window it is (MAX-299)
+        let area_rows = || {
+            let (_, end) = copy_range?;
+            let local = end.line_idx.checked_sub(start_idx)?;
+            let end_row = row_of_char(local, end.char_idx)?;
+            Some(end_row + 1 - target_visual_row)
+        };
         // a copy cursor already shown keeps the view, whatever the move (MAX-143)
         let centered = target_visual_row.saturating_sub(content_height / 2);
         let offset = match (reveal, kept_top()) {
+            (Some(Reveal::Area), _) => {
+                let rows = area_rows().unwrap_or(content_height);
+                target_visual_row.saturating_sub((content_height / 2).saturating_sub(rows / 2))
+            }
             (Some(_), Some(top)) if (top..top + content_height).contains(&target_visual_row) => top,
             (Some(Reveal::Edge), Some(top)) if target_visual_row < top => target_visual_row,
             (Some(Reveal::Edge), Some(_)) => target_visual_row + 1 - content_height,
