@@ -1911,13 +1911,17 @@ fn page_and_top_with_comment_rows() {
     assert_eq!(tm.visible_lines(), (2, 9));
 }
 
-/// MAX-297: the blank grid rows under the cursor never push lines out: with comment rows the
-/// view counts from the content's last line. A screen not full yet, in copy mode at the live
-/// end, shows all its lines and the comment, the blank rows after them; after a clear, the
-/// first step up puts the prompt on the bottom row, each step after moves up one line; a
-/// line printed into the blank rows leaves a view scrolled up where it is.
+/// MAX-297, blank rows first: with comment rows, the blank grid rows under the cursor give
+/// their room to comment rows before any line moves, so nothing jumps. A screen not full yet,
+/// in copy mode at the live end, shows all its lines and the comment, the blank rows after
+/// them. After a clear, the first step up leaves the prompt on the top row as the live view
+/// has it; each step after starts a line higher, the comment rows taking blank rows, until the
+/// lines fill the view, then the views end on the prompt, a line higher each step: every step
+/// shows a new top line. A line printed into the blank rows leaves a view scrolled up where it
+/// is.
 /// How: 10-row view: "a" "b" "c" with 3 comment rows on line 1, copy mode; 40 lines then a
-/// clear and a prompt, 2 rows on the line before it, scrolled up 1, 2, 4, then "ok" CRLF
+/// clear and a prompt, 2 rows on the line before it, scrolled up 1, 2, then step by step to 9;
+/// then "ok" CRLF
 #[test]
 fn blank_rows_under_the_cursor_push_nothing_out() {
     let settings = SettingsConfig::default();
@@ -1939,30 +1943,41 @@ fn blank_rows_under_the_cursor_push_nothing_out() {
     tm.refresh_max_scrollback();
     let prompt = tm.max_content_scrollback;
     with_comment_rows(&mut tm, &[(prompt - 1, 2)]);
+    let live = (prompt, prompt + 9);
+    assert_eq!(tm.visible_lines(), live, "live: the screen as drawn");
+    tm.scroll_up(1);
+    assert_eq!(tm.layout().screen_row_of(prompt), Some(0), "nothing moved");
+    tm.scroll_up(1);
+    let layout = tm.layout();
+    assert_eq!(layout.screen_row_of(prompt - 1), Some(0), "{layout:?}");
     assert_eq!(
-        tm.visible_lines(),
-        (prompt, prompt + 9),
-        "live: the screen as drawn"
+        layout.screen_row_of(prompt),
+        Some(3),
+        "under the 2 comment rows"
     );
-    tm.scroll_up(1);
-    assert_eq!(tm.layout().screen_row_of(prompt), Some(9));
-    assert_eq!(tm.layout().screen_row_of(prompt - 1), Some(6));
-    tm.scroll_up(1);
-    assert_eq!(tm.visible_lines().1, prompt - 1);
-    tm.scroll_up(2);
-    let shown = tm.visible_lines();
-    assert_eq!(shown.1, prompt - 3);
 
+    // offsets 1 to 7 start on the prompt then a line higher each; 8 and 9 end on the prompt
+    // then on the line above it: a new top line at every step
+    let mut tops = Vec::new();
+    for offset in 1..=9 {
+        tm.scroll_to_row(offset);
+        tops.push(tm.visible_lines().0);
+    }
+    let expected: Vec<usize> = (0..=8).map(|up| prompt - up).collect();
+    assert_eq!(tops, expected);
+    assert_eq!(tm.visible_lines().1, prompt - 1);
+
+    let shown = tm.visible_lines();
     device(&mut tm, &[b"ok\r\n"]);
     tm.refresh_max_scrollback();
     assert_eq!(tm.visible_lines(), shown, "the view stays");
 }
 
 /// MAX-297 with MAX-176: after a restore the live view keeps the separator on the top row,
-/// comment rows or not; the first step up puts it with the cursor's row at the bottom, the
-/// restored lines and their comments above.
+/// comment rows or not; the first step up leaves it there too (blank rows first), the next
+/// one shows the last restored line on top with its comment rows, the separator under them.
 /// How: 30 lines restored, a 10-row view, 2 comment rows on the last restored line; live,
-/// then scrolled up 1
+/// then scrolled up 1, then 1 more
 #[test]
 fn restore_separator_on_top_with_comment_rows() {
     let raw: String = (0..30).map(|i| format!("line {i:02}\r\n")).collect();
@@ -1989,47 +2004,88 @@ fn restore_separator_on_top_with_comment_rows() {
 
     tm.scroll_up(1);
     let layout = tm.layout();
+    assert_eq!(layout.screen_row_of(separator), Some(0), "{layout:?}");
     assert_eq!(
         layout.screen_row_of(separator + 1),
-        Some(9),
+        Some(1),
         "the cursor's row"
     );
-    assert_eq!(layout.screen_row_of(separator), Some(8));
-    assert_eq!(layout.screen_row_of(separator - 1), Some(5), "{layout:?}");
+    tm.scroll_up(1);
+    let layout = tm.layout();
+    assert_eq!(layout.screen_row_of(separator - 1), Some(0), "{layout:?}");
+    assert_eq!(layout.screen_row_of(separator), Some(3));
 }
 
-/// MAX-303: the grid's counting is the old arithmetic, offset rows up from the last one, and
-/// converts back to the same offset; the content's keeps the floor at the bottom for offsets 0
-/// and 1, then a line a step, and converts back to the offset that gives the line, a line at
-/// or below the floor to the live end in copy mode, else to the first step. Each grows its
-/// base by what came in: the grid by its rows, the content by its lines.
-/// How: the numbers of `ScrollCount`'s doc: 61 grid lines, a floor on line 57
+/// MAX-303, blank rows first: the grid's counting ends each view `offset` rows above the
+/// grid's last and converts back to the same offset. With comment rows, the offset counts
+/// views: the first at offsets 0 and 1 (0 only in copy mode), filled from the live view's
+/// first line, a line higher each step for `steps` views, then views ending on the floor, a
+/// line higher each step. Back from a view: its offset; a view no longer filled from the top,
+/// or ending under the floor, is the first ending on the floor. Without blank rows to give
+/// (`steps` 0) the views end on the floor from the first. The last view up is the one filled
+/// from line 0 when those reach it, else the one ending on the top view's last line. A view
+/// keeps its lines when old rows are evicted: their numbers go down.
+/// How: the numbers of `ScrollCount`'s doc: 10 rows, the live view from 38, the floor on 40, 3
+/// views from the top; then no steps; then views from the top reaching line 0
 #[test]
 fn scroll_counts_and_their_inverse() {
+    use ViewAnchor::{Bottom, Top};
     let grid = ScrollCount::Grid { total: 61 };
     for (offset, bottom) in [(0, 60), (1, 59), (4, 56)] {
-        assert_eq!(grid.bottom_of(offset), bottom);
-        assert_eq!(grid.offset_of(bottom), offset);
+        assert_eq!(grid.anchor_of(offset), Bottom(bottom));
+        assert_eq!(grid.offset_of(Bottom(bottom)), offset);
     }
-    assert_eq!(grid.base(), 61);
 
-    let content = ScrollCount::Content {
-        floor: 57,
+    let content = |copy| ScrollCount::Content {
+        top: 38,
+        floor: 40,
+        steps: 3,
+        copy,
+    };
+    let views = [
+        (0, Top(38)),
+        (1, Top(38)),
+        (2, Top(37)),
+        (3, Top(36)),
+        (4, Bottom(40)),
+        (5, Bottom(39)),
+    ];
+    for (offset, view) in views {
+        assert_eq!(content(false).anchor_of(offset), view, "offset {offset}");
+    }
+    for (view, offset) in [(Top(38), 1), (Top(36), 3), (Bottom(40), 4), (Bottom(39), 5)] {
+        assert_eq!(content(false).offset_of(view), offset, "{view:?}");
+    }
+    assert_eq!(
+        content(false).offset_of(Top(30)),
+        4,
+        "no longer from the top"
+    );
+    assert_eq!(content(false).offset_of(Bottom(45)), 4, "under the floor");
+    assert_eq!(content(true).offset_of(Top(38)), 0, "copy mode's live end");
+    assert_eq!(
+        content(false).last_offset(7),
+        37,
+        "33 lines from 40 to 7, after 3 views"
+    );
+
+    let no_room = ScrollCount::Content {
+        top: 51,
+        floor: 60,
+        steps: 0,
         copy: false,
     };
-    for (offset, bottom) in [(0, 57), (1, 57), (2, 56), (4, 54)] {
-        assert_eq!(content.bottom_of(offset), bottom, "offset {offset}");
-    }
-    for (bottom, offset) in [(57, 1), (60, 1), (56, 2), (54, 4)] {
-        assert_eq!(content.offset_of(bottom), offset, "bottom {bottom}");
-    }
-    let copy = ScrollCount::Content {
-        floor: 57,
-        copy: true,
+    assert_eq!(no_room.anchor_of(1), Bottom(60));
+    assert_eq!(no_room.anchor_of(4), Bottom(57));
+
+    let to_line_0 = ScrollCount::Content {
+        top: 2,
+        floor: 4,
+        steps: 3,
+        copy: false,
     };
-    assert_eq!(copy.offset_of(57), 0, "copy mode stays at the live end");
-    assert_eq!(copy.offset_of(54), 4);
-    assert_eq!(content.base(), 58);
+    assert_eq!(to_line_0.last_offset(9), 3, "the view from line 0");
+    assert_eq!(Top(30).after_eviction(5), Top(25));
 }
 
 // ---- MAX-270: differences found against minicom ----

@@ -92,15 +92,19 @@ there is something to read.
 Scroll up, or start [copy mode](copy-mode-and-mouse.md), and the comments
 show under their rows, as in line mode: the bar, the name, the background,
 the padding. They are drawn from the timestamps' left edge to the view's
-right edge and never pan with the text. The view keeps its bottom row in
-place: a comment's rows push the rows above it out at the top.
+right edge and never pan with the text.
 
-The first step up shows the comments without moving the lines: the last line
-with text, or the cursor's, stays on the bottom row, and the blank rows of a
-screen not full yet go below it, never in place of the lines above. Each step
-after moves up one of the device's rows, its comments coming with it. A
-comment taller than the view can't be scrolled through: collapse it. The top
-of the history stays reachable, comments included.
+Showing the comments never makes the screen jump. The first step up, like
+copy mode at the live end, keeps every line where the live screen has it:
+when the screen isn't full (after a `clear`, or at startup under the restored
+session), a comment's rows take the blank rows under the prompt, pushing the
+lines under the comment down. Each step up then adds a line at the top, as
+without comments. Once no blank row is left, the view keeps its bottom row in
+place instead: a comment's rows push the rows above it out at the top, and
+each step shows the row above, its comments coming with it.
+
+A comment taller than the view can't be scrolled through: collapse it. The
+top of the history stays reachable, comments included.
 
 A comment goes under the row of the last char drawn at or before its byte.
 Its byte is mostly its line's end, which draws nothing, so the comment goes

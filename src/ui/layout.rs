@@ -462,6 +462,72 @@ impl TermLayout {
         Self { rows }
     }
 
+    /// The view `height` rows tall starting on world line `top`, filled downward: each line
+    /// then its comment rows, until the view is full (the last line's comment rows cut at the
+    /// bottom). It's how a view with blank rows under its content takes comment rows: they
+    /// push the lines under them down into the blank rows, and the lines above don't move
+    /// (blank rows past the content are world lines too: they come last and are cut first)
+    pub fn from_top(
+        top: usize,
+        height: usize,
+        lines: usize,
+        comment_rows: impl Fn(usize) -> usize,
+    ) -> Self {
+        let mut rows = Vec::with_capacity(height);
+        if lines == 0 || height == 0 {
+            return Self { rows };
+        }
+        for line in top.min(lines - 1)..lines {
+            if rows.len() == height {
+                break;
+            }
+            rows.push(TermRow::Device(line));
+            let room = height - rows.len();
+            rows.extend(
+                (0..comment_rows(line))
+                    .map(|row| TermRow::Comment { line, row })
+                    .take(room),
+            );
+        }
+        Self { rows }
+    }
+
+    /// How many views filled from the top (`from_top`) come before the view has to be
+    /// anchored on its bottom line, scrolling up from the one starting on `top`: each step up
+    /// starts a line higher, and it counts while the lines from its top down to `floor` (the
+    /// last line with content), with their comment rows, leave at least one blank row. A view
+    /// they fill exactly is the same as the one ending on `floor`, so that one takes over
+    /// there: counting it here too would make a step that shows nothing new. Past it, a view
+    /// filled from the top would cut `floor` off: the views end on `floor` and go up a line a
+    /// step (`lay_out`). Stops at line 0 too: the history has no line above.
+    ///
+    /// Example, 10 rows, the content's last line 40, the view starting on 38 (3 lines, 7 blank
+    /// rows), 4 comment rows under 37: from 38 (3 rows), 37 (8), 36 (9) leave blank rows, 35
+    /// (10) fills the view, the first one ending on 40: 3 steps
+    pub fn top_steps(
+        top: usize,
+        floor: usize,
+        height: usize,
+        comment_rows: impl Fn(usize) -> usize,
+    ) -> usize {
+        if top > floor {
+            return 0;
+        }
+        // the rows the view starting on `top` needs to show everything down to `floor`
+        let mut needed: usize = (top..=floor).map(|line| 1 + comment_rows(line)).sum();
+        let mut steps = 0;
+        let mut top = top;
+        while needed < height {
+            steps += 1;
+            let Some(above) = top.checked_sub(1) else {
+                break;
+            };
+            top = above;
+            needed += 1 + comment_rows(top);
+        }
+        steps
+    }
+
     /// The bottom line of the view `height` rows tall whose first device row is `top`: the
     /// last line that fits under it with its comments (the bottom line's as many as
     /// `lay_out` shows)

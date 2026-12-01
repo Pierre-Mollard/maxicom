@@ -647,3 +647,54 @@ fn term_layout_bottoms_for_a_top_or_a_middle() {
         "clamped"
     );
 }
+
+/// Blank rows first: a view filled from its top line keeps its lines where they are and
+/// pushes the lines under a comment down; the last line's comment rows are cut at the bottom,
+/// their first rows kept; without comments it's the grid's view from that line.
+/// How: 50 lines, 10 rows: from 38 (blank rows past 40 are lines 41..47); 3 rows under 39; 3
+/// rows under 46, cut after 1; no comments; 3 lines only; none
+#[test]
+fn term_layout_filled_from_the_top() {
+    let from_top = |top, lines, list: &'static [(usize, usize)]| {
+        TermLayout::from_top(top, 10, lines, counts(list))
+            .rows()
+            .to_vec()
+    };
+    let mut expected: Vec<TermRow> = vec![Device(38), Device(39)];
+    expected.extend((0..3).map(|row| comment(39, row)));
+    expected.extend((40..=44).map(Device));
+    assert_eq!(from_top(38, 50, &[(39, 3)]), expected, "lines pushed down");
+
+    let mut expected: Vec<TermRow> = (37..=46).map(Device).collect();
+    expected.truncate(10);
+    assert_eq!(from_top(37, 50, &[]), expected);
+
+    let mut expected: Vec<TermRow> = (38..=46).map(Device).collect();
+    expected.push(comment(46, 0));
+    assert_eq!(from_top(38, 50, &[(46, 3)]), expected, "cut at the bottom");
+
+    assert_eq!(from_top(0, 3, &[]), [Device(0), Device(1), Device(2)]);
+    assert!(from_top(0, 0, &[]).is_empty());
+}
+
+/// Blank rows first: the views filled from the top last while the lines down to the content's
+/// last one leave a blank row with their comments (a view they fill exactly is the first one
+/// ending on that line); without comments, one per blank row; it stops at line 0; none when the
+/// first view already can't show the last line, or just fills.
+/// How: 10 rows, last line 40, view from 38: 4 comment rows under 37 (the doc's example), no
+/// comments; from 2 with the last line 4; from 38 with 9 rows under 39; a top past the last
+#[test]
+fn term_layout_top_steps() {
+    assert_eq!(TermLayout::top_steps(38, 40, 10, counts(&[(37, 4)])), 3);
+    // 7 blank rows: the views from 38 down to 32, the one from 31 filling the view
+    assert_eq!(TermLayout::top_steps(38, 40, 10, counts(&[])), 7);
+    assert_eq!(
+        TermLayout::top_steps(31, 40, 10, counts(&[])),
+        0,
+        "a full screen"
+    );
+    // from 2, 1, 0: the history's top
+    assert_eq!(TermLayout::top_steps(2, 4, 10, counts(&[])), 3);
+    assert_eq!(TermLayout::top_steps(38, 40, 10, counts(&[(39, 9)])), 0);
+    assert_eq!(TermLayout::top_steps(41, 40, 10, counts(&[])), 0);
+}

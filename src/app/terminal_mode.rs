@@ -246,66 +246,128 @@ impl TermComments {
     }
 }
 
+/// Where a view is anchored (MAX-297, blank rows first): on its first world line, filled
+/// downward (`TermLayout::from_top`), or on its last one, filled upward (`TermLayout::lay_out`)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ViewAnchor {
+    /// The view starts on this line: comment rows push the lines under them down
+    Top(usize),
+    /// The view ends on this line: comment rows push the lines above them out at the top
+    Bottom(usize),
+}
+
+impl ViewAnchor {
+    /// The same view once `evicted` rows left the history: world lines count from the oldest
+    /// row kept, so every line's number went down by as much
+    fn after_eviction(self, evicted: usize) -> Self {
+        match self {
+            Self::Top(line) => Self::Top(line.saturating_sub(evicted)),
+            Self::Bottom(line) => Self::Bottom(line.saturating_sub(evicted)),
+        }
+    }
+}
+
 /// How the scroll offset (`scroller.offset_y`, 0 = the live view, more = further up) maps to
-/// the view's bottom world line, and back (MAX-303). Every conversion between the two goes
-/// through here, so a caller can't count one way and convert back the other.
+/// the view shown, and back (MAX-303). Every conversion between the two goes through here, so
+/// a caller can't count one way and convert back the other.
 ///
-/// There are two countings because comment rows change what a step up should do. Without
-/// them the offset counts the grid's rows up from the live view's last one, the blank rows
-/// under the cursor included, as terminal mode always has. With them, those blank rows would
-/// take the place of the lines the comment rows push out at the top (MAX-297 blank-rows fix),
-/// so the offset counts lines up from the content's last one instead, and the first step up
-/// keeps that line at the bottom: the comments show without the lines moving.
+/// Without comment rows (or on the alternate screen) the offset counts the grid's rows up from
+/// the live view's last one, blank rows under the cursor included, as terminal mode always
+/// has: each view ends on a line, `offset` rows above that last row.
+///
+/// With comment rows, the views come in two runs (MAX-297, blank rows first), so that showing
+/// the comments never makes the content jump:
+/// - first, views filled from the top: the live view's own first line (copy mode at the live
+///   end, or the first step up), then a line higher each step. Comment rows push the lines
+///   under them down into the blank rows under the content; the lines above them stay put.
+///   This lasts `steps` views (`TermLayout::top_steps`): while everything down to `floor` (the
+///   last line with content) still fits with a blank row to spare.
+/// - then views ending on `floor`, then on a line higher each step, comment rows pushing the
+///   lines above them out at the top, as line mode does.
 ///
 /// ```text
-///  Grid { total: 61 }              Content { floor: 57 }   (3 blank rows under line 57)
-///  offset 0 -> bottom 60           offset 0 -> 57 (live view; in copy mode the same line)
-///  offset 1 -> bottom 59           offset 1 -> 57 (first step: comments show, lines stay)
-///  offset 4 -> bottom 56           offset 4 -> 54
+///  10 rows, the live view from line 38, last content line 40 (7 blank rows), 4 comment rows
+///  under 37: `steps` = 3
+///  offset 0       live view: the grid as drawn, no comment rows
+///  offset 0 (copy mode) or 1   view from 38    (the content where the live view has it)
+///  offset 2       view from 37    (its 4 comment rows take 4 of the blank rows)
+///  offset 3       view from 36    (one blank row left)
+///  offset 4       view ending on 40   (from 35: the lines down to 40 fill the view)
+///  offset 5       view ending on 39
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ScrollCount {
-    /// No comment rows (or the alternate screen): `total` is the world lines down to the live
-    /// view's last row (`scrollback + live_rows`), blank rows included
+    /// No comment rows: `total` is the world lines down to the live view's last row
+    /// (`scrollback + live_rows`), blank rows included
     Grid { total: usize },
-    /// Comment rows: `floor` is the last world line with text or the cursor, `copy` whether
-    /// copy mode is on (at offset 0 it stays at the live end, which is the floor too)
-    Content { floor: usize, copy: bool },
+    /// Comment rows: `top` is the live view's first line, `floor` the last line with content
+    /// or the cursor, `steps` how many views are filled from the top before the views end on
+    /// the floor, `copy` whether copy mode is on (its live end shows the first laid view
+    /// already at offset 0, where the live view shows none)
+    Content {
+        top: usize,
+        floor: usize,
+        steps: usize,
+        copy: bool,
+    },
 }
 
 impl ScrollCount {
-    /// The view's bottom line at `offset`: `offset` rows above the grid's last, or `offset - 1`
-    /// lines above the floor (offsets 0 and 1 both end on the floor)
-    fn bottom_of(self, offset: usize) -> usize {
+    /// The view at `offset`. With comment rows the offset counts views, the first one at
+    /// offsets 0 and 1 both (0 shows it in copy mode, 1 is the first step up from live)
+    fn anchor_of(self, offset: usize) -> ViewAnchor {
         match self {
-            Self::Grid { total } => total.saturating_sub(1).saturating_sub(offset),
-            Self::Content { floor, .. } => floor.saturating_sub(offset.saturating_sub(1)),
+            Self::Grid { total } => {
+                ViewAnchor::Bottom(total.saturating_sub(1).saturating_sub(offset))
+            }
+            Self::Content {
+                top, floor, steps, ..
+            } => {
+                let view = offset.saturating_sub(1);
+                match view < steps {
+                    true => ViewAnchor::Top(top - view),
+                    false => ViewAnchor::Bottom(floor.saturating_sub(view - steps)),
+                }
+            }
         }
     }
 
-    /// The offset that puts line `bottom` at the view's bottom: the inverse of `bottom_of`. A
-    /// line at or below the floor can't be lower than the floor: the live end in copy mode
-    /// (offset 0, copy mode keeps the live view), else the first step up (offset 1, the live
-    /// view itself shows no comment rows)
-    fn offset_of(self, bottom: usize) -> usize {
+    /// The offset of the view `anchor` names: the inverse of `anchor_of`. With comment rows, a
+    /// view no longer filled from the top (the floor moved down: what it would show no longer
+    /// fits) becomes the first view ending on the floor, the nearest one showing it; a view
+    /// ending at or below the floor is that one too
+    fn offset_of(self, anchor: ViewAnchor) -> usize {
         match self {
-            Self::Grid { total } => total.saturating_sub(1).saturating_sub(bottom),
-            Self::Content { floor, copy } => match floor.checked_sub(bottom) {
-                Some(above) if above > 0 => above + 1,
-                _ if copy => 0,
-                _ => 1,
-            },
+            Self::Grid { total } => {
+                let (ViewAnchor::Top(line) | ViewAnchor::Bottom(line)) = anchor;
+                total.saturating_sub(1).saturating_sub(line)
+            }
+            Self::Content {
+                top,
+                floor,
+                steps,
+                copy,
+            } => {
+                let view = match anchor {
+                    ViewAnchor::Top(line) => (top.saturating_sub(line)).min(steps),
+                    ViewAnchor::Bottom(line) => steps + floor.saturating_sub(line),
+                };
+                match view == 0 && copy {
+                    true => 0,
+                    false => view + 1,
+                }
+            }
         }
     }
 
-    /// What the offset counts back from: when rows come in under a view scrolled up, its
-    /// offset grows by as much as this did, so it keeps showing the same lines. With comment
-    /// rows, a line printed into the blank rows moves the floor but not the grid's last row:
-    /// counted the grid's way, the view would slide by a line
-    fn base(self) -> usize {
+    /// With comment rows, the offset of the last view up: the view filled from line 0 when the
+    /// views filled from the top reach it, else the view ending on `top_view_bottom` (the last
+    /// line under line 0 that fits, `TermLayout::bottom_for_top(0)`)
+    fn last_offset(self, top_view_bottom: usize) -> usize {
         match self {
-            Self::Grid { total } => total,
-            Self::Content { floor, .. } => floor + 1,
+            Self::Grid { total } => total.saturating_sub(1),
+            Self::Content { top, steps, .. } if steps > top => self.offset_of(ViewAnchor::Top(0)),
+            Self::Content { .. } => self.offset_of(ViewAnchor::Bottom(top_view_bottom)),
         }
     }
 }
@@ -1175,7 +1237,7 @@ impl TerminalMode {
 
         let started_on_main = !self.vt100_parser.screen().alternate_screen();
         let cursor_row_before = self.vt100_parser.screen().cursor_position().0 as usize;
-        let base_before = self.scroll_count().base();
+        let view_before = self.scroll_count().anchor_of(self.scroller.offset_y);
         let lines_before = self.max_content_scrollback;
 
         match feed {
@@ -1239,8 +1301,8 @@ impl TerminalMode {
         let held = started_on_main && self.scroller.offset_y == 0 && self.copy_state.active;
         self.copy_held |= held;
         if started_on_main && (self.scroller.offset_y > 0 || held) {
-            let added = (self.scroll_count().base() + evicted).saturating_sub(base_before);
-            self.scroller.offset_y += added;
+            let view = view_before.after_eviction(evicted);
+            self.scroller.offset_y = self.scroll_count().offset_of(view);
             self.reconcile_both_vertical_scroll();
         }
 
@@ -1840,29 +1902,48 @@ impl TerminalMode {
     }
 
     /// The scroll up to the top of the history. Without comment rows, the grid's own: its pan
-    /// and its history. With them, the offset of the view whose first line is line 0, found
-    /// by laying out from the top (`bottom_for_top(0)`) then converting its bottom line: at
-    /// least 1, the first step up, which shows the comments even when everything fits
+    /// and its history. With them, the offset of the last view up (`ScrollCount::last_offset`),
+    /// at least 1, the first step up, which shows the comments even when everything fits
     pub fn max_vertical_scroll(&self) -> usize {
         match self.comment_counts() {
             Some(counts) => {
-                let top =
-                    TermLayout::bottom_for_top(0, self.view_rows(), self.world_lines(), counts);
-                self.scroll_count().offset_of(top).max(1)
+                let (rows, lines) = (self.view_rows(), self.world_lines());
+                let top_view_bottom = TermLayout::bottom_for_top(0, rows, lines, counts);
+                self.scroll_count().last_offset(top_view_bottom).max(1)
             }
             None => self.max_grid_scroll(),
         }
     }
 
-    /// How the scroll is counted now (MAX-303): from the content's last line while comment
-    /// rows exist on the main screen, from the grid's last row otherwise
+    /// How the scroll is counted now (MAX-303): by views while comment rows exist on the main
+    /// screen, filled from the top while the blank rows under the content give room, then
+    /// ending on the content's last line (MAX-297, blank rows first); by the grid's rows
+    /// otherwise
     fn scroll_count(&self) -> ScrollCount {
         match self.comment_counts() {
-            Some(_) => ScrollCount::Content {
-                floor: self.content_floor(),
-                copy: self.copy_state.active,
-            },
+            Some(counts) => {
+                // the live view's first line: the grid's rows down to its last, as many as
+                // the view shows
+                let top = self.live_total().saturating_sub(self.view_rows());
+                let floor = self.content_floor();
+                ScrollCount::Content {
+                    top,
+                    floor,
+                    steps: TermLayout::top_steps(top, floor, self.view_rows(), counts),
+                    copy: self.copy_state.active,
+                }
+            }
             None => self.grid_count(),
+        }
+    }
+
+    /// The last line of the grid's view showing the view `anchor` names: the view's own last
+    /// line, or for a view filled from the top, its first line and the view's rows under it
+    /// (the lines a view filled from the top shows are always among those)
+    fn grid_bottom(&self, anchor: ViewAnchor) -> usize {
+        match anchor {
+            ViewAnchor::Top(line) => line + self.view_rows().saturating_sub(1),
+            ViewAnchor::Bottom(line) => line,
         }
     }
 
@@ -1906,12 +1987,13 @@ impl TerminalMode {
         self.scroller.clamp();
 
         // vt100 only knows the grid's counting. While comment rows are laid out, the offset
-        // counts the content's way: the view's bottom line it gives is turned back into the
-        // grid offset ending on that same line, so what reads vt100's scroll (links, the plain
-        // drawing path) reads about the lines shown (MAX-297, MAX-303)
+        // counts views: the view it names is turned into the grid offset whose window holds
+        // its lines, so what reads vt100's scroll (links, the plain drawing path) reads about
+        // the lines shown (MAX-297, MAX-303)
         let offset = match self.laid_counts() {
             Some(_) => {
-                let bottom = self.scroll_count().bottom_of(self.scroller.offset_y);
+                let view = self.scroll_count().anchor_of(self.scroller.offset_y);
+                let bottom = ViewAnchor::Bottom(self.grid_bottom(view));
                 (self.grid_count().offset_of(bottom)).min(self.max_grid_scroll())
             }
             None => self.scroller.offset_y,
@@ -2035,7 +2117,7 @@ impl TerminalMode {
         if self.live_total() == 0 {
             return;
         }
-        let target_offset = self.scroll_count().offset_of(line_idx);
+        let target_offset = self.scroll_count().offset_of(ViewAnchor::Bottom(line_idx));
 
         self.scroller.max_scroll_y = self.max_vertical_scroll();
         self.scroller.scroll_to(target_offset);
@@ -2332,16 +2414,16 @@ impl TerminalMode {
     }
 
     /// The view laid out (MAX-297): the world lines shown with the comment rows under them,
-    /// anchored on the bottom line the scroll gives (counted the content's way, see
-    /// `ScrollCount`: the blank grid rows under the content never push lines out). Without
-    /// comment rows, or on the live view, the grid's rows as they are
+    /// filled from the view's first line or from its last as the scroll says (`ScrollCount`:
+    /// blank rows under the content take comment rows first, the content never jumps).
+    /// Without comment rows, or on the live view, the grid's rows as they are
     pub fn layout(&self) -> TermLayout {
-        let lines = self.world_lines();
+        let (rows, lines) = (self.view_rows(), self.world_lines());
         match self.laid_counts() {
-            Some(counts) => {
-                let bottom = self.scroll_count().bottom_of(self.scroller.offset_y);
-                TermLayout::lay_out(bottom, self.view_rows(), lines, counts)
-            }
+            Some(counts) => match self.scroll_count().anchor_of(self.scroller.offset_y) {
+                ViewAnchor::Top(top) => TermLayout::from_top(top, rows, lines, counts),
+                ViewAnchor::Bottom(bottom) => TermLayout::lay_out(bottom, rows, lines, counts),
+            },
             None => {
                 let (top, bottom) = self.grid_lines();
                 TermLayout::lay_out(bottom, bottom - top + 1, lines, |_| 0)
@@ -2862,7 +2944,7 @@ impl TerminalMode {
         }
 
         let bottom = self.bottom_for_middle(target_row, view_h);
-        let target_scroll_y = self.scroll_count().offset_of(bottom);
+        let target_scroll_y = self.scroll_count().offset_of(ViewAnchor::Bottom(bottom));
 
         self.scroller.max_scroll_y = self.max_vertical_scroll();
         self.scroller.scroll_to(target_scroll_y);
