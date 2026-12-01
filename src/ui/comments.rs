@@ -11,8 +11,9 @@ use ratatui::{
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::{
+    app::App,
     comments::{Comment, CommentSource},
-    configs::ThemeConfig,
+    configs::{ThemeConfig, settings::CommentBar},
 };
 
 /// The bar on the left of every row of a comment, before its text
@@ -30,6 +31,31 @@ pub struct CommentLook {
     pub width: usize,
     pub bar: &'static str,
     pub padding: bool,
+}
+
+/// Where a view's comment rows start and how they look, for a view whose rows run from column
+/// `left` to column `right` (MAX-297, one place for both modes since MAX-303). Line mode gives
+/// its content's edges (its timestamps are part of each line); terminal mode starts at its
+/// timestamp gutter, so a comment row covers the gutter too.
+///
+/// The bar goes before the text (`comments.bar = "inset"`, `┃ ` beside the left border), or in
+/// the border's cell itself (`"border"`): the rows then start one column left of `left`, and
+/// are one column wider, so the text starts on the view's first column. That needs a border
+/// there: without borders shown, or at the screen's edge, the bar stays inset. Returns the
+/// rows' first column, and the look `line_comments_rows` draws them with
+pub fn comment_look(app: &App, left: u16, right: u16) -> (u16, CommentLook) {
+    let in_border =
+        app.settings().comments.bar == CommentBar::Border && app.show_borders() && left > 0;
+    let x = left - u16::from(in_border);
+    let look = CommentLook {
+        width: usize::from(right.saturating_sub(x)),
+        bar: match in_border {
+            true => COMMENT_BAR_IN_BORDER,
+            false => COMMENT_BAR,
+        },
+        padding: app.settings().comments.padding,
+    };
+    (x, look)
 }
 
 /// The rows of a line's `comments`, in order, each with its comment's id. With `look`'s

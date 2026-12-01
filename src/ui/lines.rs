@@ -28,12 +28,12 @@ use crate::{
     comments::{Changes, Comment},
     configs::{
         KeywordHighlight, LineDisplayMode, Mode, SettingsConfig, ThemeConfig, WrapMode,
-        settings::{BORDER_PARTIAL, BORDER_WRAP, CommentBar, PrefixWrapBehavior},
+        settings::{BORDER_PARTIAL, BORDER_WRAP, PrefixWrapBehavior},
     },
     glyphs::drawn_rows,
     ui::{
         PostRenderEffect,
-        comments::{COMMENT_BAR, COMMENT_BAR_IN_BORDER, CommentLook, line_comments_rows},
+        comments::{comment_look, line_comments_rows},
         common::{
             THUMB, apply_selection_to_spans, border_style_for, draw_scrollbar_marks, flash_style,
             ghost_over, highlight_spans, mark_style, prompt_view, render_search_bar,
@@ -240,19 +240,9 @@ pub fn render_monitor(
     // change, the key changes and every height goes back to "not counted". Taken here and given
     // back once the position is known
     let display_mode = app.settings().line_mode.display_mode;
-    // the comments' bar in the left border cell, when there is one (MAX-297)
-    let bar_in_border = app.settings().comments.bar == CommentBar::Border
-        && app.show_borders()
-        && content_area.x > 0;
-    let comment_look = CommentLook {
-        width: content_width + usize::from(bar_in_border),
-        bar: if bar_in_border {
-            COMMENT_BAR_IN_BORDER
-        } else {
-            COMMENT_BAR
-        },
-        padding: app.settings().comments.padding,
-    };
+    // where the comment rows start and how they look: the content's width, one column more
+    // when the bar goes in the border's cell (MAX-297)
+    let (comment_x, comment_look) = comment_look(app, content_area.x, content_area.right());
     let heights_key = {
         let mut hasher = DefaultHasher::new();
         content_width.hash(&mut hasher);
@@ -980,8 +970,7 @@ pub fn render_monitor(
         .scroll((0, line_x_offset.min(u16::MAX as usize) as u16));
     frame.render_widget(history_paragraph, content_area);
     // from the border's cell when the bar goes there
-    let comment_x = content_area.x - u16::from(bar_in_border);
-    let comment_width = content_area.width + u16::from(bar_in_border);
+    let comment_width = comment_look.width as u16;
     for (y, line) in &unpanned {
         let buf = frame.buffer_mut();
         buf.set_line(comment_x, *y, line, comment_width);

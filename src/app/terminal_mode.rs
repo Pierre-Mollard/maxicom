@@ -1150,12 +1150,10 @@ impl TerminalMode {
         self.term_comments.rows_at(self.first_row() + line as u64)
     }
 
-    /// Where world line `line` is in the grid once vt100 is scrolled back so it shows (MAX-297):
-    /// the scrollback, and the grid row it is on (0 in the history, its row on the screen)
+    /// Where world line `line` is in the grid once vt100 is scrolled back so it shows: see the
+    /// free `grid_window`, with this history's length
     pub fn grid_window(&self, line: usize) -> (usize, u16) {
-        let sb = self.max_content_scrollback;
-        let scrollback = sb.saturating_sub(line);
-        (scrollback, (line + scrollback - sb) as u16)
+        grid_window(self.max_content_scrollback, line)
     }
 
     /// vt100 scrolled back by `rows`, to draw the view's lines a run at a time (MAX-297): the
@@ -2991,15 +2989,29 @@ fn grid_row_has_content(screen: &vt100::Screen, row: u16) -> bool {
     })
 }
 
-/// Reads world row `world_row` (history first, then the screen) from the screen scrolled back
-/// so the row is shown, then restores the scrollback
+/// How far to scroll vt100 back so world line `line` is in its grid, and the grid row it is
+/// then on, with a history of `max_sb` rows (MAX-303: the one place that knows this).
+///
+/// vt100 scrolled back by `s` rows shows the world lines from `max_sb - s` on its grid rows
+/// from 0: a line of the history (`line < max_sb`) is brought to row 0 by scrolling back
+/// `max_sb - line`, the lines after it on the rows under it; a line of the screen needs no
+/// scrollback, it is on row `line - max_sb`. Example with 50 history rows: line 20 is
+/// `(30, 0)`, line 55 is `(0, 5)`
+fn grid_window(max_sb: usize, line: usize) -> (usize, u16) {
+    let scrollback = max_sb.saturating_sub(line);
+    (scrollback, (line + scrollback - max_sb) as u16)
+}
+
+/// `read` given the screen scrolled back so world row `world_row` shows, and the grid row it
+/// is on; vt100's scroll put back after. None past the last world row. A free function, not a
+/// method, so that `TerminalModeTextSource` (which holds the parser, not `TerminalMode`) uses
+/// it too
 fn with_world_row<T>(
     parser: &mut TerminalParser,
     max_sb: usize,
     world_row: usize,
     read: impl FnOnce(&vt100::Screen, usize) -> T,
 ) -> Option<T> {
-    // this function is not a member to simlify ownership with TerminalModeTextSource
     let rows = vt100_size(parser.screen()).0;
     let total_world = max_sb + rows as usize;
 
@@ -3008,12 +3020,7 @@ fn with_world_row<T>(
     }
 
     let current_sb = parser.screen().scrollback();
-
-    let (view_row, target_sb) = if world_row < max_sb {
-        (0, max_sb - world_row)
-    } else {
-        ((world_row - max_sb) as u16, 0)
-    };
+    let (target_sb, view_row) = grid_window(max_sb, world_row);
 
     if current_sb != target_sb {
         parser.screen_mut().set_scrollback(target_sb);

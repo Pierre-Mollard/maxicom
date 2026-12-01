@@ -17,13 +17,11 @@ use crate::{
         types::{FocusTarget, RowChars, ScrollbarMap, TextRow},
     },
     clock,
-    configs::{KeywordHighlight, Mode, ThemeConfig, settings::CommentBar},
+    configs::{KeywordHighlight, Mode, ThemeConfig},
     glyphs::invalid_bytes::{shown, shown_string},
     terminal::{MaxicomCursor, MaxicomTerminal, vt100_size},
     ui::{
-        comments::{
-            COMMENT_BAR, COMMENT_BAR_IN_BORDER, CommentLook, line_comments_rows, source_color,
-        },
+        comments::{COMMENT_BAR_IN_BORDER, comment_look, line_comments_rows, source_color},
         common::{
             draw_scrollbar_marks, flash_style, ghost_over, keyword_matches, mark_style,
             render_search_bar, scrollbar,
@@ -186,25 +184,6 @@ fn draw_links(
     }
 }
 
-/// Where terminal mode's comment rows go (MAX-297): from the timestamp gutter's left edge (the
-/// border's cell before it with `comments.bar = "border"`) to the content's right edge; their
-/// first column and their look
-fn comment_look(app: &App, content: Rect, gutter: Option<Rect>) -> (u16, CommentLook) {
-    let left = gutter.map_or(content.x, |gutter| gutter.x);
-    let bar_in_border =
-        app.settings().comments.bar == CommentBar::Border && app.show_borders() && left > 0;
-    let x = left - u16::from(bar_in_border);
-    let look = CommentLook {
-        width: usize::from(content.right() - x),
-        bar: match bar_in_border {
-            true => COMMENT_BAR_IN_BORDER,
-            false => COMMENT_BAR,
-        },
-        padding: app.settings().comments.padding,
-    };
-    (x, look)
-}
-
 /// The terminal widget over vt100's screen as it's scrolled now, from grid row `y_offset`
 fn grid_widget<'a>(
     app: &'a App,
@@ -310,6 +289,303 @@ fn draw_live_bars(
     }
 }
 
+/// A world position a traced byte drew (line, column), and whether its cell still shows that
+/// byte's char (MAX-256): what `trace_cell` and `selection_cells` give
+type TracedCell = ((usize, usize), bool);
+
+/// Where the view's rows are on the screen, for everything drawn over them (MAX-303): the
+/// content area, the layout saying which world line each row shows (comment rows between),
+/// and the pan. A world position (line, column) is on screen at `cell`: its line's row in the
+/// layout, its column less the pan. It's the one way from the terminal's world to the screen:
+/// search matches, the selection, the cursors, the flash and the mouse all go through it
+struct ViewPlace<'a> {
+    area: Rect,
+    layout: &'a TermLayout,
+    pan_x: usize,
+}
+
+impl ViewPlace<'_> {
+    /// The row (from the area's top) showing world line `line`; none when it isn't shown: out
+    /// of the view, or pushed out at the top by comment rows
+    fn row_of(&self, line: usize) -> Option<usize> {
+        (self.layout.screen_row_of(line)).filter(|&row| row < self.area.height as usize)
+    }
+
+    /// The screen cell showing world position (`line`, `col`); none when its line isn't shown
+    /// or its column is panned out, left of the view or past its right edge
+    fn cell(&self, line: usize, col: usize) -> Option<(u16, u16)> {
+        let row = self.row_of(line)?;
+        let col = (col.checked_sub(self.pan_x)).filter(|&col| col < self.area.width as usize)?;
+        Some((self.area.x + col as u16, self.area.y + row as u16))
+    }
+}
+
+/// Terminal mode's comment rows brought up to date (MAX-297), first thing in the frame: the
+/// search jump and the dump follow scroll through the layout, which counts these rows. They
+/// span from the gutter's left edge (a comment row covers the times too) to the content's
+/// right edge, drawn by line mode's own `line_comments_rows`; rebuilt only when the comments
+/// or this look changed (`TermComments::update_rows`). Returns the rows' first column
+fn update_comment_rows(
+    app: &mut App,
+    (content, gutter): (Rect, Option<Rect>),
+    theme: &ThemeConfig,
+) -> u16 {
+    let left = gutter.map_or(content.x, |gutter| gutter.x);
+    let (x, look) = comment_look(app, left, content.right());
+    // the look as one number in the cache's key: a change of width, bar or padding redraws
+    let look_key = {
+        let mut hasher = DefaultHasher::new();
+        look.hash(&mut hasher);
+        hasher.finish()
+    };
+    let shown = app.settings().comments.show;
+    let encoding = app.settings().encoding;
+    let draw = |list: &[&_]| line_comments_rows(list.iter().copied(), look, theme);
+    let (mode, rx, comments) = (&mut app.terminal_mode, &app.rx_bytes, &app.comments);
+    mode.update_comment_rows(rx, encoding, comments, (look_key, shown), draw);
+    x
+}
+
+/// The grid in one piece, when no comment row is in the view (the live view, mostly): the
+/// widget over vt100 as the scroll left it, its highlights and links, and on the live view the
+/// bars of the rows holding comments, in the border
+fn draw_grid_whole(
+    app: &App,
+    frame: &mut Frame,
+    (content, gutter): (Rect, Option<Rect>),
+    (theme, highlights): (&ThemeConfig, &[KeywordHighlight]),
+    focused: bool,
+) {
+    let pan_y = app.terminal_mode.pan_offset_y() as u16;
+    frame.render_widget(grid_widget(app, theme, focused, pan_y), content);
+    let pan = (app.terminal_mode.pan_offset_x() as u16, pan_y);
+    let screen = app.terminal_mode.vt100_screen();
+    highlight_grid(frame.buffer_mut(), content, screen, pan, highlights);
+    draw_links(app, frame.buffer_mut(), content, pan, theme);
+    draw_live_bars(app, frame.buffer_mut(), content, gutter, theme);
+}
+
+/// What the mouse finds on each row of the view (MAX-113): a world line's row has its chars
+/// one per column from the pan on; a comment row has its comment, which a click folds (MAX-297)
+fn map_rows_for_mouse(app: &mut App, view: &ViewPlace) {
+    let (text_rows, comment_rows) = (view.layout.rows().iter())
+        .map(|&row| match row {
+            TermRow::Device(line_idx) => {
+                let chars = RowChars::Grid { first: view.pan_x };
+                (Some(TextRow { line_idx, chars }), None)
+            }
+            TermRow::Comment { line, row } => {
+                let comment = app.terminal_mode.comment_rows_at(line).get(row);
+                (None, comment.map(|&(_, id)| id))
+            }
+        })
+        .unzip();
+    let map = app.frame_map_mut();
+    map.text_area = view.area;
+    map.text_rows = text_rows;
+    map.comment_rows = comment_rows;
+}
+
+/// The search's matches on the rows shown, the current one in its own style; a match's chars
+/// panned out or past the view's edge are left out
+fn draw_search_matches(app: &App, buf: &mut Buffer, view: &ViewPlace, theme: &ThemeConfig) {
+    let search = app.terminal_mode.search();
+    for (idx, found) in search.matches.iter().enumerate() {
+        // most matches are off the view: skip them on their line before looking at chars
+        if view.row_of(found.line_idx).is_none() {
+            continue;
+        }
+        let style = match idx == search.current_match {
+            true => *theme.search.search_match_active,
+            false => *theme.search.search_match,
+        };
+        for col in found.col_idx..found.col_idx + found.match_char_len.max(1) {
+            if let Some(at) = view.cell(found.line_idx, col) {
+                buf[at].set_style(style);
+            }
+        }
+    }
+}
+
+/// Copy mode's selection on the rows shown, in the look of the side the cursor is on: each
+/// selected char of a line up to its last char, not the blank cells after it. Comment rows are
+/// never selected: only the lines between the layout's first and last are walked
+fn draw_selection(app: &mut App, buf: &mut Buffer, view: &ViewPlace, theme: &ThemeConfig) {
+    let Some((start, end)) = app.terminal_mode.copy_state().normalized_selection() else {
+        return;
+    };
+    // where each line's chars end, from its text: read a grid window at a time (`line_texts`)
+    let (top, bottom) = view.layout.lines();
+    let texts = app.terminal_mode.line_texts(top..bottom + 1);
+    let copy_state = app.terminal_mode.copy_state();
+    let style = theme.ui.selection_style(copy_state.side == CopySide::Raw);
+    for line in start.line_idx.max(top)..=end.line_idx.min(bottom) {
+        let text = texts.get(line - top).map_or("", String::as_str);
+        let chars = text.trim_end().chars().count();
+        let shown = view.pan_x..chars.min(view.pan_x + view.area.width as usize);
+        for col in shown.filter(|&col| copy_state.is_selected(line, col)) {
+            if let Some(at) = view.cell(line, col) {
+                buf[at].set_style(style);
+            }
+        }
+    }
+}
+
+/// The dump's selection mirrored on the cells its bytes drew (MAX-256), in the ghost look,
+/// dimmer where the cell no longer shows that byte's char: still selected (MAX-262)
+fn draw_dump_mirror(
+    buf: &mut Buffer,
+    view: &ViewPlace,
+    mirror: &[TracedCell],
+    theme: &ThemeConfig,
+) {
+    let ghost = theme.ui.selection_ghost_style(true);
+    for &((line, col), shown) in mirror {
+        if let Some(at) = view.cell(line, col) {
+            let style = match shown {
+                true => ghost,
+                false => ghost.add_modifier(Modifier::DIM),
+            };
+            buf[at].set_style(style);
+        }
+    }
+}
+
+/// The cell the dump copy cursor's byte drew (MAX-256): the cursor's ghost, the older one when
+/// the cell shows another char now; mixed with the mirrored selection when that covers the
+/// cell (MAX-262)
+fn draw_dump_cursor(
+    buf: &mut Buffer,
+    view: &ViewPlace,
+    (traced, mirror): (Option<TracedCell>, &[TracedCell]),
+    theme: &ThemeConfig,
+) {
+    let Some((at_line, shown)) = traced else {
+        return;
+    };
+    let Some(at) = view.cell(at_line.0, at_line.1) else {
+        return;
+    };
+    let ghost = match shown {
+        true => *theme.ui.cursor_ghost,
+        false => *theme.ui.cursor_ghost_old,
+    };
+    let cell = &mut buf[at];
+    let style = match mirror.iter().any(|&(pos, _)| pos == at_line) {
+        true => ghost_over(cell.style(), ghost),
+        false => ghost,
+    };
+    cell.set_style(style);
+}
+
+/// The terminal's cursor on copy mode's cursor; reversed by hand while the window isn't
+/// focused, as the terminal then hides its own
+fn place_copy_cursor(app: &App, frame: &mut Frame, view: &ViewPlace) {
+    let cursor = app.terminal_mode.copy_state().cursor;
+    let Some(at) = view.cell(cursor.line_idx, cursor.char_idx) else {
+        return;
+    };
+    if !app.is_app_focused() {
+        frame.buffer_mut()[at].set_style(Style::default().add_modifier(Modifier::REVERSED));
+    }
+    frame.set_cursor_position(at);
+}
+
+/// The scrollbar over the whole scroll, its thumb as long as the view's `view` rows, with the
+/// marks' ticks (MAX-164); its place kept for the mouse (MAX-142). Nothing to scroll: none, a
+/// blank column without borders
+fn draw_scrollbar(
+    app: &mut App,
+    frame: &mut Frame,
+    (area, view): (Rect, usize),
+    theme: &ThemeConfig,
+) {
+    let max = app.terminal_mode.max_vertical_scroll();
+    if max == 0 || view == 0 {
+        if !app.show_borders() {
+            frame.render_widget(Paragraph::new(" "), area);
+        }
+        return;
+    }
+    let position = max.saturating_sub(app.terminal_mode.scrollback_offset());
+    let mut state = ScrollbarState::new(max)
+        .viewport_content_length(view)
+        .position(position);
+    frame.render_stateful_widget(scrollbar(theme), area, &mut state);
+    if app.settings().ui.marks.scrollbar {
+        let marks = app.terminal_mode.marks();
+        let total = app.terminal_mode.total_timeline_len();
+        draw_scrollbar_marks(
+            frame.buffer_mut(),
+            area,
+            &marks.sorted(),
+            marks,
+            total,
+            theme,
+        );
+    }
+    app.frame_map_mut().scrollbar = Some(ScrollbarMap {
+        area,
+        max,
+        position,
+        view,
+    });
+}
+
+/// The device's cursor, where vt100 has it, on the live view only: not in copy mode or while
+/// searching (their own cursor shows), not scrolled into the history, not when the device hid
+/// it. Drawn by hand while the window isn't focused
+fn place_emulator_cursor(
+    app: &App,
+    frame: &mut Frame,
+    content: Rect,
+    (theme, terminal_focused): (&ThemeConfig, bool),
+) {
+    let screen = app.terminal_mode.vt100_screen();
+    let tm = &app.terminal_mode;
+    if tm.copy_state().active
+        || tm.search().active
+        || !terminal_focused
+        || screen.hide_cursor()
+        || screen.scrollback() > 0
+    {
+        return;
+    }
+    let (row, col) = screen.cursor_position();
+    let col = col.checked_sub(tm.pan_offset_x() as u16);
+    let row = row.checked_sub(tm.pan_offset_y() as u16);
+    let (Some(col), Some(row)) = (col, row) else {
+        return;
+    };
+    if col >= content.width || row >= content.height {
+        return;
+    }
+    let at = (content.x + col, content.y + row);
+    if !app.is_app_focused() {
+        frame.buffer_mut()[at].set_style(*theme.ui.cursor_unfocused);
+    }
+    frame.set_cursor_position(at);
+}
+
+/// The line a mark jump landed on, flashed for a moment in the color of who set the mark
+/// (MAX-164)
+fn draw_mark_flash(app: &mut App, frame: &mut Frame, view: &ViewPlace, theme: &ThemeConfig) {
+    let Some((line, letter)) = app.mark_flash(Mode::Terminal) else {
+        return;
+    };
+    let Some(row) = view.row_of(line) else {
+        return;
+    };
+    let style = flash_style(app.terminal_mode.marks().owner(letter), theme);
+    let row = Rect {
+        y: view.area.y + row as u16,
+        height: 1,
+        ..view.area
+    };
+    frame.buffer_mut().set_style(row, style);
+}
+
+/// Terminal mode's frame: the grid, then what's drawn over it, in this order
 pub fn render_vt100_terminal(
     app: &mut App,
     frame: &mut Frame,
@@ -319,336 +595,89 @@ pub fn render_vt100_terminal(
     theme: &ThemeConfig,
     highlights: &[KeywordHighlight],
 ) {
-    let view_height = content_area.height as usize;
-    let focus = app.focus_target();
-    let is_terminal_focused = focus == FocusTarget::Terminal;
-    let raw_view = app.settings().raw_side.view;
     // matches shown while data came, found again once a frame (MAX-218)
+    let raw_view = app.settings().raw_side.view;
     app.terminal_mode
         .refresh_stale_matches(&app.rx_bytes, raw_view);
+    let comment_x = update_comment_rows(app, (content_area, gutter), theme);
 
-    // the comments' rows, before anything lays the view out (MAX-297)
-    let encoding = app.settings().encoding;
-    let (comment_x, look) = comment_look(app, content_area, gutter);
-    let look_key = {
-        let mut hasher = DefaultHasher::new();
-        look.hash(&mut hasher);
-        hasher.finish()
-    };
-    let shown = app.settings().comments.show;
-    let draw = |list: &[&_]| line_comments_rows(list.iter().copied(), look, theme);
-    let (mode, rx, comments) = (&mut app.terminal_mode, &app.rx_bytes, &app.comments);
-    mode.update_comment_rows(rx, encoding, comments, (look_key, shown), draw);
-
-    // a raw search's matches are in the dump, its cursor brought it there (MAX-252)
+    // what may still scroll the view, before it's laid out: a search jump (a raw search's
+    // matches are in the dump instead, MAX-252), the screen following the dump copy cursor's
+    // cell (MAX-256)
     let dump_search = app.terminal_mode.dump_search();
     let search_jump = app.terminal_mode.search_mut().target_jump.take();
-    if let Some((target_row, target_col)) = search_jump.filter(|_| !dump_search) {
-        app.terminal_mode.center_on_target_match(
-            target_row,
-            target_col,
-            content_area.width as usize,
-            view_height,
-        );
+    if let Some((line, col)) = search_jump.filter(|_| !dump_search) {
+        let (width, height) = (content_area.width as usize, content_area.height as usize);
+        app.terminal_mode
+            .center_on_target_match(line, col, width, height);
     }
-
-    // the dump copy cursor's cell (MAX-256), before the view: the screen may follow it
+    let encoding = app.settings().encoding;
     let traced = app.terminal_mode.trace_cell(&app.rx_bytes, encoding);
 
-    // with comment rows in the view, the lines a run at a time around them (MAX-297); else the
-    // grid as the scroll shows it, the live view's rows holding comments marked in the border
+    // the view laid out, final for this frame. With comment rows in it, the lines are drawn a
+    // run at a time around them (MAX-297); else the grid in one piece, as before
     let layout = app.terminal_mode.layout();
     let laid = (layout.rows().iter()).any(|row| matches!(row, TermRow::Comment { .. }));
-    let focused = is_terminal_focused && app.is_app_focused();
-    if laid {
-        let looks = (theme, highlights);
-        draw_grid_runs(app, frame, content_area, &layout, looks, focused);
-    } else {
-        let pan_y = app.terminal_mode.pan_offset_y() as u16;
-        frame.render_widget(grid_widget(app, theme, focused, pan_y), content_area);
-        let pan = (app.terminal_mode.pan_offset_x() as u16, pan_y);
-        let screen = app.terminal_mode.vt100_screen();
-        highlight_grid(frame.buffer_mut(), content_area, screen, pan, highlights);
-        draw_links(app, frame.buffer_mut(), content_area, pan, theme);
-        draw_live_bars(app, frame.buffer_mut(), content_area, gutter, theme);
+    let focused = app.focus_target() == FocusTarget::Terminal;
+    let grid_focused = focused && app.is_app_focused();
+    let looks = (theme, highlights);
+    match laid {
+        true => draw_grid_runs(app, frame, content_area, &layout, looks, grid_focused),
+        false => draw_grid_whole(app, frame, (content_area, gutter), looks, grid_focused),
     }
 
-    // every overlay finds its row in the layout: a world line's screen row, comment rows
-    // between them (MAX-297)
-    let pan_x = app.terminal_mode.pan_offset_x();
-    let height = content_area.height as usize;
-    let row_of = |line: usize| layout.screen_row_of(line).filter(|&row| row < height);
-    let (top, bottom) = layout.lines();
-    let shown_lines = top..bottom + 1;
-    // the dump copy selection's cells on the rows shown, in its look (MAX-256)
-    let mirror = (app.terminal_mode).selection_cells(&app.rx_bytes, encoding, shown_lines.clone());
-
-    // the grid rows shown, for mouse clicks (MAX-113): one char per column; a comment row has
-    // its comment, a click folds it (MAX-297)
+    // from here on, everything finds its row through the layout
+    let view = ViewPlace {
+        area: content_area,
+        layout: &layout,
+        pan_x: app.terminal_mode.pan_offset_x(),
+    };
     if app.settings().ui.mouse {
-        let (text_rows, comment_rows) = (layout.rows().iter())
-            .map(|&row| match row {
-                TermRow::Device(line_idx) => {
-                    let chars = RowChars::Grid { first: pan_x };
-                    (Some(TextRow { line_idx, chars }), None)
-                }
-                TermRow::Comment { line, row } => {
-                    let comment = app.terminal_mode.comment_rows_at(line).get(row);
-                    (None, comment.map(|&(_, id)| id))
-                }
-            })
-            .unzip();
-        let map = app.frame_map_mut();
-        map.text_area = content_area;
-        map.text_rows = text_rows;
-        map.comment_rows = comment_rows;
+        map_rows_for_mouse(app, &view);
     }
-
-    // the times of the lines shown, on their rows (MAX-297: after the scroll is final)
+    // the times, then the comment rows over the gutter: a comment row covers its times
     if let Some(gutter) = gutter {
         render_timestamp_gutter(app, frame, gutter, &layout, theme);
     }
     if laid {
         draw_comment_rows(app, frame.buffer_mut(), content_area, &layout, comment_x);
     }
-
-    let is_search_active = app.terminal_mode.search().shows_matches() && !dump_search;
-
     if let Some(raw_area) = raw_side_area {
         raw_side::terminal::render(app, frame, raw_area, theme);
     }
-
-    // seach
-    if is_search_active {
-        let normal_style = *theme.search.search_match;
-        let active_style = *theme.search.search_match_active;
-        let active_match_idx = app.terminal_mode.search().current_match;
-
-        let buf = frame.buffer_mut();
-
-        for (idx, search_match) in app.terminal_mode.search().matches.iter().enumerate() {
-            let Some(viewer_row) = row_of(search_match.line_idx) else {
-                continue;
-            };
-
-            let char_col_start = search_match.col_idx;
-            let match_len = search_match.match_char_len.max(1);
-
-            if char_col_start + match_len <= pan_x {
-                continue;
-            }
-
-            let is_active = idx == active_match_idx;
-            let style = if is_active {
-                active_style
-            } else {
-                normal_style
-            };
-
-            for c in 0..match_len {
-                let world_col = char_col_start + c;
-                if world_col < pan_x {
-                    continue;
-                }
-                let viewer_col = world_col - pan_x;
-                if viewer_col >= content_area.width as usize {
-                    break;
-                }
-
-                let buf_x = content_area.x + viewer_col as u16;
-                let buf_y = content_area.y + viewer_row as u16;
-
-                let cell = &mut buf[(buf_x, buf_y)];
-                cell.set_style(style);
-            }
-        }
+    if app.terminal_mode.search().shows_matches() && !dump_search {
+        draw_search_matches(app, frame.buffer_mut(), &view, theme);
     }
-
-    // selection
     if app.terminal_mode.copy_state().active {
-        // the selected lines' texts, read a grid at a time
-        let selecting = app.terminal_mode.copy_state().selection_anchor.is_some();
-        let texts = match selecting {
-            true => app.terminal_mode.line_texts(shown_lines),
-            false => Vec::new(),
-        };
-        let copy_state = app.terminal_mode.copy_state();
-        let cursor = copy_state.cursor;
-        let buf = frame.buffer_mut();
-
-        // selection highlight
-        if selecting {
-            let (start_pos, end_pos) = copy_state.normalized_selection().unwrap();
-
-            for (r, &row) in layout.rows().iter().enumerate().take(height) {
-                let TermRow::Device(world_row) = row else {
-                    continue;
-                };
-                if world_row < start_pos.line_idx || world_row > end_pos.line_idx {
-                    continue;
-                }
-                let row_text = texts.get(world_row - top).map_or("", String::as_str);
-                let trimmed_len = row_text.trim_end().chars().count();
-                for c in 0..content_area.width as usize {
-                    let world_col = c + pan_x;
-                    if copy_state.is_selected(world_row, world_col) && world_col < trimmed_len {
-                        let cell = &mut buf[(content_area.x + c as u16, content_area.y + r as u16)];
-                        let raw = copy_state.side == CopySide::Raw;
-                        cell.set_style(theme.ui.selection_style(raw));
-                    }
-                }
+        // the dump copy selection's cells, for the mirror and the dump cursor's ghost over it
+        let (top, bottom) = layout.lines();
+        let rx = &app.rx_bytes;
+        let mirror = (app.terminal_mode).selection_cells(rx, encoding, top..bottom + 1);
+        draw_selection(app, frame.buffer_mut(), &view, theme);
+        draw_dump_mirror(frame.buffer_mut(), &view, &mirror, theme);
+        match app.terminal_mode.copy_state().side {
+            CopySide::Raw => {
+                let dump = (traced, mirror.as_slice());
+                draw_dump_cursor(frame.buffer_mut(), &view, dump, theme);
             }
-        }
-
-        for &((line, col), shown) in &mirror {
-            let (Some(row), Some(col)) = (row_of(line), col.checked_sub(pan_x)) else {
-                continue;
-            };
-            if col < content_area.width as usize {
-                // the dump selection's ghost, dimmer where written over: still selected (MAX-262)
-                let style = match shown {
-                    true => theme.ui.selection_ghost_style(true),
-                    false => theme
-                        .ui
-                        .selection_ghost_style(true)
-                        .add_modifier(Modifier::DIM),
-                };
-                buf[(content_area.x + col as u16, content_area.y + row as u16)].set_style(style);
-            }
-        }
-
-        // the dump copy cursor's cell, its byte still shown or written over (MAX-256)
-        if copy_state.side == CopySide::Raw
-            && let Some(((line, col), shown)) = traced
-            && let Some(row) = row_of(line)
-            && let Some(col) = col
-                .checked_sub(pan_x)
-                .filter(|&col| col < content_area.width as usize)
-        {
-            let ghost = match shown {
-                true => *theme.ui.cursor_ghost,
-                false => *theme.ui.cursor_ghost_old,
-            };
-            // on the dump selection's ghost when it covers the cell (MAX-262)
-            let cell = &mut buf[(content_area.x + col as u16, content_area.y + row as u16)];
-            let style = match mirror.iter().any(|&(at, _)| at == (line, col + pan_x)) {
-                true => ghost_over(cell.style(), ghost),
-                false => ghost,
-            };
-            cell.set_style(style);
-        }
-
-        // selection cursor
-        if copy_state.side == CopySide::Text
-            && let Some(viewer_row) = row_of(cursor.line_idx)
-            && let Some(viewer_col) = cursor.char_idx.checked_sub(pan_x)
-            && viewer_col < content_area.width as usize
-        {
-            let screen_x = content_area.x + viewer_col as u16;
-            let screen_y = content_area.y + viewer_row as u16;
-
-            if !app.is_app_focused() {
-                buf[(screen_x, screen_y)]
-                    .set_style(Style::default().add_modifier(Modifier::REVERSED));
-            }
-            frame.set_cursor_position((screen_x, screen_y));
+            CopySide::Text => place_copy_cursor(app, frame, &view),
         }
     }
-
-    // scrollbar
-    if let Some(sb_area) = scrollbar_area {
-        let max_vertical = app.terminal_mode.max_vertical_scroll();
-        let has_borders = app.show_borders();
-
-        if max_vertical > 0 && view_height > 0 {
-            let position_from_top =
-                max_vertical.saturating_sub(app.terminal_mode.scrollback_offset());
-
-            let mut scrollbar_state = ScrollbarState::new(max_vertical)
-                .viewport_content_length(view_height)
-                .position(position_from_top);
-
-            frame.render_stateful_widget(scrollbar(theme), sb_area, &mut scrollbar_state);
-            // the marks' ticks, each at its row of the scrollback and the screen (MAX-164)
-            if app.settings().ui.marks.scrollbar {
-                let marks = app.terminal_mode.marks().sorted();
-                let total = app.terminal_mode.total_timeline_len();
-                let owners = app.terminal_mode.marks();
-                draw_scrollbar_marks(frame.buffer_mut(), sb_area, &marks, owners, total, theme);
-            }
-            // for the mouse (MAX-142)
-            app.frame_map_mut().scrollbar = Some(ScrollbarMap {
-                area: sb_area,
-                max: max_vertical,
-                position: position_from_top,
-                view: view_height,
-            });
-        } else if !has_borders {
-            let blank = Paragraph::new(" ");
-            frame.render_widget(blank, sb_area);
-        }
+    if let Some(area) = scrollbar_area {
+        draw_scrollbar(app, frame, (area, content_area.height as usize), theme);
     }
-
-    // emulation cursor
-    let screen = app.terminal_mode.vt100_screen();
-    let is_scrolled_into_history = screen.scrollback() > 0;
-
-    if !app.terminal_mode.copy_state().active
-        && !app.terminal_mode.search().active
-        && is_terminal_focused
-        && !screen.hide_cursor()
-        && !is_scrolled_into_history
-    {
-        let (c_row, c_col) = screen.cursor_position();
-
-        let local_col = c_col.checked_sub(app.terminal_mode.pan_offset_x() as u16);
-        let local_row = c_row.checked_sub(app.terminal_mode.pan_offset_y() as u16);
-
-        if let (Some(col), Some(row)) = (local_col, local_row)
-            && col < content_area.width
-            && row < content_area.height
-        {
-            let cursor_x = content_area.x + col;
-            let cursor_y = content_area.y + row;
-            if !app.is_app_focused() {
-                let buf = frame.buffer_mut();
-                buf[(cursor_x, cursor_y)].set_style(*theme.ui.cursor_unfocused);
-            }
-            frame.set_cursor_position((cursor_x, cursor_y));
-        }
-    }
-
-    // search input
-    // open, or its matches kept in copy mode (MAX-215)
+    place_emulator_cursor(app, frame, content_area, (theme, focused));
+    // the search bar: open, or its matches kept in copy mode (MAX-215)
     if app.terminal_mode.search().active || app.terminal_mode.search().shows_matches() {
         let (targets, query) = render_search_bar(app, frame, content_area, theme);
         let map = app.frame_map_mut();
         map.click_targets.extend(targets);
         map.search_query = query;
     }
-
-    // the row a mark jump landed on, flashed for a moment (MAX-164)
-    if let Some((flash, letter)) = app.mark_flash(Mode::Terminal) {
-        let style = flash_style(app.terminal_mode.marks().owner(letter), theme);
-        if let Some(row) = row_of(flash) {
-            let row = Rect {
-                y: content_area.y + row as u16,
-                height: 1,
-                ..content_area
-            };
-            frame.buffer_mut().set_style(row, style);
-        }
-    }
-
-    // flash for screenshot
+    draw_mark_flash(app, frame, &view, theme);
+    // the screenshot's flash, over the whole view
     if app.terminal_mode.is_flashing() {
-        let buf = frame.buffer_mut();
-        for y in content_area.top()..content_area.bottom() {
-            for x in content_area.left()..content_area.right() {
-                let cell = &mut buf[(x, y)];
-                cell.set_style(*theme.ui.flash);
-            }
-        }
+        frame.buffer_mut().set_style(content_area, *theme.ui.flash);
     }
 }
 
