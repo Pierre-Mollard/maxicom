@@ -100,6 +100,7 @@ cell mixes its background with the selection's when both are RGB colors, see
 | `line_prefix`, `line_indent_prefix`, `line_partial_prefix` | `DarkGray` | The row marks: a line, a wrapped row, the line coming in |
 | `timestamp` | `Yellow` | The times |
 | `prompt` / `history` | `Reset` bg | The input box, the history |
+| `comment` | `#9aa0ac` on `#252730` | A [comment](comments.md)'s text and the background of its rows; its bar and name take the color of who wrote it |
 
 ### `[terminal]`
 

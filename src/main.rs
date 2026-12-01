@@ -44,6 +44,7 @@ mod capture;
 mod cli;
 mod clock;
 mod commands;
+mod comments;
 mod completion;
 mod configs;
 mod event;

@@ -607,6 +607,28 @@ def typed(literal):
     return lambda devices: text(literal)
 
 
+def agent_comment(command):
+    """A step: `command` run by an API client saying `hello` as `claude`, like an agent's
+    comment (MAX-297). It reaches the scenario's maxicom by its pid, the child of the tmux
+    pane's shell, never one of the user's maxicoms: its socket is where theirs are, as only
+    the config, cache and data folders are moved"""
+    def step(devices):
+        sys.path.insert(0, f"{REPO}/examples/python")
+        import maxicom as api
+        shell = tmux("list-panes", "-t", "=shots:", "-F", "#{pane_pid}").stdout.split()[0]
+        child = subprocess.run(["pgrep", "-P", shell], capture_output=True, text=True,
+                               check=True)
+        pid = int(child.stdout.split()[0])
+        client = api.Client.connect(pid=pid, env=os.environ, timeout=5)
+        try:
+            client.call("hello", {"client": "claude"})
+            client.run(command)
+        finally:
+            client.close()
+        time.sleep(0.4)
+    return step
+
+
 def esp(every=0.08, more=False):
     return Pty(ESP_BOOT + (ESP_MORE if more else []), every)
 
@@ -718,6 +740,16 @@ SCENARIOS = {
         "restore", [Pty(ESP_MORE, 0.3)], [fed(0.6), press("PPage"), wait(0.4)], config=LINE,
         links=esp_link,
         restore=True, fixtures=restore_session),
+    # a comment of the user's under the reset, an agent's under the I2C timeout (MAX-297)
+    "comments": lambda: scenario(
+        "comments", [esp()],
+        [fed(), press("C-a", ":"), typed("comment-at 1 power-on reset: the board was just "
+                                         "plugged in"), press("Enter"), wait(0.4),
+         agent_comment('comment-at 15 "The I2C bus timed out: the sensor did not answer.'
+                       '\\nCheck the SDA and SCL wiring and the 4.7k pull-ups."'),
+         # the toast of the client connecting off the picture
+         press("C-a", "n"), wait(0.4)],
+        config={**LINE, ("api", "enabled"): "true"}, links=esp_link, size=(COLS, 32)),
     "plots": lambda: scenario(
         "plots", [Pty(pid_feed(), 0.02)], [fed(0.8)],
         config={("plot_side", "split_percent"): "50"},

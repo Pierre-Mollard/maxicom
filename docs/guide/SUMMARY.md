@@ -26,6 +26,7 @@
 - [Copy mode and mouse](copy-mode-and-mouse.md)
 - [Search](search.md)
 - [Marks](marks.md)
+- [Comments](comments.md)
 - [Raw side panel](raw-side-panel.md)
 - [Plots](plots.md)
 - [Triggers](triggers.md)

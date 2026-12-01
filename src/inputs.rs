@@ -16,6 +16,7 @@ use crate::{
     },
     capture::{ScreenshotFormat, Stream},
     commands::{Invocation, report::Answer},
+    comments::{Fold, FoldTarget},
     configs::{
         KeyBindingAction, KeyPattern, Mode, TextEncoding, keybindings::KeyBindingDialogAction,
         links::SavedLink, triggers::TriggerRule,
@@ -109,6 +110,9 @@ pub enum AppAction {
     ResetTriggers(Option<String>),
     AddTrigger { name: String, rule: TriggerRule },
     RemoveTrigger(String),
+    AddComment { anchor: u64, text: String },
+    FoldComments(FoldTarget, Fold),
+    ClearComments,
     ShowPlot(Option<String>),
     TogglePlotFreeze,
     ShowProfiles,

@@ -247,6 +247,9 @@ pub struct LineModeStyles {
     pub line_indent_prefix: ConfigStyle,
     pub line_partial_prefix: ConfigStyle,
     pub timestamp: ConfigStyle,
+    /// A comment's rows (MAX-297): their text and the background across the row, the bar and
+    /// the name in the color of who put it there
+    pub comment: ConfigStyle,
 }
 
 impl Default for LineModeStyles {
@@ -258,6 +261,11 @@ impl Default for LineModeStyles {
             line_indent_prefix: ConfigStyle::from_fg(Color::DarkGray),
             line_partial_prefix: ConfigStyle::from_fg(Color::DarkGray),
             timestamp: ConfigStyle::from_fg(Color::Yellow),
+            comment: ConfigStyle::new(
+                Style::default()
+                    .fg(Color::Rgb(0x9a, 0xa0, 0xac))
+                    .bg(Color::Rgb(0x25, 0x27, 0x30)),
+            ),
         }
     }
 }

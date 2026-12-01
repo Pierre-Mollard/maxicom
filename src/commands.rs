@@ -1100,6 +1100,12 @@ pub static COMMANDS: &[CommandSpec] = {
             "Show the line mode history from line number <line> on",
         ),
         CommandSpec::query(
+            "comment-list",
+            &[],
+            query::comment_list,
+            "Show the comments: their line, who put them there, their text",
+        ),
+        CommandSpec::query(
             "partial-line",
             &[],
             query::partial_line,
@@ -1281,6 +1287,36 @@ pub static COMMANDS: &[CommandSpec] = {
             ],
             build::notify,
             "Show a notification: notify warn \"power-cycle the board\"",
+        ),
+        CommandSpec::build(
+            "comment",
+            &[arg("text", ArgKind::String)],
+            build::comment,
+            "Comment under the last line received: comment \"memory test passed\"",
+        )
+        .repeating(),
+        CommandSpec::build(
+            "comment-at",
+            &[
+                arg(
+                    "line",
+                    ArgKind::Int {
+                        min: 0,
+                        max: i64::MAX,
+                        suggestions: &[],
+                    },
+                ),
+                arg("text", ArgKind::String),
+            ],
+            build::comment_at,
+            "Comment under a line, by its number: comment-at 42 \"this one shows the bug\"",
+        )
+        .repeating(),
+        CommandSpec::build(
+            "comments",
+            &[arg("state", ArgKind::Enum(build::COMMENTS_STATES))],
+            build::comments,
+            "Show, hide, collapse, expand, toggle or clear all the comments: comments collapse",
         ),
         CommandSpec::build(
             "search",

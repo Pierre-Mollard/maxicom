@@ -323,12 +323,14 @@ pub struct VisualSubLine {
 }
 
 /// One line laid out: from `visual_row_start`, its `gap` blank rows (`entry_spacing`), then
-/// one row per sub-line
+/// one row per sub-line, then the rows of its comments (MAX-297), which hold none of its text:
+/// the id of the comment each one draws
 #[derive(Debug, Clone)]
 pub struct LogicalLineLayout {
     pub visual_row_start: usize,
     pub gap: usize,
     pub sub_lines: Vec<VisualSubLine>,
+    pub comment_ids: Vec<u64>,
 }
 
 impl LogicalLineLayout {
@@ -337,8 +339,13 @@ impl LogicalLineLayout {
         self.visual_row_start + self.gap
     }
 
-    /// The rows it takes, gap included (an empty line still takes a row)
+    /// The rows it takes, gap and comments included (an empty line still takes a row)
     pub fn rows(&self) -> usize {
+        self.text_rows() + self.comment_ids.len()
+    }
+
+    /// The rows of its gap and its text, not of its comments
+    pub fn text_rows(&self) -> usize {
         self.gap + self.sub_lines.len().max(1)
     }
 }
@@ -350,6 +357,17 @@ pub struct PreparedLayout {
 }
 
 impl PreparedLayout {
+    /// `rows` drawn after the last line, as its comments', each with its comment's id
+    /// (MAX-297)
+    pub fn push_comment_rows(&mut self, rows: Vec<(Line<'static>, u64)>) {
+        if let Some(last) = self.line_layouts.last_mut() {
+            for (row, id) in rows {
+                last.comment_ids.push(id);
+                self.visual_lines.push(row);
+            }
+        }
+    }
+
     /// One layout from layouts made separately, in order: the row starts follow on (#5a)
     pub fn concat(parts: impl IntoIterator<Item = PreparedLayout>) -> Self {
         let mut joined = PreparedLayout {
@@ -920,6 +938,7 @@ pub fn prepare_view_layout(
                 visual_row_start,
                 gap,
                 sub_lines: subs,
+                comment_ids: Vec::new(),
             });
         } else {
             let total_chars: usize = line.spans.iter().map(|s| s.content.chars().count()).sum();
@@ -938,6 +957,7 @@ pub fn prepare_view_layout(
                     content_char_len: total_chars.saturating_sub(gutter_chars),
                     visual_width,
                 }],
+                comment_ids: Vec::new(),
             });
         }
     }

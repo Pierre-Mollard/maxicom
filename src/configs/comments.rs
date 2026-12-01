@@ -45,6 +45,7 @@ pub const CONFIG_COMMENTS: &[(&str, &str)] = &[
         "line_mode.shell_hint",
         "a notice when the device looks like a shell: its history is in terminal mode",
     ),
+    ("line_mode.comment_bar", "values: inset, border"),
     ("line_mode.prefix_place", "values: inset, border, none"),
     ("terminal_mode", guide!("terminal-mode.html")),
     (

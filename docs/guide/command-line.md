@@ -220,6 +220,7 @@ scripts first, and you can run them too.
 | `history [from] [count]` | Shows the last lines of line mode's history |
 | `history-since <line> [count]` | Shows line mode's lines from a line number on, the way a script polls them |
 | `partial-line` | Shows the line mode line still coming in |
+| `comment-list` | Shows the [comments](comments.md): their line, who wrote them, their text |
 | `history-size` | Shows how many lines the history holds, and how many its limit and Clear history dropped |
 | `rows [text\|colors] [from] [count]` | Shows the last terminal rows that scrolled up into the scrollback |
 | `rows-since <row> [count] [text\|colors]` | Shows the terminal rows that scrolled up from a row number on |
@@ -304,7 +305,7 @@ value as `settings.toml` writes it, like `word` or `grow_only`.
 | Name | Setting |
 | --- | --- |
 | `mode`, `encoding`, `local-echo`, `timestamps`, `mouse`, `answer-queries`, `byte-trace`, `add-cr`, `add-lf` | As `mode`, `encoding` and `set` take them |
-| `line-wrap`, `indent-wrap`, `prefix-place`, `display-mode`, `display-raw`, `tx-eol` | Line mode's wrapping, prefixes, display, raw view and line ending |
+| `line-wrap`, `indent-wrap`, `prefix-place`, `display-mode`, `display-raw`, `tx-eol`, `show-comments` | Line mode's wrapping, prefixes, display, raw view, line ending and comments |
 | `size-mode`, `backspace` | Terminal mode's size mode and Backspace byte |
 | `plot` | The plot shown, `off` when none |
 
@@ -531,6 +532,16 @@ something, like a boot that failed.
 | `delete-mark <letter>` | Removes a mark |
 
 See [Marks](marks.md).
+
+### Comments
+
+| Command | Does |
+| --- | --- |
+| `comment <text>` | Puts a comment under the last line received: `comment "reset here"` |
+| `comment-at <line> <text>` | Puts a comment under a line, by its number |
+| `comments show\|hide\|collapse\|expand\|toggle\|clear` | Shows, hides, collapses, expands or removes every comment |
+
+`\n` starts a new line in a comment. See [Comments](comments.md).
 
 ### Commands the link can't run
 

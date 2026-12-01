@@ -66,6 +66,7 @@ impl SettingsDialog {
                 KeyCode::Char('o' | 'O') => toggle(SettingKey::TextEncoding),
                 // not `g`: the popups' Home (MAX-222)
                 KeyCode::Char('v' | 'V') => toggle(SettingKey::Plot),
+                KeyCode::Char('f' | 'F') => toggle(SettingKey::ShowComments),
                 _ => OverlayResponse::Handled,
             },
             _ => OverlayResponse::Handled,

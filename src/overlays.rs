@@ -406,11 +406,12 @@ pub enum SettingKey {
     TxEol,
     Backspace,
     Plot,
+    ShowComments,
 }
 
 impl SettingKey {
     /// Every setting, in the settings popup's order (MAX-283)
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Mode,
         Self::LocalEcho,
         Self::DisplayTimestamp,
@@ -425,6 +426,7 @@ impl SettingKey {
         Self::IdentWrap,
         Self::PrefixPlace,
         Self::DisplayMode,
+        Self::ShowComments,
         Self::DimensionMode,
         Self::AnswerQueries,
         Self::ByteTrace,
@@ -432,8 +434,8 @@ impl SettingKey {
     ];
 
     /// Their names, as `get` and `set` take them
-    pub const NAMES: [&'static str; 18] = {
-        let mut names = [""; 18];
+    pub const NAMES: [&'static str; 19] = {
+        let mut names = [""; 19];
         let mut i = 0;
         while i < names.len() {
             names[i] = Self::ALL[i].name();
@@ -464,6 +466,7 @@ impl SettingKey {
             Self::TxEol => "tx-eol",
             Self::Backspace => "backspace",
             Self::Plot => "plot",
+            Self::ShowComments => "show-comments",
         }
     }
 
@@ -477,7 +480,8 @@ impl SettingKey {
             | Self::AnswerQueries
             | Self::ByteTrace
             | Self::AddCr
-            | Self::AddLf => &["on", "off"],
+            | Self::AddLf
+            | Self::ShowComments => &["on", "off"],
             Self::LineWrap => &["word", "char", "truncate"],
             Self::IdentWrap => &["none", "prefix", "timestamp"],
             Self::PrefixPlace => &["inset", "border", "none"],

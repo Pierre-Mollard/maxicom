@@ -11,6 +11,7 @@ use crate::{
         selection::{CopySide, MouseUnit},
         types::ClickAction,
     },
+    comments::{Fold, FoldTarget},
     configs::{KeyBindingAction, Mode},
     inputs::{
         Action, AppAction, ClickHoldAction, CopyModeAction, DialogAction, HistoryAction,
@@ -298,6 +299,9 @@ fn handle_left_button(event: MouseEvent, app: &App) -> Action {
                 Action::Search(SearchModeAction::ClickAt(column))
             } else if let Some(column) = map.prompt_column(x, y) {
                 Action::LineInput(LineInputAction::ClickAt(column))
+            } else if let Some(id) = map.comment_at(x, y) {
+                // a comment collapses or expands (MAX-297)
+                Action::App(AppAction::FoldComments(FoldTarget::One(id), Fold::Toggle))
             } else if let Some(pos) = map.raw_position(x, y, false) {
                 Action::CopyMode(CopyModeAction::MousePress(
                     pos,

@@ -17,6 +17,7 @@ use crate::{
         ArgKind, ArgValue, query,
         value::{self, Value},
     },
+    comments::{self, Fold, FoldTarget},
     configs::{Mode, TextEncoding, links::SavedLink, triggers::TriggerRule},
     inputs::{Action, AppAction, MarkAction, PendingMark, SearchModeAction, SelectEnd},
     link::{
@@ -556,6 +557,7 @@ pub const SET_SETTINGS: &[&str] = &[
     "byte-trace",
     "add-cr",
     "add-lf",
+    "show-comments",
     "line-wrap",
     "indent-wrap",
     "prefix-place",
@@ -690,6 +692,89 @@ pub const WAIT_FOR_TIMEOUT: Duration = Duration::from_secs(10);
 /// in, `WAIT_FOR_TIMEOUT` at most
 pub fn wait_for(app: &App, args: &[ArgValue]) -> Result<Action, String> {
     watch_texts(app, ran("wait-for", args), args, WAIT_FOR_TIMEOUT)
+}
+
+/// `comment <text>...` (MAX-297): a comment under the last byte received, the partial line
+/// or the last line
+pub fn comment(app: &App, args: &[ArgValue]) -> Result<Action, String> {
+    let rx = &app.rx_bytes;
+    if rx.end() == rx.start() {
+        return Err("nothing received to comment on".to_string());
+    }
+    add_comment(rx.end() - 1, args)
+}
+
+/// `comment-at <line> <text>...` (MAX-297): a comment under line mode's line `line`, by the
+/// number the getters give it
+pub fn comment_at(app: &App, args: &[ArgValue]) -> Result<Action, String> {
+    let [ArgValue::Int(line), words @ ..] = args else {
+        unreachable!("comment-at takes a line, then words");
+    };
+    query::fed(app, Mode::Line)?;
+    let line_mode = &app.line_mode;
+    let line = u64::try_from(*line).map_err(|_| format!("no line {line}"))?;
+    let kept = line_mode.lines_kept();
+    if !(kept.start..=kept.end).contains(&line) {
+        return Err(format!(
+            "line {line} isn't there: oldest {}, newest {}",
+            kept.start, kept.end
+        ));
+    }
+    let anchor = line_mode.last_rx_byte(line).ok_or_else(|| {
+        format!("line {line} holds no byte received (sent, restored or not started)")
+    })?;
+    add_comment(anchor, words)
+}
+
+/// `comments`' states (MAX-297)
+pub const COMMENTS_STATES: &[&str] = &["show", "hide", "collapse", "expand", "toggle", "clear"];
+
+/// `comments <state>` (MAX-297): all the comments shown or hidden (`show-comments`),
+/// collapsed, expanded or toggled, or cleared
+pub fn comments(app: &App, args: &[ArgValue]) -> Result<Action, String> {
+    let [ArgValue::Enum(state)] = args else {
+        unreachable!("comments takes a state");
+    };
+    let fold = |fold| Ok(Action::App(AppAction::FoldComments(FoldTarget::All, fold)));
+    // the switch toggled when it isn't there yet, as `set` does
+    let show = |on| {
+        Ok(
+            match app.setting_is_on(SettingKey::ShowComments) == Some(on) {
+                true => Action::Ignore,
+                false => Action::App(AppAction::ToggleSetting(SettingKey::ShowComments)),
+            },
+        )
+    };
+    match *state {
+        "show" => show(true),
+        "hide" => show(false),
+        "collapse" => fold(Fold::Collapse),
+        "expand" => fold(Fold::Expand),
+        "toggle" => fold(Fold::Toggle),
+        _ => Ok(Action::App(AppAction::ClearComments)),
+    }
+}
+
+/// A comment's words joined by spaces, cleaned and checked
+fn add_comment(anchor: u64, words: &[ArgValue]) -> Result<Action, String> {
+    let words: Vec<&str> = (words.iter())
+        .map(|word| match word {
+            ArgValue::String(word) => word.as_str(),
+            _ => unreachable!("a comment's words are strings"),
+        })
+        .collect();
+    let text = comments::clean(&words.join(" "));
+    if text.trim().is_empty() {
+        return Err("nothing to say".to_string());
+    }
+    if text.len() > comments::MAX_TEXT {
+        return Err(format!(
+            "a comment holds {} bytes at most, not {}",
+            comments::MAX_TEXT,
+            text.len()
+        ));
+    }
+    Ok(Action::App(AppAction::AddComment { anchor, text }))
 }
 
 /// `wait-for-ms <ms> <text>...` (MAX-219): `wait-for`, waiting `ms` at most

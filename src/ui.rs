@@ -1,6 +1,7 @@
 /// View, render screen from state (app)
 /// Using the 'ratatui' crate
 pub mod animation;
+pub mod comments;
 pub mod common;
 pub mod data_display;
 pub mod layout;

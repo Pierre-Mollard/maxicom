@@ -343,6 +343,8 @@ are built in: see [Line mode](line-mode.md#editing-the-line).
 | `n` / `N` | `search-next` / `search-prev` | Next match of the last search, in its direction / the other way |
 | `*` | `search-word` | Search the word under the cursor, forward |
 | | `search-word-backward` | The same, backward (vim's `#`, no key by default) |
+| `z` | `toggle-comments` | Collapse or expand the [comments](comments.md) of the cursor's line |
+| `Z` | `toggle-all-comments` | Collapse or expand all the comments |
 | `q`, `Esc` | `exit` | Leave |
 
 The vi motions (`w`, `b`, `gg`, `G`, `iw`...) are built in: see

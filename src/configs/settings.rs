@@ -440,6 +440,17 @@ pub enum PrefixPlace {
     None,
 }
 
+/// Where a comment's `┃` bar goes (MAX-297): before its text, beside the history's left
+/// border; or in that border's cell, the comment's background over it. Without borders shown,
+/// before its text
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum CommentBar {
+    #[default]
+    Inset,
+    Border,
+}
+
 /// The glyphs `prefix_place = "border"` marks the rows with; `BORDER_LINE` is also the bar
 /// after the timestamp
 pub const BORDER_LINE: &str = "│";
@@ -832,6 +843,13 @@ pub struct LineModeConfig {
     pub shell_hint: bool,
     pub show_partial_rx: bool,
     pub entry_spacing: usize,
+    /// The comments drawn under their lines (MAX-297); hidden, they are kept
+    pub show_comments: bool,
+    /// A row above, between and below a line's comments, with their bar and background, so
+    /// they stand apart from the lines (MAX-297)
+    pub comment_padding: bool,
+    /// Where a comment's bar goes: before its text, or in the history's left border (MAX-297)
+    pub comment_bar: CommentBar,
     pub prefix_place: PrefixPlace,
     pub inset_prefix: InsetPrefix,
     pub unfocused_cursor_glyph: String,
@@ -853,6 +871,9 @@ impl Default for LineModeConfig {
             shell_hint: true,
             show_partial_rx: true,
             entry_spacing: 0,
+            show_comments: true,
+            comment_padding: true,
+            comment_bar: CommentBar::default(),
             prefix_place: PrefixPlace::default(),
             inset_prefix: InsetPrefix::default(),
             unfocused_cursor_glyph: String::from("█"),

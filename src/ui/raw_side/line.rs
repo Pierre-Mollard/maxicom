@@ -75,7 +75,8 @@ pub fn render(
         let global_idx = start_idx + local_layout_idx;
 
         let visual_sub_count = entry_layout.sub_lines.len();
-        let entry_visual_end = current_visual_row + entry_layout.gap + visual_sub_count;
+        let comments_start = current_visual_row + entry_layout.gap + visual_sub_count;
+        let entry_visual_end = comments_start + entry_layout.comment_ids.len();
 
         if entry_visual_end <= visible_visual_start {
             current_visual_row = entry_visual_end;
@@ -281,6 +282,16 @@ pub fn render(
                 }
 
                 char_offset = sub_char_end;
+            }
+        }
+
+        // its comments' rows are blank in the panel (MAX-297)
+        for comment_row in comments_start..entry_visual_end {
+            if (visible_visual_start..visible_visual_end).contains(&comment_row) {
+                visible_raw_lines.push(Line::default());
+                if map_rows {
+                    raw_rows.push(None);
+                }
             }
         }
 

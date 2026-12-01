@@ -166,6 +166,7 @@ fn get_gives_the_settings() {
             "indent-wrap: timestamp",
             "prefix-place: border",
             "display-mode: pretty",
+            "show-comments: true",
             "size-mode: auto",
             "answer-queries: true",
             "byte-trace: true",
@@ -207,7 +208,8 @@ fn every_setting_is_reachable() {
             | SettingKey::AddLf
             | SettingKey::TxEol
             | SettingKey::Backspace
-            | SettingKey::Plot => {}
+            | SettingKey::Plot
+            | SettingKey::ShowComments => {}
         }
         assert_eq!(SettingKey::named(key.name()), Some(key));
         let line = format!("get {}", key.name());

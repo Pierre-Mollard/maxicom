@@ -96,7 +96,8 @@ Every screenshot below comes from the [user guide](https://pierre-mollard.github
 - An API for your scripts and AI agents, off by default: `maxicom cli` from
   the shell, a Python client, `maxicom mcp` for Claude Code, Codex CLI or
   OpenCode, a headless mode for benches. Your permissions decide what they may
-  do, and the screen shows when they act
+  do, and the screen shows when they act. Agents and you leave comments under
+  the lines they explain
 - minicom's keys and options: `maxicom -D /dev/ttyUSB0 -b 115200`, then
   `Ctrl-a z` for the help
 - Keys, colors, highlights and the status bar all configurable, per-device
@@ -169,6 +170,7 @@ Its pages, which GitHub also shows:
 - [Copy mode and mouse](docs/guide/copy-mode-and-mouse.md)
 - [Search](docs/guide/search.md)
 - [Marks](docs/guide/marks.md)
+- [Comments](docs/guide/comments.md)
 - [Raw side panel](docs/guide/raw-side-panel.md)
 - [Plots](docs/guide/plots.md)
 - [Triggers](docs/guide/triggers.md)

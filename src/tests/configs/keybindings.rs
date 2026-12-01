@@ -350,6 +350,7 @@ fn keymap_actions_are_the_action_commands() {
             "status",
             "get",
             "history",
+            "comment-list",
             "partial-line",
             "history-size",
             "screen",

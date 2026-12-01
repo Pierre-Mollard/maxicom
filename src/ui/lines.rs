@@ -25,13 +25,15 @@ use crate::{
         types::{FocusTarget, LogEntry, PromptMap, RowChars, ScrollbarMap, TextRow},
     },
     clock,
+    comments::{Changes, Comment},
     configs::{
         KeywordHighlight, LineDisplayMode, Mode, SettingsConfig, ThemeConfig, WrapMode,
-        settings::{BORDER_PARTIAL, BORDER_WRAP, PrefixWrapBehavior},
+        settings::{BORDER_PARTIAL, BORDER_WRAP, CommentBar, PrefixWrapBehavior},
     },
     glyphs::drawn_rows,
     ui::{
         PostRenderEffect,
+        comments::{COMMENT_BAR, COMMENT_BAR_IN_BORDER, CommentLook, line_comments_rows},
         common::{
             THUMB, apply_selection_to_spans, border_style_for, draw_scrollbar_marks, flash_style,
             ghost_over, highlight_spans, mark_style, prompt_view, render_search_bar,
@@ -238,6 +240,19 @@ pub fn render_monitor(
     // change, the key changes and every height goes back to "not counted". Taken here and given
     // back once the position is known
     let display_mode = app.settings().line_mode.display_mode;
+    // the comments' bar in the left border cell, when there is one (MAX-297)
+    let bar_in_border = app.settings().line_mode.comment_bar == CommentBar::Border
+        && app.show_borders()
+        && content_area.x > 0;
+    let comment_look = CommentLook {
+        width: content_width + usize::from(bar_in_border),
+        bar: if bar_in_border {
+            COMMENT_BAR_IN_BORDER
+        } else {
+            COMMENT_BAR
+        },
+        padding: app.settings().line_mode.comment_padding,
+    };
     let heights_key = {
         let mut hasher = DefaultHasher::new();
         content_width.hash(&mut hasher);
@@ -248,10 +263,49 @@ pub fn render_monitor(
         app.settings().line_gutter_width().hash(&mut hasher);
         std::mem::discriminant(&app.settings().line_mode.prefix_place).hash(&mut hasher);
         app.settings().line_mode.entry_spacing.hash(&mut hasher);
+        comment_look.hash(&mut hasher);
+        app.settings().line_mode.show_comments.hash(&mut hasher);
         hasher.finish()
     };
+    let comment_changes = app.comments.take_changes();
     let mut row_heights = app.line_mode.take_row_heights(heights_key);
     row_heights.resize(total_entries, 0);
+    // a line whose comments changed is counted again (MAX-297)
+    match comment_changes {
+        Changes::None => {}
+        Changes::Bytes(anchors) => {
+            let lines = anchors
+                .iter()
+                .map(|&anchor| app.line_mode.line_of_offset(anchor));
+            for line in lines.flatten() {
+                if let Some(height) = row_heights.get_mut(line) {
+                    *height = 0;
+                }
+            }
+        }
+        Changes::All => row_heights.iter_mut().for_each(|height| *height = 0),
+    }
+
+    // ---- The comments, each with the line it goes under (MAX-297) ----
+    //
+    // In the order of their bytes, so of their lines; a comment on a byte that has no line
+    // (dropped, cleared, not fed) isn't drawn. The partial RX line's are at `total_entries`.
+    // None while they're hidden
+    let shown = app.settings().line_mode.show_comments;
+    let comment_lines: Vec<(usize, &Comment)> = (app.comments.iter())
+        .filter(|_| shown)
+        .filter_map(|comment| Some((app.line_mode.line_of_offset(comment.anchor)?, comment)))
+        .collect();
+    let comments_of = |global_idx: usize| {
+        let from = comment_lines.partition_point(|&(line, _)| line < global_idx);
+        let to = comment_lines.partition_point(|&(line, _)| line <= global_idx);
+        &comment_lines[from..to]
+    };
+    // the comment rows of a line, after its text
+    let add_comment_rows = |layout: &mut PreparedLayout, global_idx: usize| {
+        let comments = comments_of(global_idx).iter().map(|&(_, comment)| comment);
+        layout.push_comment_rows(line_comments_rows(comments, comment_look, theme));
+    };
 
     // ---- Laying out one entry ----
     //
@@ -310,7 +364,9 @@ pub fn render_monitor(
             theme,
             &line_prefix_cached,
         );
-        prepare_view_layout(vec![line], app.settings(), theme, content_width)
+        let mut layout = prepare_view_layout(vec![line], app.settings(), theme, content_width);
+        add_comment_rows(&mut layout, global_idx);
+        layout
     };
 
     // ---- The window: only the entries this frame can show (#5a) ----
@@ -433,6 +489,8 @@ pub fn render_monitor(
             break;
         }
         let counted = match (wrap_mode, byte_digits) {
+            // its comments' rows are laid out with it
+            _ if !comments_of(idx).is_empty() => None,
             (WrapMode::Truncate, _) => Some(1),
             (WrapMode::Word, Some(digits)) if gutter_ends_with_space => byte_mode_rows(
                 app.line_mode.history()[idx].wire_bytes().len(),
@@ -482,12 +540,10 @@ pub fn render_monitor(
         }
         partial_spans.extend(content_spans);
         let partial_line = Line::from(partial_spans);
-        window.push_back(prepare_view_layout(
-            vec![partial_line],
-            app.settings(),
-            theme,
-            content_width,
-        ));
+        let mut layout =
+            prepare_view_layout(vec![partial_line], app.settings(), theme, content_width);
+        add_comment_rows(&mut layout, total_entries);
+        window.push_back(layout);
     }
 
     // One layout for the window: its row indexes start at 0 on `start_idx`'s first row, and
@@ -896,6 +952,15 @@ pub fn render_monitor(
     let partial_idx =
         (layout.line_layouts.len() > end_idx - start_idx).then_some(end_idx - start_idx);
     let marks = row_marks(&layout, partial_idx, paragraph_y_offset, content_height);
+    // the comment each row draws, for a click on it (MAX-297)
+    if app.settings().ui.mouse {
+        app.frame_map_mut().comment_rows = (marks.iter())
+            .map(|mark| match mark {
+                RowMark::Comment(id) => Some(*id),
+                _ => None,
+            })
+            .collect();
+    }
 
     let mut visible_rows = layout.visual_lines;
     let first_row = paragraph_y_offset.min(visible_rows.len());
@@ -903,11 +968,24 @@ pub fn render_monitor(
     visible_rows.truncate(last_row);
     visible_rows.drain(..first_row);
     let ui = &app.settings().ui;
-    let visible_rows = drawn_rows(visible_rows, ui.draw_zero_width, ui.draw_unsure_width);
+    let mut visible_rows = drawn_rows(visible_rows, ui.draw_zero_width, ui.draw_unsure_width);
+    // the comment rows aren't panned with the text: their bar stays on the left (MAX-297)
+    let unpanned: Vec<(u16, Line)> = (marks.iter().zip(content_area.rows()))
+        .zip(visible_rows.iter_mut())
+        .filter(|((mark, _), _)| matches!(mark, RowMark::Comment(_)))
+        .map(|((_, row), line)| (row.y, std::mem::take(line)))
+        .collect();
     let history_paragraph = Paragraph::new(visible_rows)
         .style(*theme.line_mode.history)
         .scroll((0, line_x_offset.min(u16::MAX as usize) as u16));
     frame.render_widget(history_paragraph, content_area);
+    // from the border's cell when the bar goes there
+    let comment_x = content_area.x - u16::from(bar_in_border);
+    let comment_width = content_area.width + u16::from(bar_in_border);
+    for (y, line) in &unpanned {
+        let buf = frame.buffer_mut();
+        buf.set_line(comment_x, *y, line, comment_width);
+    }
     draw_row_marks(
         app,
         frame.buffer_mut(),
@@ -1162,6 +1240,9 @@ enum RowMark {
     Line(usize),
     Wrap(usize),
     Partial,
+    /// A row of the comment `id`, after its line's text (MAX-297): drawn unpanned, no mark
+    /// on it
+    Comment(u64),
     Empty,
 }
 
@@ -1170,7 +1251,7 @@ impl RowMark {
     fn entry(self) -> Option<usize> {
         match self {
             Self::Line(local) | Self::Wrap(local) => Some(local),
-            Self::Partial | Self::Empty => None,
+            Self::Partial | Self::Comment(_) | Self::Empty => None,
         }
     }
 }
@@ -1192,9 +1273,15 @@ fn row_marks(
                 .line_layouts
                 .partition_point(|meta| meta.visual_row_start <= window_row)
                 - 1;
-            let first_text_row = layout.line_layouts[local].first_text_row();
+            let meta = &layout.line_layouts[local];
+            let first_text_row = meta.first_text_row();
             if window_row < first_text_row {
                 RowMark::Empty
+            } else if let Some(row) =
+                window_row.checked_sub(meta.visual_row_start + meta.text_rows())
+                && let Some(&id) = meta.comment_ids.get(row)
+            {
+                RowMark::Comment(id)
             } else if window_row > first_text_row {
                 RowMark::Wrap(local)
             } else if partial_idx == Some(local) {
@@ -1235,7 +1322,7 @@ fn draw_row_marks(
                         .set_symbol(BORDER_PARTIAL)
                         .set_style(*theme.line_mode.line_partial_prefix);
                 }
-                RowMark::Line(_) | RowMark::Empty => {}
+                RowMark::Line(_) | RowMark::Comment(_) | RowMark::Empty => {}
             }
         }
     }

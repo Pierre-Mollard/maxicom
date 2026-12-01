@@ -462,6 +462,7 @@ fn default_keymap_per_context() {
             "Up => CopyMode(MoveUp)",
             "V => CopyMode(SelectLine)",
             "Y => CopyMode(YankRaw)",
+            "Z => App(FoldComments(All, Toggle))",
             "h => CopyMode(MoveLeft)",
             "j => CopyMode(MoveDown)",
             "k => CopyMode(MoveUp)",
@@ -469,7 +470,8 @@ fn default_keymap_per_context() {
             "n => Search(Repeat(false))",
             "q => CopyMode(Exit)",
             "v => CopyMode(Select)",
-            "y => CopyMode(Yank)"
+            "y => CopyMode(Yank)",
+            "z => App(FoldComments(CursorLine, Toggle))"
         ]
     );
     app.update(Action::CopyMode(CopyModeAction::Exit));

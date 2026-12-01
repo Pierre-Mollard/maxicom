@@ -3,6 +3,7 @@ use crate::{
     app::{App, search::SearchDirection},
     capture::ScreenshotFormat,
     commands::Invocation,
+    comments::{Fold, FoldTarget},
     configs::{
         AppConfig, KeyBindingAction, KeyBindingCopyAction, KeyBindingLineAction,
         KeyBindingSearchAction, KeyBindingTerminalAction, keybindings::KeyBindingDialogAction,
@@ -269,6 +270,13 @@ impl KeyBindingCopyAction {
             Self::SearchWord => Action::Search(SearchModeAction::Word(SearchDirection::Forward)),
             Self::SearchWordBackward => {
                 Action::Search(SearchModeAction::Word(SearchDirection::Backward))
+            }
+            Self::ToggleComments => Action::App(AppAction::FoldComments(
+                FoldTarget::CursorLine,
+                Fold::Toggle,
+            )),
+            Self::ToggleAllComments => {
+                Action::App(AppAction::FoldComments(FoldTarget::All, Fold::Toggle))
             }
         }
     }

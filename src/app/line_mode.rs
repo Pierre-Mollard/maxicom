@@ -1,6 +1,7 @@
 use jiff::Timestamp;
 use std::{
     collections::VecDeque,
+    ops::Range,
     time::{Duration, Instant},
 };
 use tui_input::Input;
@@ -47,6 +48,17 @@ pub struct LineMode {
     max_send_lines: usize,
     /// Current line being received from device output
     partial_line: RxLineSplitter,
+    /// The RX offset past the last byte fed (MAX-297)
+    rx_end: u64,
+    /// The RX offset past the last received line pushed: the partial line's bytes start there
+    /// (MAX-297)
+    committed_end: u64,
+    /// The RX offset past the last line dropped from the top or cleared: an older byte has no
+    /// line any more (MAX-297)
+    dropped_end: u64,
+    /// The RX ranges not fed, in order: received while line mode wasn't fed (`ActiveOnly`
+    /// buffering in terminal mode), no line holds them (MAX-297)
+    rx_gaps: VecDeque<Range<u64>>,
     /// Current line being typed by user as futur device input
     user_input: Input,
     /// Columns of the TX input scrolled out on the left, kept from frame to frame by the
@@ -124,6 +136,10 @@ impl LineMode {
             max_lines: max_history_lines,
             max_send_lines,
             partial_line: RxLineSplitter::default(),
+            rx_end: 0,
+            committed_end: 0,
+            dropped_end: 0,
+            rx_gaps: VecDeque::new(),
             user_input: Input::default(),
             prompt_scroll: 0,
             vi_state_prompt: ViState::default(),
@@ -159,37 +175,99 @@ impl LineMode {
         &self.user_input
     }
 
-    /// The received bytes cut into lines, a lone CR ending one with `add_lf` (MAX-181)
-    pub fn feed_rx(&mut self, add_lf: bool, encoding: TextEncoding, bytes: &[u8]) {
-        self.feed_rx_at(add_lf, encoding, bytes, Some(Timestamp::now()));
+    /// The received bytes cut into lines, a lone CR ending one with `add_lf` (MAX-181).
+    /// `offset` is the first byte's in the RX stream (`RxStream::push`, MAX-297)
+    pub fn feed_rx(&mut self, add_lf: bool, encoding: TextEncoding, offset: u64, bytes: &[u8]) {
+        self.feed_rx_at(
+            add_lf,
+            encoding,
+            bytes,
+            Some(Timestamp::now()),
+            Some(offset),
+        );
     }
 
-    /// `feed_rx` for bytes received at `time`, none when it isn't known (MAX-175)
+    /// `feed_rx` for bytes received at `time`, none when it isn't known (MAX-175), from
+    /// `offset` in the RX stream, none for bytes not in it (a restore): their lines hold no
+    /// offset
     fn feed_rx_at(
         &mut self,
         add_lf: bool,
         encoding: TextEncoding,
         bytes: &[u8],
         time: Option<Timestamp>,
+        offset: Option<u64>,
     ) {
-        for &b in bytes {
+        if let Some(offset) = offset.filter(|&offset| offset > self.rx_end) {
+            self.rx_gaps.push_back(self.rx_end..offset);
+        }
+        for (idx, &b) in bytes.iter().enumerate() {
+            // this byte's offset, the last line's end for bytes not in the stream
+            let at = offset.map_or(self.committed_end, |offset| offset + idx as u64);
             if self.partial_line.ends_at_cr(b, add_lf) {
-                self.commit_partial_line(encoding);
+                // the line ended at the CR, before this byte
+                self.commit_partial_line(encoding, at);
             }
             if self.partial_line.push_at(b, time) {
-                self.commit_partial_line(encoding);
+                let end = offset.map_or(self.committed_end, |_| at + 1);
+                self.commit_partial_line(encoding, end);
             }
+        }
+        if let Some(offset) = offset {
+            self.rx_end = offset + bytes.len() as u64;
         }
 
         self.rebase_line_refs();
     }
 
-    fn commit_partial_line(&mut self, encoding: TextEncoding) {
+    /// Pushes the partial line as a received line ending at RX offset `end`
+    fn commit_partial_line(&mut self, encoding: TextEncoding, end: u64) {
         let line = encoding.decode(self.partial_line.line());
         let timestamp = self.partial_line.timestamp();
         let entry = LogEntry::received(line, self.partial_line.line(), timestamp);
         self.partial_line.clear();
+        self.committed_end = end;
         self.push_entry(entry);
+    }
+
+    /// The RX offset past the last byte fed (MAX-297)
+    #[inline]
+    #[cfg(test)]
+    pub fn rx_end(&self) -> u64 {
+        self.rx_end
+    }
+
+    /// The line holding the received byte at RX `offset` (MAX-297): an index in the history,
+    /// `history().len()` for the partial line. None for a byte not received yet, or whose line
+    /// was dropped or cleared. A line not received holds no byte, so it is never the answer
+    pub fn line_of_offset(&self, offset: u64) -> Option<usize> {
+        let in_gap = || self.rx_gaps.iter().any(|gap| gap.contains(&offset));
+        if offset < self.dropped_end || offset >= self.rx_end || in_gap() {
+            return None;
+        }
+        Some(
+            self.local_history
+                .partition_point(|entry| entry.rx_end <= offset),
+        )
+    }
+
+    /// The RX offset of line `line`'s last byte, by its number (`first_line`, MAX-290), the
+    /// partial line's at the number it gets once ended (MAX-297): where a comment on that line
+    /// goes. None for a line not kept, not started, or holding no byte (sent, restored)
+    pub fn last_rx_byte(&self, line: u64) -> Option<u64> {
+        let idx = usize::try_from(line.checked_sub(self.first_line())?).ok()?;
+        let history = &self.local_history;
+        let (start, end) = match history.get(idx) {
+            Some(entry) => {
+                let before = idx.checked_sub(1).map(|before| history[before].rx_end);
+                (before.unwrap_or(self.dropped_end), entry.rx_end)
+            }
+            None if idx == history.len() && !self.partial_line.line().is_empty() => {
+                (self.committed_end, self.rx_end)
+            }
+            None => return None,
+        };
+        (end > start).then(|| end - 1)
     }
 
     pub fn push_history(&mut self, line: String) {
@@ -211,13 +289,13 @@ impl LineMode {
 
     /// A piece of `restore_rx`, for a session fed across loop turns (MAX-272)
     pub fn feed_restored_rx(&mut self, add_lf: bool, encoding: TextEncoding, chunk: &TimedChunk) {
-        self.feed_rx_at(add_lf, encoding, chunk.bytes, chunk.time);
+        self.feed_rx_at(add_lf, encoding, chunk.bytes, chunk.time, None);
     }
 
     /// The end of `restore_rx`: its last line, even not ended
     pub fn end_restored_rx(&mut self, encoding: TextEncoding) {
         if !self.partial_line.line().is_empty() {
-            self.commit_partial_line(encoding);
+            self.commit_partial_line(encoding, self.committed_end);
             self.rebase_line_refs();
         }
     }
@@ -231,7 +309,8 @@ impl LineMode {
     }
 
     /// Push without rebasing line indexes, the caller rebases once for a whole batch
-    fn push_entry(&mut self, entry: LogEntry) {
+    fn push_entry(&mut self, mut entry: LogEntry) {
+        entry.rx_end = self.committed_end;
         self.local_history.push_back(entry);
         self.row_heights.push_back(0);
 
@@ -249,10 +328,20 @@ impl LineMode {
         }
         self.scroller.on_rx_received();
         while self.local_history.len() > self.max_lines {
-            self.local_history.pop_front();
+            if let Some(dropped) = self.local_history.pop_front() {
+                self.drop_rx_until(dropped.rx_end);
+            }
             self.row_heights.pop_front();
             self.evicted_lines += 1;
             self.dropped_lines += 1;
+        }
+    }
+
+    /// The bytes before RX offset `end` have no line any more, nor their gaps
+    fn drop_rx_until(&mut self, end: u64) {
+        self.dropped_end = end;
+        while self.rx_gaps.front().is_some_and(|gap| gap.end <= end) {
+            self.rx_gaps.pop_front();
         }
     }
 
@@ -276,6 +365,7 @@ impl LineMode {
 
     pub fn clear_history(&mut self) {
         self.cleared_lines += self.local_history.len();
+        self.drop_rx_until(self.committed_end);
         self.local_history.clear();
         self.row_heights.clear();
         self.view_floor = None;
@@ -994,7 +1084,11 @@ impl LineMode {
         let shown = settings.line_mode.show_partial_rx && !bytes.trim_ascii_end().is_empty();
         shown.then(|| {
             let text = settings.encoding.decode(bytes);
-            LogEntry::received(text, bytes, self.partial_line.timestamp())
+            let entry = LogEntry::received(text, bytes, self.partial_line.timestamp());
+            LogEntry {
+                rx_end: self.rx_end,
+                ..entry
+            }
         })
     }
 

@@ -9,6 +9,11 @@ fn line_mode(max_lines: usize) -> LineMode {
     LineMode::new(max_lines, 1000)
 }
 
+/// Feeds `bytes` right after the bytes fed before, as the RX stream numbers them
+fn feed(lm: &mut LineMode, add_lf: bool, encoding: TextEncoding, bytes: &[u8]) {
+    lm.feed_rx(add_lf, encoding, lm.rx_end(), bytes);
+}
+
 fn texts(lm: &LineMode) -> Vec<&str> {
     lm.history().iter().map(|e| e.text.as_str()).collect()
 }
@@ -18,7 +23,7 @@ fn texts(lm: &LineMode) -> Vec<&str> {
 #[test]
 fn crlf_line_is_committed_with_its_eol() {
     let mut lm = line_mode(10);
-    lm.feed_rx(false, TextEncoding::Utf8, b"abc\r\ndef\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"abc\r\ndef\n");
     assert_eq!(texts(&lm), ["abc\r\n", "def\n"]);
     assert!(lm.partial_rx().is_empty());
 }
@@ -28,9 +33,9 @@ fn crlf_line_is_committed_with_its_eol() {
 #[test]
 fn line_split_across_chunks() {
     let mut lm = line_mode(10);
-    lm.feed_rx(false, TextEncoding::Utf8, b"ab");
+    feed(&mut lm, false, TextEncoding::Utf8, b"ab");
     assert_eq!(lm.partial_rx(), b"ab");
-    lm.feed_rx(false, TextEncoding::Utf8, b"c\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"c\n");
     assert_eq!(texts(&lm), ["abc\n"]);
 }
 
@@ -39,7 +44,12 @@ fn line_split_across_chunks() {
 #[test]
 fn lone_cr_overwrites_line_in_auto_mode() {
     let mut lm = line_mode(10);
-    lm.feed_rx(false, TextEncoding::Utf8, b"progress 10%\rprogress 20%\n");
+    feed(
+        &mut lm,
+        false,
+        TextEncoding::Utf8,
+        b"progress 10%\rprogress 20%\n",
+    );
     assert_eq!(texts(&lm), ["progress 20%\n"]);
 }
 
@@ -49,10 +59,10 @@ fn lone_cr_overwrites_line_in_auto_mode() {
 #[test]
 fn add_lf_ends_a_line_at_a_lone_cr() {
     let mut lm = line_mode(10);
-    lm.feed_rx(true, TextEncoding::Utf8, b"a\rb\n");
+    feed(&mut lm, true, TextEncoding::Utf8, b"a\rb\n");
     assert_eq!(texts(&lm), ["a\r", "b\n"]);
-    lm.feed_rx(true, TextEncoding::Utf8, b"c\r");
-    lm.feed_rx(true, TextEncoding::Utf8, b"\nd\n");
+    feed(&mut lm, true, TextEncoding::Utf8, b"c\r");
+    feed(&mut lm, true, TextEncoding::Utf8, b"\nd\n");
     assert_eq!(texts(&lm), ["a\r", "b\n", "c\r\n", "d\n"]);
 }
 
@@ -61,7 +71,7 @@ fn add_lf_ends_a_line_at_a_lone_cr() {
 #[test]
 fn history_is_capped() {
     let mut lm = line_mode(2);
-    lm.feed_rx(false, TextEncoding::Utf8, b"1\n2\n3\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"1\n2\n3\n");
     assert_eq!(texts(&lm), ["2\n", "3\n"]);
 }
 
@@ -70,7 +80,7 @@ fn history_is_capped() {
 #[test]
 fn search_matches_follow_their_line_when_history_is_full() {
     let mut lm = line_mode(2);
-    lm.feed_rx(false, TextEncoding::Utf8, b"a\ntarget\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"a\ntarget\n");
     *lm.search_mut() = SearchState {
         active: true,
         query: Input::from("target"),
@@ -79,12 +89,12 @@ fn search_matches_follow_their_line_when_history_is_full() {
     lm.update_search_matches((LineDisplayMode::Pretty, RawSideView::Hex));
     assert_eq!(lm.search().matches[0].line_idx, 1);
 
-    lm.feed_rx(false, TextEncoding::Utf8, b"other\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"other\n");
     let idx = lm.search().matches[0].line_idx;
     assert_eq!(lm.history()[idx].text, "target\n");
 
     // once its line is dropped too, the match is gone
-    lm.feed_rx(false, TextEncoding::Utf8, b"more\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"more\n");
     assert!(lm.search().matches.is_empty());
 }
 
@@ -93,9 +103,9 @@ fn search_matches_follow_their_line_when_history_is_full() {
 #[test]
 fn copy_cursor_follows_its_line_when_history_is_full() {
     let mut lm = line_mode(3);
-    lm.feed_rx(false, TextEncoding::Utf8, b"a\nb\nc\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"a\nb\nc\n");
     lm.copy_state.enter_at(1, 0);
-    lm.feed_rx(false, TextEncoding::Utf8, b"d\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"d\n");
     assert_eq!(lm.history()[lm.copy_state().cursor.line_idx].text, "b\n");
 }
 
@@ -107,17 +117,17 @@ fn copy_cursor_follows_its_line_when_history_is_full() {
 fn marks_follow_their_lines_and_go_with_them() {
     let mut lm = line_mode(3);
     assert_eq!(lm.add_mark('a'), None);
-    lm.feed_rx(false, TextEncoding::Utf8, b"a\nb\nc\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"a\nb\nc\n");
     assert_eq!(lm.add_mark('a'), Some(2));
     assert_eq!(lm.add_mark('A'), None);
     lm.copy_state.enter_at(1, 3);
     assert_eq!(lm.add_mark('b'), Some(1));
     lm.copy_state.active = false;
 
-    lm.feed_rx(false, TextEncoding::Utf8, b"d\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"d\n");
     assert_eq!(lm.history()[lm.marks().get('a').unwrap()].text, "c\n");
     assert_eq!(lm.history()[lm.marks().get('b').unwrap()].text, "b\n");
-    lm.feed_rx(false, TextEncoding::Utf8, b"e\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"e\n");
     assert_eq!(lm.marks().sorted(), [('a', 0)]);
 
     assert_eq!(lm.remove_mark('a'), Some(0));
@@ -133,12 +143,12 @@ fn marks_follow_their_lines_and_go_with_them() {
 #[test]
 fn lines_keep_their_absolute_number() {
     let mut lm = line_mode(3);
-    lm.feed_rx(false, TextEncoding::Utf8, b"l0\nl1\nl2\nl3\nl4\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"l0\nl1\nl2\nl3\nl4\n");
     assert_eq!(texts(&lm), ["l2\n", "l3\n", "l4\n"]);
     assert_eq!(lm.first_line(), 2);
 
     lm.clear_history();
-    lm.feed_rx(false, TextEncoding::Utf8, b"l5\nl6\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"l5\nl6\n");
     assert_eq!(texts(&lm), ["l5\n", "l6\n"]);
     assert_eq!(lm.first_line(), 5);
     assert_eq!(lm.dropped_lines(), 2);
@@ -187,7 +197,7 @@ fn send_history_size_zero_keeps_nothing() {
 #[test]
 fn push_history_rebases_line_refs() {
     let mut lm = line_mode(2);
-    lm.feed_rx(false, TextEncoding::Utf8, b"a\ntarget\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"a\ntarget\n");
     lm.copy_state.enter_at(1, 0);
     lm.push_history("echo".to_string());
     assert_eq!(lm.copy_state().cursor.line_idx, 0);
@@ -198,7 +208,7 @@ fn push_history_rebases_line_refs() {
 #[test]
 fn latin1_line_keeps_wire_bytes() {
     let mut lm = line_mode(10);
-    lm.feed_rx(false, TextEncoding::Latin1, &[0xE9, b'\n']);
+    feed(&mut lm, false, TextEncoding::Latin1, &[0xE9, b'\n']);
     assert_eq!(lm.history()[0].text, "é\n");
     assert_eq!(lm.history()[0].wire_bytes(), [0xE9, b'\n']);
 }
@@ -228,7 +238,7 @@ fn received(encoding: TextEncoding, wire: &[u8]) -> LineMode {
     let mut lm = line_mode(10);
     let mut line = wire.to_vec();
     line.push(b'\n');
-    lm.feed_rx(false, encoding, &line);
+    feed(&mut lm, false, encoding, &line);
     lm
 }
 
@@ -306,7 +316,7 @@ fn raw_search_sees_received_bytes() {
 #[test]
 fn query_cursor_keys_keep_the_current_match() {
     let mut lm = line_mode(10);
-    lm.feed_rx(false, TextEncoding::Utf8, b"hit a\nhit b\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"hit a\nhit b\n");
     lm.search_state.active = true;
     lm.search_state.query = tui_input::Input::new("hit".to_string());
     lm.update_search_matches((LineDisplayMode::Pretty, RawSideView::Hex));
@@ -335,7 +345,7 @@ fn query_cursor_keys_keep_the_current_match() {
 fn search_confirm_enters_copy_mode_on_the_match() {
     let mut lm = line_mode(10);
     let settings = SettingsConfig::default();
-    lm.feed_rx(false, TextEncoding::Utf8, b"x\nhit one\nthe hit\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"x\nhit one\nthe hit\n");
     lm.handle_search_action(SearchModeAction::Query("hit".to_string()), &settings);
     assert_eq!(lm.search_state.current_match_position(), Some((1, 0)));
 
@@ -367,7 +377,7 @@ fn search_confirm_enters_copy_mode_on_the_match() {
 fn search_confirm_without_match() {
     let mut lm = line_mode(10);
     let settings = SettingsConfig::default();
-    lm.feed_rx(false, TextEncoding::Utf8, b"a\nb\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"a\nb\n");
     lm.handle_search_action(SearchModeAction::Query("zzz".to_string()), &settings);
     lm.handle_search_action(SearchModeAction::Confirm, &settings);
     assert!(lm.copy_state.active);
@@ -390,7 +400,7 @@ fn search_confirm_without_match() {
 fn search_cancel_leaves_copy_mode_as_it_was() {
     let mut lm = line_mode(10);
     let settings = SettingsConfig::default();
-    lm.feed_rx(false, TextEncoding::Utf8, b"hit\nb\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"hit\nb\n");
     lm.copy_state.enter_at(1, 0);
     lm.copy_state.selection_anchor = Some(lm.copy_state.cursor);
 
@@ -410,7 +420,7 @@ fn search_cancel_leaves_copy_mode_as_it_was() {
 fn search_backward_starts_on_the_newest_match() {
     let mut lm = line_mode(10);
     let settings = SettingsConfig::default();
-    lm.feed_rx(false, TextEncoding::Utf8, b"hit\nb\nhit\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"hit\nb\nhit\n");
     lm.handle_search_action(
         SearchModeAction::Start(SearchDirection::Backward),
         &settings,
@@ -432,7 +442,7 @@ fn search_backward_starts_on_the_newest_match() {
 fn search_from_copy_mode_moves_the_cursor() {
     let mut lm = line_mode(10);
     let settings = SettingsConfig::default();
-    lm.feed_rx(false, TextEncoding::Utf8, b"hit\nb\nc hit\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"hit\nb\nc hit\n");
     lm.copy_state.enter_at(1, 0);
     lm.copy_state.selection_anchor = Some(lm.copy_state.cursor);
     let cursor = |lm: &LineMode| (lm.copy_state.cursor.line_idx, lm.copy_state.cursor.char_idx);
@@ -465,7 +475,7 @@ fn search_from_copy_mode_moves_the_cursor() {
 fn n_and_n_reverse_in_copy_mode() {
     let mut lm = line_mode(10);
     let settings = SettingsConfig::default();
-    lm.feed_rx(false, TextEncoding::Utf8, b"hit\nb\nhit\nhit\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"hit\nb\nhit\nhit\n");
     let cursor = |lm: &LineMode| (lm.copy_state.cursor.line_idx, lm.copy_state.cursor.char_idx);
     lm.handle_search_action(SearchModeAction::Query("hit".to_string()), &settings);
     lm.handle_search_action(SearchModeAction::Confirm, &settings);
@@ -501,7 +511,7 @@ fn n_and_n_reverse_in_copy_mode() {
 fn search_reopens_empty_with_the_last_query() {
     let mut lm = line_mode(10);
     let settings = SettingsConfig::default();
-    lm.feed_rx(false, TextEncoding::Utf8, b"hit\nb\nhit\nhit\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"hit\nb\nhit\nhit\n");
     lm.copy_state.enter_at(0, 0);
     let cursor = |lm: &LineMode| lm.copy_state.cursor.line_idx;
     let open = |lm: &mut LineMode| {
@@ -533,7 +543,7 @@ fn search_reopens_empty_with_the_last_query() {
 /// Copy mode with "first" ended and "prompt> ab" still arriving
 fn copy_on_partial(settings: &SettingsConfig) -> LineMode {
     let mut lm = line_mode(10);
-    lm.feed_rx(false, TextEncoding::Utf8, b"first\nprompt> ab");
+    feed(&mut lm, false, TextEncoding::Utf8, b"first\nprompt> ab");
     lm.handle_copy_action(CopyModeAction::Enter, settings);
     lm
 }
@@ -592,7 +602,7 @@ fn hidden_partial_line_is_not_reachable() {
 
     let settings = SettingsConfig::default();
     let mut lm = line_mode(10);
-    lm.feed_rx(false, TextEncoding::Utf8, b"first\n  ");
+    feed(&mut lm, false, TextEncoding::Utf8, b"first\n  ");
     lm.handle_copy_action(CopyModeAction::Enter, &settings);
     lm.handle_copy_action(CopyModeAction::MoveDown, &settings);
     assert_eq!(lm.copy_state.cursor.line_idx, 0);
@@ -607,8 +617,8 @@ fn selection_on_partial_line_survives_its_line_end() {
     let mut lm = copy_on_partial(&settings);
     lm.handle_copy_action(CopyModeAction::MoveDown, &settings);
     lm.handle_copy_action(CopyModeAction::Select, &settings);
-    lm.feed_rx(false, TextEncoding::Utf8, b"cd");
-    lm.feed_rx(false, TextEncoding::Utf8, b"ef\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"cd");
+    feed(&mut lm, false, TextEncoding::Utf8, b"ef\n");
     assert_eq!(texts(&lm), ["first\n", "prompt> abcdef\n"]);
     assert_eq!(lm.copy_state.cursor.line_idx, 1);
     lm.handle_copy_action(CopyModeAction::EndOfLine, &settings);
@@ -623,12 +633,12 @@ fn selection_on_partial_line_survives_its_line_end() {
 fn partial_line_restarted_under_the_selection() {
     let settings = SettingsConfig::default();
     let mut lm = line_mode(10);
-    lm.feed_rx(false, TextEncoding::Utf8, b"first\nprogress 10%");
+    feed(&mut lm, false, TextEncoding::Utf8, b"first\nprogress 10%");
     lm.handle_copy_action(CopyModeAction::Enter, &settings);
     lm.handle_copy_action(CopyModeAction::MoveDown, &settings);
     lm.handle_copy_action(CopyModeAction::Select, &settings);
     lm.handle_copy_action(CopyModeAction::EndOfLine, &settings);
-    lm.feed_rx(false, TextEncoding::Utf8, b"\r2%");
+    feed(&mut lm, false, TextEncoding::Utf8, b"\r2%");
     assert_eq!(lm.partial_rx(), b"2%");
     let yanked = lm.handle_copy_action(CopyModeAction::Yank, &settings);
     assert_eq!(yanked.as_deref(), Some("2%"));
@@ -641,16 +651,168 @@ fn partial_line_restarted_under_the_selection() {
 fn selection_on_partial_line_follows_an_eviction() {
     let settings = SettingsConfig::default();
     let mut lm = line_mode(2);
-    lm.feed_rx(false, TextEncoding::Utf8, b"one\ntwo\nab");
+    feed(&mut lm, false, TextEncoding::Utf8, b"one\ntwo\nab");
     lm.handle_copy_action(CopyModeAction::Enter, &settings);
     lm.handle_copy_action(CopyModeAction::JumpToBottom, &settings);
     assert_eq!(lm.copy_state.cursor.line_idx, 2);
     lm.handle_copy_action(CopyModeAction::StartOfLine, &settings);
     lm.handle_copy_action(CopyModeAction::Select, &settings);
-    lm.feed_rx(false, TextEncoding::Utf8, b"c\n");
+    feed(&mut lm, false, TextEncoding::Utf8, b"c\n");
     assert_eq!(texts(&lm), ["two\n", "abc\n"]);
     assert_eq!(lm.copy_state.cursor.line_idx, 1);
     lm.handle_copy_action(CopyModeAction::EndOfLine, &settings);
     let yanked = lm.handle_copy_action(CopyModeAction::Yank, &settings);
     assert_eq!(yanked.as_deref(), Some("abc"));
+}
+
+/// The RX offset past each line's last byte, and the line of each offset
+fn ends(lm: &LineMode) -> Vec<u64> {
+    lm.history().iter().map(|entry| entry.rx_end).collect()
+}
+
+fn lines_of(lm: &LineMode, offsets: std::ops::Range<u64>) -> Vec<Option<usize>> {
+    offsets.map(|offset| lm.line_of_offset(offset)).collect()
+}
+
+/// MAX-297: a line ends past its last byte, the end of line included, whatever the chunks;
+/// each received byte finds its line, one not received yet none.
+/// How: "ab" then "c\nde\n" fed in two chunks.
+#[test]
+fn lines_end_at_their_rx_offset() {
+    let mut lm = line_mode(10);
+    feed(&mut lm, false, TextEncoding::Utf8, b"ab");
+    feed(&mut lm, false, TextEncoding::Utf8, b"c\nde\n");
+    assert_eq!(texts(&lm), ["abc\n", "de\n"]);
+    assert_eq!(ends(&lm), [4, 7]);
+    let (first, second) = (Some(0), Some(1));
+    assert_eq!(
+        lines_of(&lm, 0..8),
+        [first, first, first, first, second, second, second, None]
+    );
+}
+
+/// MAX-297: a line ended by a lone CR (add LF) ends after the CR, not after the byte that
+/// showed it was lone; a CR then LF across two chunks is one end of line.
+/// How: "a\rb\n" with add LF, then "c\r" and "\nd\n".
+#[test]
+fn lone_cr_line_ends_after_its_cr() {
+    let mut lm = line_mode(10);
+    feed(&mut lm, true, TextEncoding::Utf8, b"a\rb\n");
+    feed(&mut lm, true, TextEncoding::Utf8, b"c\r");
+    feed(&mut lm, true, TextEncoding::Utf8, b"\nd\n");
+    assert_eq!(texts(&lm), ["a\r", "b\n", "c\r\n", "d\n"]);
+    assert_eq!(ends(&lm), [2, 4, 7, 9]);
+    assert_eq!(lm.line_of_offset(1), Some(0), "the CR");
+    assert_eq!(lm.line_of_offset(2), Some(1), "the byte after it");
+}
+
+/// MAX-297: the partial line holds the bytes past the last line, at the index it keeps once
+/// ended.
+/// How: "x\nprom" fed, then "pt\n".
+#[test]
+fn partial_line_holds_the_bytes_past_the_last_line() {
+    let mut lm = line_mode(10);
+    feed(&mut lm, false, TextEncoding::Utf8, b"x\nprom");
+    assert_eq!(lm.history().len(), 1);
+    assert_eq!(
+        lines_of(&lm, 2..7),
+        [Some(1), Some(1), Some(1), Some(1), None]
+    );
+    feed(&mut lm, false, TextEncoding::Utf8, b"pt\n");
+    assert_eq!(ends(&lm), [2, 9]);
+    assert_eq!(lm.line_of_offset(2), Some(1));
+}
+
+/// MAX-297: a line sent while the prompt is still partial holds no byte: it takes the end of
+/// the line before, and the prompt's bytes find the prompt's line, after it.
+/// How: "a\nprompt> " fed, "ls" sent, the echo "ls\nout\n" fed.
+#[test]
+fn sent_line_holds_no_rx_byte() {
+    let mut lm = line_mode(10);
+    feed(&mut lm, false, TextEncoding::Utf8, b"a\nprompt> ");
+    lm.push_history("ls".to_string());
+    feed(&mut lm, false, TextEncoding::Utf8, b"ls\nout\n");
+    assert_eq!(texts(&lm), ["a\n", "ls", "prompt> ls\n", "out\n"]);
+    assert_eq!(ends(&lm), [2, 2, 13, 17]);
+    let found = lines_of(&lm, 0..17);
+    assert!(!found.contains(&Some(1)), "the sent line: {found:?}");
+    assert_eq!(found[2], Some(2));
+    assert_eq!(found[13], Some(3));
+}
+
+/// MAX-297: the bytes of a line dropped by the cap, or cleared, have no line any more; the
+/// partial line after a clear still has its bytes.
+/// How: history of 2 fed 3 lines, then a partial line, cleared, then a line more.
+#[test]
+fn dropped_and_cleared_lines_hold_no_offset() {
+    let mut lm = line_mode(2);
+    feed(&mut lm, false, TextEncoding::Utf8, b"a\nb\nc\nd");
+    assert_eq!(texts(&lm), ["b\n", "c\n"]);
+    assert_eq!(
+        lines_of(&lm, 0..7),
+        [None, None, Some(0), Some(0), Some(1), Some(1), Some(2)]
+    );
+    lm.clear_history();
+    assert_eq!(
+        lines_of(&lm, 0..7),
+        [None; 6].into_iter().chain([Some(0)]).collect::<Vec<_>>()
+    );
+    feed(&mut lm, false, TextEncoding::Utf8, b"\n");
+    assert_eq!(texts(&lm), ["d\n"]);
+    assert_eq!(ends(&lm), [8]);
+    assert_eq!(lm.line_of_offset(6), Some(0));
+}
+
+/// MAX-297: restored lines aren't in the RX stream: they hold no offset, the live lines after
+/// them count from the stream's start.
+/// How: two restored chunks (the last line not ended), then "live\n".
+#[test]
+fn restored_lines_hold_no_offset() {
+    let mut lm = line_mode(10);
+    let chunks = [
+        TimedChunk {
+            bytes: b"old one\nold",
+            time: None,
+        },
+        TimedChunk {
+            bytes: b" two",
+            time: None,
+        },
+    ];
+    lm.restore_rx(false, TextEncoding::Utf8, &chunks);
+    feed(&mut lm, false, TextEncoding::Utf8, b"live\n");
+    assert_eq!(texts(&lm), ["old one\n", "old two", "live\n"]);
+    assert_eq!(ends(&lm), [0, 0, 5]);
+    assert_eq!(
+        lines_of(&lm, 0..6),
+        [Some(2); 5].into_iter().chain([None]).collect::<Vec<_>>()
+    );
+}
+
+/// MAX-297: bytes line mode wasn't fed (another mode active alone) have no line, not the
+/// next one fed; they go with the lines cleared before them.
+/// How: "a\n" at 0, 5 bytes never fed, "b\n" at 7; then a clear.
+#[test]
+fn bytes_not_fed_hold_no_line() {
+    let mut lm = line_mode(10);
+    lm.feed_rx(false, TextEncoding::Utf8, 0, b"a\n");
+    lm.feed_rx(false, TextEncoding::Utf8, 7, b"b\n");
+    assert_eq!(ends(&lm), [2, 9]);
+    assert_eq!(
+        lines_of(&lm, 0..10),
+        [
+            Some(0),
+            Some(0),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(1),
+            Some(1),
+            None
+        ]
+    );
+    lm.clear_history();
+    assert!(lm.rx_gaps.is_empty());
 }

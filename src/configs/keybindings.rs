@@ -368,6 +368,8 @@ pub enum KeyBindingCopyAction {
     SearchPrev,
     SearchWord,
     SearchWordBackward,
+    ToggleComments,
+    ToggleAllComments,
 }
 
 impl KeyBindingCopyAction {
@@ -404,6 +406,8 @@ impl KeyBindingCopyAction {
             Self::SearchPrev => "Next match of the last search, the other way",
             Self::SearchWord => "Search the word under the cursor, forward",
             Self::SearchWordBackward => "Search the word under the cursor, backward",
+            Self::ToggleComments => "Collapse or expand the comments of the cursor's line",
+            Self::ToggleAllComments => "Collapse or expand all the comments",
         }
     }
 
@@ -449,6 +453,8 @@ impl std::str::FromStr for KeyBindingCopyAction {
             "search-prev" => Ok(Self::SearchPrev),
             "search-word" => Ok(Self::SearchWord),
             "search-word-backward" => Ok(Self::SearchWordBackward),
+            "toggle-comments" => Ok(Self::ToggleComments),
+            "toggle-all-comments" => Ok(Self::ToggleAllComments),
             other => Err(UnknownActionError(other.to_string())),
         }
     }
@@ -485,6 +491,8 @@ impl std::fmt::Display for KeyBindingCopyAction {
             Self::SearchPrev => "search-prev",
             Self::SearchWord => "search-word",
             Self::SearchWordBackward => "search-word-backward",
+            Self::ToggleComments => "toggle-comments",
+            Self::ToggleAllComments => "toggle-all-comments",
         };
         write!(f, "{s}")
     }
@@ -1396,6 +1404,8 @@ impl Default for KeyBindingsConfig {
             "n"         => KeyBindingCopyAction::SearchNext,
             "N"         => KeyBindingCopyAction::SearchPrev,
             "*"         => KeyBindingCopyAction::SearchWord,
+            "z"         => KeyBindingCopyAction::ToggleComments,
+            "Z"         => KeyBindingCopyAction::ToggleAllComments,
         };
 
         let dialog_actions = default_bindings! {

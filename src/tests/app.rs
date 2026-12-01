@@ -3754,6 +3754,16 @@ fn every_command_shows_what_it_did() {
             "info [setting:encoding] Rx Text Encoding is Latin1",
         ),
         ("notify info hi", "info hi"),
+        (
+            "comment hi",
+            "error comment: nothing received to comment on",
+        ),
+        (
+            "comment-at 0 hi",
+            "error comment-at: line 0 holds no byte received (sent, restored or not started)",
+        ),
+        ("comments collapse", "info [comments] No comment"),
+        ("comment-list", "popup Query"),
         ("status", "popup Query"),
         ("commands", "popup Query"),
         ("get", "popup Query"),
@@ -3815,4 +3825,365 @@ fn every_command_shows_what_it_did() {
         assert_eq!(&shown_after(&mut app, line), expected, "{line}");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MAX-297: line mode's lines end at the RX stream's offsets, the ones the API gives (`send`'s
+/// offset, MAX-300); what was received while terminal mode alone was fed has no line.
+/// How: a line in line mode, one in terminal mode alone, one back in line mode, each byte
+/// looked up by its stream offset.
+#[test]
+fn line_offsets_are_the_rx_stream_offsets() {
+    use crate::configs::settings::DualBufferMode;
+    let mut app = app();
+    app.settings.mode = Mode::Line;
+    app.settings.dual_mode_buffering = DualBufferMode::ActiveOnly;
+    app.feed_rx(b"boot\r\n");
+    app.settings.mode = Mode::Terminal;
+    app.feed_rx(b"skipped\r\n");
+    app.settings.mode = Mode::Line;
+    let back = app.rx_bytes.end();
+    app.feed_rx(b"back\r\n");
+
+    let line_mode = &app.line_mode;
+    let texts: Vec<_> = line_mode
+        .history()
+        .iter()
+        .map(|e| e.text.as_str())
+        .collect();
+    assert_eq!(texts, ["boot\r\n", "back\r\n"]);
+    assert_eq!(back, 15);
+    assert_eq!(line_mode.line_of_offset(0), Some(0));
+    assert_eq!(line_mode.line_of_offset(5), Some(0));
+    assert!((6..back).all(|offset| line_mode.line_of_offset(offset).is_none()));
+    assert_eq!(line_mode.line_of_offset(back), Some(1));
+    assert_eq!(line_mode.line_of_offset(app.rx_bytes.end() - 1), Some(1));
+    assert_eq!(line_mode.line_of_offset(app.rx_bytes.end()), None);
+}
+
+/// Runs a command line as the user, the toasts it showed given back (the ones before
+/// dismissed: a message shown again would only count one more)
+fn run_line(app: &mut App, line: &str) -> Vec<String> {
+    app.notifications.dismiss_all();
+    app.update(Action::App(AppAction::QueueCommands(
+        crate::commands::parse(line).unwrap(),
+    )));
+    while let Some((caller, action)) = app.next_command_action(Instant::now()) {
+        app.update_for(&caller, action);
+    }
+    let toasts = app.notifications.active_toasts();
+    toasts.iter().map(|t| t.message.clone()).collect()
+}
+
+/// The comments as `(anchor, text)`
+fn comment_list(app: &App) -> Vec<(u64, &str)> {
+    (app.comments.iter())
+        .map(|c| (c.anchor, c.text.as_str()))
+        .collect()
+}
+
+/// MAX-297: `comment` goes under the last byte received, the partial line's while there is
+/// one, as the user's; its words joined, its `\n` a line break. Refused with nothing received
+/// or nothing to say.
+/// How: `comment` on a fresh app; "boot\r\nprompt> " fed, a two-line comment; the prompt
+/// ended, another; an empty one.
+#[test]
+fn comment_goes_under_the_last_byte() {
+    use crate::comments::CommentSource;
+    let mut app = app();
+    app.settings.mode = Mode::Line;
+    assert_eq!(
+        run_line(&mut app, "comment too early"),
+        ["comment: nothing received to comment on"]
+    );
+
+    app.feed_rx(b"boot\r\nprompt> ");
+    assert!(run_line(&mut app, r"comment memory tests:   PASS\nall 4 words").is_empty());
+    assert_eq!(
+        comment_list(&app),
+        [(13, "memory tests: PASS\nall 4 words")]
+    );
+    assert_eq!(
+        app.comments.iter().next().unwrap().source,
+        CommentSource::User
+    );
+    assert_eq!(
+        app.line_mode.line_of_offset(13),
+        Some(1),
+        "the partial line"
+    );
+
+    app.feed_rx(b"ok\r\n");
+    run_line(&mut app, r#"comment "after  ok""#);
+    assert_eq!(comment_list(&app)[1], (17, "after  ok"));
+    assert_eq!(
+        app.line_mode.line_of_offset(17),
+        Some(1),
+        "the line it ended as"
+    );
+
+    assert_eq!(
+        run_line(&mut app, r#"comment "\n""#),
+        ["comment: nothing to say"]
+    );
+    assert_eq!(app.comments.len(), 2);
+}
+
+/// MAX-297: `comment-at` goes under a line by its number (the getters'), the partial line's
+/// at the number it gets; refused for a line dropped, not there yet, sent, or with line mode
+/// not fed.
+/// How: a history of 2 fed "l0\nl1\nl2\n", comments on lines 1 and 2; refused on 0, 3 (no
+/// partial line), 9; a sent line; "pr" coming in, a comment on 3; terminal mode alone.
+#[test]
+fn comment_at_goes_under_a_line() {
+    use crate::configs::settings::DualBufferMode;
+    let mut app = app();
+    app.settings.mode = Mode::Line;
+    app.line_mode = LineMode::new(2, 10);
+    app.feed_rx(b"l0\nl1\nl2\n");
+    assert!(run_line(&mut app, "comment-at 1 on l1").is_empty());
+    run_line(&mut app, "comment-at 2 on l2");
+    assert_eq!(comment_list(&app), [(5, "on l1"), (8, "on l2")]);
+
+    for (line, said) in [
+        (
+            "comment-at 0 x",
+            "comment-at: line 0 isn't there: oldest 1, newest 3",
+        ),
+        (
+            "comment-at 3 x",
+            "comment-at: line 3 holds no byte received (sent, restored or not started)",
+        ),
+        (
+            "comment-at 9 x",
+            "comment-at: line 9 isn't there: oldest 1, newest 3",
+        ),
+    ] {
+        assert_eq!(run_line(&mut app, line), [said]);
+    }
+
+    app.line_mode.push_history("ls".to_string());
+    assert_eq!(
+        run_line(&mut app, "comment-at 3 x"),
+        ["comment-at: line 3 holds no byte received (sent, restored or not started)"]
+    );
+    app.feed_rx(b"pr");
+    run_line(&mut app, "comment-at 4 on the prompt");
+    assert_eq!(comment_list(&app)[2], (10, "on the prompt"));
+
+    app.settings.mode = Mode::Terminal;
+    app.settings.dual_mode_buffering = DualBufferMode::ActiveOnly;
+    assert_eq!(
+        run_line(&mut app, "comment-at 2 x"),
+        ["comment-at: line mode isn't fed while it's hidden (dual_mode_buffering = active_only)"]
+    );
+    assert!(run_line(&mut app, "comment in terminal mode").is_empty());
+    assert_eq!(app.comments.len(), 4, "comment works in any mode");
+}
+
+/// MAX-297: a client's comment says who it is from; comments go with the bytes the stream
+/// drops, and with the screen a replay or a switch clears.
+/// How: an `AddComment` from a client named "claude"; a stream of 64 KiB, a comment on its
+/// first byte, 70 KiB more; `clear_screen`.
+#[test]
+fn comments_follow_the_stream() {
+    use crate::comments::CommentSource;
+    let mut app = app();
+    app.rx_bytes = RxStream::new(0);
+    app.feed_rx(b"boot\r\n");
+    let client = Origin::Client {
+        conn: 1,
+        name: Some("claude".to_string()),
+    };
+    let add = |anchor| {
+        Action::App(AppAction::AddComment {
+            anchor,
+            text: "seen".to_string(),
+        })
+    };
+    let _ = app.update_from(&client, add(0));
+    let source = &app.comments.iter().next().unwrap().source;
+    assert_eq!(*source, CommentSource::Client(Some("claude".to_string())));
+
+    app.feed_rx(&vec![b'a'; 70 * 1024]);
+    assert!(app.rx_bytes.start() > 0);
+    assert_eq!(app.comments.len(), 0, "its byte was dropped");
+
+    let _ = app.update_from(&client, add(app.rx_bytes.end() - 1));
+    let (_, comments, ..) = app.clear_screen();
+    assert_eq!(comments.len(), 1, "given back with the bytes");
+    assert_eq!(app.comments.len(), 0);
+}
+
+/// MAX-297: `comments` collapses, expands or toggles all the comments, as a client would.
+/// How: two comments, `comments collapse`, `expand`, one collapsed by its id, `toggle`.
+#[test]
+fn comments_command_folds_all() {
+    use crate::comments::{Fold, FoldTarget};
+    let mut app = app();
+    app.settings.mode = Mode::Line;
+    app.feed_rx(b"one\r\ntwo\r\n");
+    run_line(&mut app, "comment-at 0 first; comment second");
+    let collapsed = |app: &App| -> Vec<bool> { app.comments.iter().map(|c| c.collapsed).collect() };
+    assert_eq!(collapsed(&app), [false, false]);
+    assert!(run_line(&mut app, "comments collapse").is_empty());
+    assert_eq!(collapsed(&app), [true, true]);
+    run_line(&mut app, "comments expand");
+    assert_eq!(collapsed(&app), [false, false]);
+
+    let first = app.comments.iter().next().unwrap().id;
+    let fold = Action::App(AppAction::FoldComments(
+        FoldTarget::One(first),
+        Fold::Toggle,
+    ));
+    app.update(fold);
+    assert_eq!(collapsed(&app), [true, false]);
+    run_line(&mut app, "comments toggle");
+    assert_eq!(collapsed(&app), [true, true], "one was expanded");
+    run_line(&mut app, "comments toggle");
+    assert_eq!(collapsed(&app), [false, false]);
+}
+
+/// MAX-297: `comments show|hide` is the `show-comments` setting, `set` takes it too; `clear`
+/// drops them, says how many.
+/// How: two comments; hide, show, set off, set on; clear twice.
+#[test]
+fn comments_shown_hidden_and_cleared() {
+    let mut app = app();
+    app.settings.mode = Mode::Line;
+    app.feed_rx(b"one\r\ntwo\r\n");
+    run_line(&mut app, "comment-at 0 first; comment second");
+    let shown = |app: &App| app.setting_is_on(SettingKey::ShowComments);
+
+    assert_eq!(run_line(&mut app, "comments hide"), ["Comments hidden"]);
+    assert_eq!(shown(&app), Some(false));
+    assert_eq!(app.comments.len(), 2, "kept");
+    assert_eq!(run_line(&mut app, "comments show"), ["Comments shown"]);
+    assert_eq!(shown(&app), Some(true));
+    run_line(&mut app, "set show-comments off");
+    assert_eq!(shown(&app), Some(false));
+    run_line(&mut app, "set show-comments on");
+    assert_eq!(shown(&app), Some(true));
+
+    assert_eq!(run_line(&mut app, "comments clear"), ["2 comments cleared"]);
+    assert_eq!(app.comments.len(), 0);
+    assert_eq!(run_line(&mut app, "comments clear"), ["No comment"]);
+}
+
+/// MAX-297: `comment-list` gives every comment for a client: id, offset, the line holding
+/// it (none once that line is cleared), who put it there, collapsed, text.
+/// How: a user's comment on line 0 (its last byte, the LF at 5), a client's on the partial
+/// line; the history cleared.
+#[test]
+fn comment_list_for_clients() {
+    let mut app = app();
+    app.settings.mode = Mode::Line;
+    app.feed_rx(b"boot\r\nprompt> ");
+    run_line(&mut app, "comment-at 0 board up");
+    let client = Origin::Client {
+        conn: 1,
+        name: Some("claude".to_string()),
+    };
+    let add = Action::App(AppAction::AddComment {
+        anchor: 13,
+        text: "at the prompt\nsecond".to_string(),
+    });
+    let _ = app.update_from(&client, add);
+
+    let listed = query::comment_list(&mut app, &[]).unwrap();
+    let Value::List(comments) = &listed else {
+        panic!("{listed:?}");
+    };
+    let fields = |comment: &Value| -> Vec<String> {
+        let mut lines = comment.lines();
+        lines.retain(|line| !line.starts_with("time: "));
+        lines
+    };
+    assert_eq!(
+        fields(&comments[0]),
+        [
+            "id: 0",
+            "offset: 5",
+            "line: 0",
+            "from: user",
+            "collapsed: false",
+            "text: board up",
+        ]
+    );
+    assert_eq!(
+        fields(&comments[1])[..6],
+        [
+            "id: 1",
+            "offset: 13",
+            "line: 1",
+            "from: client",
+            "name: claude",
+            "collapsed: false",
+        ]
+    );
+
+    app.update(Action::History(HistoryAction::Clear));
+    let listed = query::comment_list(&mut app, &[]).unwrap();
+    let Value::List(comments) = &listed else {
+        panic!("{listed:?}");
+    };
+    assert!(
+        !comments[0]
+            .lines()
+            .iter()
+            .any(|line| line.starts_with("line: "))
+    );
+}
+
+/// MAX-297: nothing but the view reads a comment: the history getters, the search, a
+/// selection, the triggers and the plot see the device's lines only, whatever a comment
+/// says.
+/// How: a trigger on "VERDICT" and the key-value plot shown; "temp=1" received; comments
+/// "VERDICT temp=99" on it and on the partial line; then each reader.
+#[test]
+fn nothing_but_the_view_reads_comments() {
+    let config: crate::configs::TriggersConfig = toml::from_str(
+        r#"
+            [verdict]
+            match = "VERDICT"
+            run = "notify info seen"
+            armed = true
+            rearm = true
+            "#,
+    )
+    .unwrap();
+    let mut app = app();
+    app.settings.mode = Mode::Line;
+    app.set_triggers(config.compile().unwrap());
+    app.set_plots(crate::configs::plots::tests::demo_plots());
+    run_line(&mut app, "plot key-value");
+    app.feed_rx(b"temp=1\r\npartial");
+    run_line(
+        &mut app,
+        "comment-at 0 VERDICT temp=99; comment VERDICT temp=98",
+    );
+    assert_eq!(app.comments.len(), 2);
+    app.feed_rx(b" line\r\n");
+
+    assert_eq!(app.triggers()[0].hits, 0, "no trigger fired");
+    let temp = app.plot().unwrap().data().series().iter();
+    let last = temp.filter(|s| s.name == "temp").find_map(|s| s.last());
+    assert_eq!(last, Some(1.0), "the plot read the device only");
+
+    let history = query::history(&mut app, &[]).unwrap().lines().join("\n");
+    assert!(!history.contains("VERDICT"), "{history}");
+    assert!(history.contains("partial line"), "{history}");
+    let partial = query::partial_line(&mut app, &[])
+        .unwrap()
+        .lines()
+        .join("\n");
+    assert!(!partial.contains("VERDICT"), "{partial}");
+
+    app.update(Action::Search(SearchModeAction::Start(
+        SearchDirection::Forward,
+    )));
+    app.update(Action::Search(SearchModeAction::Paste(
+        "VERDICT".to_string(),
+    )));
+    app.update(Action::Search(SearchModeAction::Confirm));
+    assert_eq!(app.line_mode.search().matches_count(), 0);
 }

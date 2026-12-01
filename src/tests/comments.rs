@@ -1,0 +1,115 @@
+//! Comments kept in the order of their bytes, and their text cleaned (MAX-297).
+
+use super::*;
+
+fn comment(anchor: u64, text: &str) -> Comment {
+    let time = Timestamp::UNIX_EPOCH;
+    Comment::new(anchor, CommentSource::User, text.to_string(), time)
+}
+
+fn texts(comments: &Comments) -> Vec<&str> {
+    comments.iter().map(|c| c.text.as_str()).collect()
+}
+
+/// Comments are in the order of their bytes whatever the order they came in; on the same
+/// byte, in the order they came.
+/// How: comments on bytes 5, 2, 5, 9, 2.
+#[test]
+fn comments_follow_their_bytes() {
+    let mut comments = Comments::default();
+    for (anchor, text) in [(5, "a"), (2, "b"), (5, "c"), (9, "d"), (2, "e")] {
+        comments.add(comment(anchor, text));
+    }
+    assert_eq!(texts(&comments), ["b", "e", "a", "c", "d"]);
+}
+
+/// The stream's dropped bytes take their comments; past the cap, the oldest byte's goes.
+/// How: comments on 1, 3, 3, 7, dropped before 3; then the cap filled from byte 100 on and
+/// one more on byte 50.
+#[test]
+fn comments_go_with_their_bytes_and_the_cap() {
+    let mut comments = Comments::default();
+    for anchor in [1, 3, 3, 7] {
+        comments.add(comment(anchor, &anchor.to_string()));
+    }
+    comments.drop_before(3);
+    assert_eq!(texts(&comments), ["3", "3", "7"]);
+
+    let mut comments = Comments::default();
+    for anchor in 100..100 + MAX_COMMENTS as u64 {
+        comments.add(comment(anchor, "full"));
+    }
+    comments.add(comment(50, "older byte"));
+    assert_eq!(comments.len(), MAX_COMMENTS);
+    assert_eq!(texts(&comments)[0], "full", "the one on byte 50 went");
+    comments.add(comment(5000, "newest"));
+    assert_eq!(comments.iter().next().unwrap().anchor, 101);
+    assert_eq!(comments.iter().last().unwrap().text, "newest");
+}
+
+/// A comment's text keeps its line breaks (`\r\n` and lone `\r` as one), tabs to the next
+/// stop of 8, control chars shown as `^X` (C0, DEL) or U+FFFD (C1) instead of reaching the
+/// terminal, no empty line at the end.
+#[test]
+fn comment_text_is_cleaned() {
+    assert_eq!(clean("one\r\ntwo\rthree\n"), "one\ntwo\nthree");
+    assert_eq!(clean("a\tb\n\tc"), "a       b\n        c");
+    assert_eq!(clean("\x1b[31mred\x7f"), "^[[31mred^?");
+    assert_eq!(clean("c1\u{9b}31m"), "c1\u{FFFD}31m");
+    assert_eq!(clean("é\t|"), "é       |", "a tab counts chars, not bytes");
+    assert_eq!(clean("\n\n"), "");
+}
+
+/// The bytes whose comments changed are given once to the line mode, to count their lines
+/// again: added, dropped by the stream or by the cap; past `MAX_CHANGES`, all of them.
+/// How: two comments added, one dropped, taken twice; then more changes than kept.
+#[test]
+fn changes_say_which_lines_to_count_again() {
+    let mut comments = Comments::default();
+    assert_eq!(comments.take_changes(), Changes::None);
+    comments.add(comment(4, "a"));
+    comments.add(comment(9, "b"));
+    comments.drop_before(5);
+    assert_eq!(comments.take_changes(), Changes::Bytes(vec![4, 9, 4]));
+    assert_eq!(comments.take_changes(), Changes::None);
+
+    for anchor in 0..=MAX_CHANGES as u64 {
+        comments.add(comment(anchor, "x"));
+    }
+    assert_eq!(comments.take_changes(), Changes::All);
+}
+
+/// A fold acts on the comments it picks: a toggle collapses them all when one is expanded,
+/// else expands them all; only the ones it changes count as changed; ids follow the adds.
+/// How: three comments; one collapsed by id; toggling the two on byte 5; expand all.
+#[test]
+fn folding_comments() {
+    let mut comments = Comments::default();
+    for anchor in [5, 5, 9] {
+        comments.add(comment(anchor, "x"));
+    }
+    let ids: Vec<u64> = comments.iter().map(|c| c.id).collect();
+    assert_eq!(ids, [0, 1, 2]);
+    let collapsed =
+        |comments: &Comments| -> Vec<bool> { comments.iter().map(|c| c.collapsed).collect() };
+    comments.take_changes();
+
+    assert_eq!(comments.fold(|c| c.id == 1, Fold::Collapse), 1);
+    assert_eq!(collapsed(&comments), [false, true, false]);
+    assert_eq!(comments.fold(|c| c.anchor == 5, Fold::Toggle), 2);
+    assert_eq!(
+        collapsed(&comments),
+        [true, true, false],
+        "one was expanded"
+    );
+    assert_eq!(comments.fold(|c| c.anchor == 5, Fold::Toggle), 2);
+    assert_eq!(collapsed(&comments), [false, false, false]);
+    assert_eq!(
+        comments.take_changes(),
+        Changes::Bytes(vec![5, 5, 5, 5]),
+        "1 collapsed, 0 collapsed, 0 and 1 expanded"
+    );
+    assert_eq!(comments.fold(|_| true, Fold::Expand), 3);
+    assert_eq!(comments.take_changes(), Changes::None, "nothing changed");
+    assert_eq!(comments.fold(|c| c.anchor == 7, Fold::Toggle), 0);
+}

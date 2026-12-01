@@ -35,6 +35,7 @@ use crate::{
         report::{Answer, Note, Report},
         value::Value,
     },
+    comments::{Comment, CommentSource, Comments, Fold, FoldTarget},
     configs::{
         AppConfig, DualBufferMode, KeyBindingAction, KeyResolver, LinksConfig, Mode, PlotsConfig,
         QueryGroup, RawSideView, SettingsConfig, StatusBarLayout, TerminalDimensionMode,
@@ -236,6 +237,8 @@ pub struct App {
     /// The bytes received, whatever the modes fed: the terminal raw panel's and the API's
     /// (MAX-290)
     pub rx_bytes: RxStream,
+    /// The comments on them (MAX-297), going where they go
+    pub comments: Comments,
     pub line_mode: LineMode,
     pub terminal_mode: TerminalMode,
     recorder: Recorder,
@@ -324,6 +327,7 @@ struct ReplacedLink {
     mode: Mode,
     encoding: TextEncoding,
     rx_bytes: RxStream,
+    comments: Comments,
     line_mode: LineMode,
     terminal_mode: TerminalMode,
     stats: Stats,
@@ -442,6 +446,7 @@ impl App {
             command_history: VecDeque::new(),
             search_history: VecDeque::new(),
             rx_bytes,
+            comments: Comments::default(),
             line_mode: line_view,
             terminal_mode: terminal_view,
             recorder: Recorder::default(),
@@ -685,7 +690,7 @@ impl App {
         self.stop_transfer("a replay took the link's place");
         self.stop_mash("a replay took the link's place");
         self.fail_text_watches("a replay took the link's place");
-        let (rx_bytes, line_mode, terminal_mode, stats) = self.clear_screen();
+        let (rx_bytes, comments, line_mode, terminal_mode, stats) = self.clear_screen();
         // a replay replacing a replay keeps the live link the first one set aside
         let replaced = match self.replay.take().and_then(|run| run.replaced) {
             Some(replaced) => Some(replaced),
@@ -695,6 +700,7 @@ impl App {
                 mode: self.settings.mode,
                 encoding: self.settings.encoding,
                 rx_bytes,
+                comments,
                 line_mode,
                 terminal_mode,
                 stats,
@@ -725,9 +731,10 @@ impl App {
         }
     }
 
-    /// Fresh bytes received, histories of both modes and counts, the ones they replace given
-    /// back: for a replay to play on (MAX-166) and for a device switched to (MAX-187)
-    fn clear_screen(&mut self) -> (RxStream, LineMode, TerminalMode, Stats) {
+    /// Fresh bytes received and comments, histories of both modes and counts, the ones they
+    /// replace given back: for a replay to play on (MAX-166) and for a device switched to
+    /// (MAX-187)
+    fn clear_screen(&mut self) -> (RxStream, Comments, LineMode, TerminalMode, Stats) {
         self.clear_plot();
         self.shell_hinted = false;
         let line_mode = LineMode::new(
@@ -741,6 +748,7 @@ impl App {
         );
         (
             std::mem::replace(&mut self.rx_bytes, rx_store(&self.settings)),
+            std::mem::take(&mut self.comments),
             std::mem::replace(&mut self.line_mode, line_mode),
             std::mem::replace(&mut self.terminal_mode, terminal_mode),
             std::mem::take(&mut self.stats),
@@ -793,6 +801,7 @@ impl App {
         }
         self.settings.encoding = replaced.encoding;
         self.rx_bytes = replaced.rx_bytes;
+        self.comments = replaced.comments;
         self.line_mode = replaced.line_mode;
         self.terminal_mode = replaced.terminal_mode;
         self.stats = replaced.stats;
@@ -1588,7 +1597,8 @@ impl App {
             .record_rx(settings.add_lf, settings.encoding, timestamp_format, chunk);
 
         // kept whatever the modes fed (MAX-290)
-        self.rx_bytes.push(chunk);
+        let offset = self.rx_bytes.push(chunk);
+        self.comments.drop_before(self.rx_bytes.start());
         let (feed_line, feed_terminal) = self.fed_modes();
         if feed_terminal {
             self.sync_unhandled();
@@ -1596,7 +1606,7 @@ impl App {
         let settings = &self.settings;
         if feed_line {
             self.line_mode
-                .feed_rx(settings.add_lf, settings.encoding, chunk);
+                .feed_rx(settings.add_lf, settings.encoding, offset, chunk);
         }
         if feed_terminal {
             (self.terminal_mode).process_device_rx(
@@ -1749,6 +1759,7 @@ impl App {
             SettingKey::ByteTrace => Some(self.settings.terminal_mode.byte_trace),
             SettingKey::AddCr => Some(self.settings.add_cr),
             SettingKey::AddLf => Some(self.settings.add_lf),
+            SettingKey::ShowComments => Some(self.settings.line_mode.show_comments),
             _ => None,
         }
     }
@@ -2301,6 +2312,26 @@ impl App {
                 report.notes.push(self.remove_trigger(&name));
                 UpdateEffect::None
             }
+            AppAction::AddComment { anchor, text } => {
+                let source = CommentSource::of(origin);
+                let comment = Comment::new(anchor, source, text, jiff::Timestamp::now());
+                self.comments.add(comment);
+                self.comments.drop_before(self.rx_bytes.start());
+                UpdateEffect::None
+            }
+            AppAction::FoldComments(target, fold) => {
+                report.notes.extend(self.fold_comments(target, fold));
+                UpdateEffect::None
+            }
+            AppAction::ClearComments => {
+                let text = match self.comments.clear() {
+                    0 => "No comment".to_string(),
+                    1 => "1 comment cleared".to_string(),
+                    count => format!("{count} comments cleared"),
+                };
+                report.notes.push(Note::info(text).in_slot("comments"));
+                UpdateEffect::None
+            }
             AppAction::ShowPlot(name) => {
                 let before = query::setting(self, SettingKey::Plot);
                 report.notes.extend(self.show_plot(name.as_deref()));
@@ -2585,6 +2616,33 @@ impl App {
             }
             Mode::Line => self.line_mode.handle_copy_action(action, &self.settings),
         }
+    }
+
+    /// Collapses or expands the comments `target` picks (MAX-297): a click on one, the copy
+    /// cursor line's, all of them. Said when there is none; a click that focuses the window
+    /// does nothing
+    fn fold_comments(&mut self, target: FoldTarget, fold: Fold) -> Option<Note> {
+        if matches!(target, FoldTarget::One(_)) && self.is_focus_click() {
+            return None;
+        }
+        let comments = &mut self.comments;
+        let count = match target {
+            FoldTarget::One(id) => comments.fold(|comment| comment.id == id, fold),
+            FoldTarget::All => comments.fold(|_| true, fold),
+            FoldTarget::CursorLine => {
+                let line_mode = &self.line_mode;
+                let line = line_mode.copy_state().cursor.line_idx;
+                let on_line =
+                    |comment: &Comment| line_mode.line_of_offset(comment.anchor) == Some(line);
+                comments.fold(on_line, fold)
+            }
+        };
+        let none = match target {
+            _ if count > 0 => return None,
+            FoldTarget::CursorLine => "No comment on this line",
+            FoldTarget::All | FoldTarget::One(_) => "No comment",
+        };
+        Some(Note::info(none).in_slot("comments"))
     }
 
     /// A press that only gives the window focus: one while it's unfocused (the terminal sent
@@ -3071,6 +3129,20 @@ impl App {
                 note = Some(setting_note(
                     "setting:encoding",
                     format!("Rx Text Encoding is {encoding}"),
+                ));
+            }
+            // kept when hidden (MAX-297)
+            SettingKey::ShowComments => {
+                let line_mode = &mut self.settings.line_mode;
+                line_mode.show_comments = !line_mode.show_comments;
+                let state = if line_mode.show_comments {
+                    "shown"
+                } else {
+                    "hidden"
+                };
+                note = Some(setting_note(
+                    "setting:comments",
+                    format!("Comments {state}"),
                 ));
             }
             SettingKey::Mouse => {

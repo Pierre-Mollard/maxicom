@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     app::{App, marks::MarkOwner, selection::Selected, triggers::TriggerSource},
+    comments::CommentSource,
     configs::Mode,
     link::{LinkKind, serial::LineLevel},
     overlays::{MarkRow, SettingKey},
@@ -322,7 +323,8 @@ pub fn setting(app: &App, key: SettingKey) -> Value {
         | SettingKey::AnswerQueries
         | SettingKey::ByteTrace
         | SettingKey::AddCr
-        | SettingKey::AddLf => unreachable!("a switch, read above"),
+        | SettingKey::AddLf
+        | SettingKey::ShowComments => unreachable!("a switch, read above"),
     }
 }
 
@@ -358,6 +360,41 @@ fn mark(row: MarkRow) -> (String, Value) {
         entries.push(("client".to_string(), Value::Text(name)));
     }
     (row.letter.to_string(), Value::Map(entries))
+}
+
+/// `comment-list` (MAX-297): every comment, in the order of the bytes they are on: its id,
+/// the RX offset of its byte, the number of the line mode line holding it when there is one
+/// (the partial line's is the number it gets), who put it there, its time, whether it is
+/// collapsed, its text
+pub fn comment_list(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
+    let line_mode = &app.line_mode;
+    let comments = app.comments.iter().map(|comment| {
+        let mut entries = vec![
+            ("id".to_string(), int(comment.id)),
+            ("offset".to_string(), int(comment.anchor)),
+        ];
+        if let Some(line) = line_mode.line_of_offset(comment.anchor) {
+            entries.push((
+                "line".to_string(),
+                int(line_mode.first_line() + line as u64),
+            ));
+        }
+        let (from, name) = match &comment.source {
+            CommentSource::User => ("user", None),
+            CommentSource::Trigger(name) => ("trigger", Some(name.as_str())),
+            CommentSource::Profile(hook) => ("profile", Some(*hook)),
+            CommentSource::Client(name) => ("client", Some(name.as_deref().unwrap_or("client"))),
+        };
+        entries.push(("from".to_string(), Value::text(from)));
+        if let Some(name) = name {
+            entries.push(("name".to_string(), Value::text(name)));
+        }
+        entries.push(("time".to_string(), time(comment.time)));
+        entries.push(("collapsed".to_string(), Value::Bool(comment.collapsed)));
+        entries.push(("text".to_string(), Value::text(comment.text.as_str())));
+        Value::Map(entries)
+    });
+    Ok(Value::List(comments.collect()))
 }
 
 /// `profiles` (MAX-301), for a trigger, a profile or a client (the user gets the popup): each
@@ -778,7 +815,7 @@ fn int(n: u64) -> Value {
 
 /// A getter of a mode's state needs that mode fed (MAX-284): a mode the received bytes don't
 /// go to holds what it had when they stopped, so it is refused, saying why
-fn fed(app: &App, mode: Mode) -> Result<(), String> {
+pub fn fed(app: &App, mode: Mode) -> Result<(), String> {
     let (line, terminal) = app.fed_modes();
     let (fed, name) = match mode {
         Mode::Line => (line, "line mode"),

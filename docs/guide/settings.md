@@ -155,6 +155,7 @@ isn't written. A click on a setting does the same.
 | `P` | Row marks (`prefix_place`) | `D` | Display mode |
 | `S` | Dimension mode | `R` | Answer queries |
 | `Y` | Byte trace | `X` | Backspace (DEL / BS) |
+| `F` | [Comments](comments.md) shown | | |
 
 Where it can, a setting has the letter of its key after the prefix: `M`,
 `E`, `T`, `B`, `W`, `U` and `A` here are `Ctrl-a m`, `e`, `t`, `B`, `w`,
@@ -175,7 +176,7 @@ set size-mode fixed
 
 | Setting | Values |
 | --- | --- |
-| `local-echo`, `timestamps`, `mouse`, `answer-queries`, `byte-trace`, `add-cr`, `add-lf` | `on`, `off` |
+| `local-echo`, `timestamps`, `mouse`, `answer-queries`, `byte-trace`, `add-cr`, `add-lf`, `show-comments` | `on`, `off` |
 | `line-wrap` | `word`, `char`, `truncate` |
 | `indent-wrap` | `none`, `prefix`, `timestamp` |
 | `prefix-place` | `inset`, `border`, `none` |
@@ -305,6 +306,9 @@ See [Line mode](line-mode.md).
 | `shell_hint` | `true` | Tell once when the device looks like a shell: [Line mode](line-mode.md#the-shell-hint) |
 | `show_partial_rx` | `true` | Show the line still coming in |
 | `entry_spacing` | `0` | Blank rows between lines |
+| `show_comments` | `true` | Show the [comments](comments.md) |
+| `comment_padding` | `true` | A row above, between and below a line's comments |
+| `comment_bar` | `"inset"` | Where a comment's bar goes: `inset`, `border` |
 | `prefix_place` | `"border"` | Row marks: `border`, `inset`, `none` |
 | `inset_prefix` | `{ line = "> ", wrap = "  ", partial = "… " }` | The marks of `inset` |
 | `unfocused_cursor_glyph` | `"█"` | The input's cursor while unfocused |

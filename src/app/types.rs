@@ -93,6 +93,10 @@ pub struct LogEntry {
     pub wire: Option<Box<[u8]>>,
     /// None for a line restored from a session without a time to read back (MAX-148)
     pub timestamp: Option<Timestamp>,
+    /// The RX offset (`RxStream`) past this line's last byte (MAX-297), set when the line
+    /// mode pushes it. A line not received (sent, echoed, restored, a separator) takes the
+    /// end of the received line before it: it holds no byte, and the ends never go down
+    pub rx_end: u64,
 }
 
 impl LogEntry {
@@ -102,6 +106,7 @@ impl LogEntry {
             text,
             wire: None,
             timestamp: Some(timestamp),
+            rx_end: 0,
         }
     }
 
@@ -112,6 +117,7 @@ impl LogEntry {
             text,
             wire: None,
             timestamp,
+            rx_end: 0,
         }
     }
 
@@ -122,6 +128,7 @@ impl LogEntry {
             text,
             wire,
             timestamp,
+            rx_end: 0,
         }
     }
 
@@ -212,6 +219,8 @@ impl FrameAreas {
 pub struct FrameMap {
     pub text_area: Rect,
     pub text_rows: Vec<Option<TextRow>>,
+    /// Per screen row of the history, the comment it draws (MAX-297)
+    pub comment_rows: Vec<Option<u64>>,
     pub raw_area: Rect,
     pub raw_rows: RawRows,
     /// Raw panel pan (columns) and width of one byte (columns), as drawn
@@ -442,6 +451,7 @@ impl FrameMap {
     pub fn clear(&mut self) {
         self.text_area = Rect::default();
         self.text_rows.clear();
+        self.comment_rows.clear();
         self.raw_area = Rect::default();
         self.raw_rows = RawRows::default();
         self.popup = None;
@@ -567,6 +577,20 @@ impl FrameMap {
         let area = self.search_query?.text_area;
         area.contains(ratatui::layout::Position::new(x, y))
             .then(|| (x - area.x) as usize)
+    }
+
+    /// The comment under a screen cell of the history, its bar in the left border too
+    /// (MAX-297)
+    pub fn comment_at(&self, x: u16, y: u16) -> Option<u64> {
+        let area = self.text_area;
+        let columns = area.x.saturating_sub(1)..area.right();
+        if !columns.contains(&x) || !(area.y..area.bottom()).contains(&y) {
+            return None;
+        }
+        self.comment_rows
+            .get(usize::from(y - area.y))
+            .copied()
+            .flatten()
     }
 
     /// The text position under a screen cell. `clamp` (a drag) brings a cell out of the

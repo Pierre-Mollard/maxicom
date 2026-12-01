@@ -56,6 +56,7 @@ device's cursor sits on an empty row.
 | `(` / `)` | To the mark above / below |
 | `/` / `?` | Search forward / backward from the cursor, see [Search](search.md) |
 | `n` / `N` | Next match of the last search / the other way |
+| `z` / `Z` | Collapse or expand the [comments](comments.md) of the cursor's line / all of them |
 | `q` or Esc | Leave |
 
 ### In the raw side panel
@@ -143,6 +144,7 @@ as `Magenta`, the ghost's own color is used. See [Theme](theme.md).
 - In terminal mode, a click only gives the focus, so your typing still
   reaches the device. A click on a [link](terminal-mode.md#links) copies it.
 - In copy mode, a click moves the cursor.
+- A click on a [comment](comments.md) collapses or expands it, in any mode.
 
 The click that brings maxicom's window to the front doesn't select anything.
 This needs a terminal that reports focus changes, as Windows Terminal and
