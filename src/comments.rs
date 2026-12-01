@@ -23,7 +23,8 @@ pub const MAX_TEXT: usize = 4096;
 /// Columns between tab stops, for the tabs of a comment's text
 const TAB_STOP: usize = 8;
 
-/// The most changes kept for the line mode to recount: past it, every line is recounted
+/// The most changes the log keeps (MAX-303): a reader further behind is told everything
+/// changed (`Changes::All`), and line mode then recounts every line's height
 const MAX_CHANGES: usize = 64;
 
 /// Who put a comment there, from the command's `Origin`: its bar's color, its `[name]`
@@ -95,38 +96,40 @@ pub enum FoldTarget {
     One(u64),
 }
 
-/// The comments, in the order of their bytes, the ones on the same byte in the order they came
+/// The comments, in the order of their bytes, the ones on the same byte in the order they came.
+///
+/// Changes are numbered and logged, never consumed (MAX-303): every change (a comment added,
+/// dropped, folded, or all cleared) bumps `version` and logs the byte it was on, numbered with
+/// the version it made. A reader keeps the version it last saw as a bookmark and asks
+/// `changes_since(bookmark)`: the bytes logged after it, so each reader catches up on its own
+/// schedule. Line mode recounts the heights of those bytes' lines; terminal mode rebuilds its
+/// comment rows when anything changed. The log keeps the last `MAX_CHANGES`: a reader whose
+/// bookmark is older than that is told everything changed
 #[derive(Debug, Default)]
 pub struct Comments {
     list: VecDeque<Comment>,
     /// The id the next comment added gets
     next_id: u64,
-    /// The bytes whose comments changed since the line mode last took them: their lines'
-    /// heights are to count again
-    changes: Changes,
-    /// Bumped by every change: terminal mode compares it, `changes` is the line mode's to take
+    /// The number of the last change, 0 before any
     version: u64,
+    /// The last changes, oldest first: the version each one made and the byte it was on
+    log: VecDeque<(u64, u64)>,
+    /// The oldest version the log can still answer from: a bookmark before it missed changes
+    /// the log no longer has (dropped past `MAX_CHANGES`, or all of them on a clear)
+    log_from: u64,
 }
 
-/// What changed for the line mode's heights: the bytes whose comments changed, or too many to
-/// say (every line to count again)
+/// What changed since a reader's bookmark (`Comments::changes_since`): nothing, the bytes whose
+/// comments changed (their lines to count again), or too much to say (every line)
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub enum Changes {
+    /// The reader is up to date
     #[default]
     None,
+    /// The bytes of the changed comments, in the order they changed, a byte as often as it did
     Bytes(Vec<u64>),
+    /// Everything may have changed: a clear, or more changes than the log keeps
     All,
-}
-
-impl Changes {
-    fn push(&mut self, anchor: u64) {
-        match self {
-            Self::None => *self = Self::Bytes(vec![anchor]),
-            Self::Bytes(anchors) if anchors.len() < MAX_CHANGES => anchors.push(anchor),
-            Self::Bytes(_) => *self = Self::All,
-            Self::All => {}
-        }
-    }
 }
 
 impl Comments {
@@ -136,22 +139,25 @@ impl Comments {
         comment.id = self.next_id;
         self.next_id += 1;
         let at = (self.list).partition_point(|old| old.anchor <= comment.anchor);
-        self.changes.push(comment.anchor);
-        self.version += 1;
+        self.record(comment.anchor);
         self.list.insert(at, comment);
         if self.list.len() > MAX_COMMENTS
             && let Some(dropped) = self.list.pop_front()
         {
-            self.changes.push(dropped.anchor);
+            self.record(dropped.anchor);
         }
     }
 
     /// Drops the comments on bytes before RX offset `start`: the stream dropped them
     pub fn drop_before(&mut self, start: u64) {
-        while let Some(dropped) = (self.list.front()).filter(|comment| comment.anchor < start) {
-            self.changes.push(dropped.anchor);
-            self.version += 1;
-            self.list.pop_front();
+        while self
+            .list
+            .front()
+            .is_some_and(|comment| comment.anchor < start)
+        {
+            if let Some(dropped) = self.list.pop_front() {
+                self.record(dropped.anchor);
+            }
         }
     }
 
@@ -163,15 +169,17 @@ impl Comments {
             Fold::Expand => false,
             Fold::Toggle => (self.list.iter()).any(|comment| picked(comment) && !comment.collapsed),
         };
+        // the bytes logged after the loop: `record` needs `self` while `list` is borrowed
+        let mut changed = Vec::new();
         let mut count = 0;
         for comment in self.list.iter_mut().filter(|comment| picked(comment)) {
             count += 1;
             if comment.collapsed != collapse {
                 comment.collapsed = collapse;
-                self.changes.push(comment.anchor);
-                self.version += 1;
+                changed.push(comment.anchor);
             }
         }
+        changed.into_iter().for_each(|anchor| self.record(anchor));
         count
     }
 
@@ -180,21 +188,47 @@ impl Comments {
         let count = self.list.len();
         if count > 0 {
             self.list.clear();
-            self.changes = Changes::All;
+            // one change for them all: the log can't name every byte, so it starts over and
+            // every bookmark before this version gets `All`
             self.version += 1;
+            self.log.clear();
+            self.log_from = self.version;
         }
         count
     }
 
-    /// The changes since the last call: the lines whose heights are to count again
-    pub fn take_changes(&mut self) -> Changes {
-        std::mem::take(&mut self.changes)
+    /// Logs a change on byte `anchor` under a new version. Past `MAX_CHANGES`, the oldest
+    /// entry goes and the log answers from the version after it only
+    fn record(&mut self, anchor: u64) {
+        self.version += 1;
+        self.log.push_back((self.version, anchor));
+        if self.log.len() > MAX_CHANGES
+            && let Some((dropped, _)) = self.log.pop_front()
+        {
+            self.log_from = dropped;
+        }
     }
 
-    /// Changes with every comment added, dropped, folded or cleared (MAX-297): terminal mode
-    /// compares it, as it can't take `take_changes`
+    /// The version of the last change: a reader keeps it as its bookmark, to pass to
+    /// `changes_since` next time (terminal mode keeps it in its comment rows' key)
     pub fn version(&self) -> u64 {
         self.version
+    }
+
+    /// What changed after the reader's bookmark `seen` (a `version` it kept): nothing when it
+    /// is the current one; the bytes the log holds after it; everything when the log no
+    /// longer reaches back to it, or when `seen` isn't one of this list's versions (newer than
+    /// the last: a bookmark kept from other comments, which a replay or a switch can swap in)
+    pub fn changes_since(&self, seen: u64) -> Changes {
+        if seen == self.version {
+            return Changes::None;
+        }
+        if seen < self.log_from || seen > self.version {
+            return Changes::All;
+        }
+        // the log is in version order: the entries after the bookmark are its tail
+        let from = self.log.partition_point(|&(version, _)| version <= seen);
+        Changes::Bytes(self.log.range(from..).map(|&(_, anchor)| anchor).collect())
     }
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Comment> {

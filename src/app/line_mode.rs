@@ -19,6 +19,7 @@ use crate::{
         types::{LogEntry, RxLineSplitter, ViewportSize},
     },
     capture::TimedChunk,
+    comments::{Changes, Comments},
     configs::{LineDisplayMode, RawSideView, SettingsConfig, TextEncoding, WrapMode},
     inputs::{
         CopyModeAction, LineInputAction, SideViewAction, ViMode, ViState, click_input_at,
@@ -79,6 +80,9 @@ pub struct LineMode {
     /// What `row_heights` were counted for (view width, wrap and display modes...): the render
     /// gives a new key when that changes, which resets every height to "not counted"
     row_heights_key: u64,
+    /// The comments' version `row_heights` last caught up with (MAX-303): the render recounts
+    /// the lines of the comments changed after it
+    comments_seen: u64,
     /// Since when heights are left to count: the render counts them a slice a frame (MAX-272)
     counting_since: Option<Instant>,
     heights_slice: Duration,
@@ -150,6 +154,7 @@ impl LineMode {
             pending_scroll_rows: 0,
             row_heights: VecDeque::new(),
             row_heights_key: 0,
+            comments_seen: 0,
             counting_since: None,
             heights_slice: HEIGHTS_SLICE,
             row_scroll_status: ScrollStatus::default(),
@@ -987,6 +992,15 @@ impl LineMode {
     }
     pub fn put_row_heights(&mut self, row_heights: VecDeque<u32>) {
         self.row_heights = row_heights;
+    }
+
+    /// The comment changes the row heights haven't caught up with (MAX-303), the bookmark then
+    /// moved to now: the render recounts the lines of the bytes given. Frames drawn in terminal
+    /// mode don't move it, so coming back to line mode catches up on what changed meanwhile
+    pub fn comment_changes(&mut self, comments: &Comments) -> Changes {
+        let changes = comments.changes_since(self.comments_seen);
+        self.comments_seen = comments.version();
+        changes
     }
 
     /// Whether the last frame left heights to count, the next frames counting on (MAX-272)

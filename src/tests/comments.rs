@@ -60,23 +60,58 @@ fn comment_text_is_cleaned() {
     assert_eq!(clean("\n\n"), "");
 }
 
-/// The bytes whose comments changed are given once to the line mode, to count their lines
-/// again: added, dropped by the stream or by the cap; past `MAX_CHANGES`, all of them.
-/// How: two comments added, one dropped, taken twice; then more changes than kept.
+/// MAX-303: a reader's bookmark (a version it kept) gives the bytes whose comments changed
+/// after it, in order: added, dropped by the stream or by the cap. Reading consumes nothing:
+/// asked again from the same bookmark, the same answer; from the current version, nothing.
+/// How: two comments added, one dropped, asked from version 0 twice, then from the current one
 #[test]
-fn changes_say_which_lines_to_count_again() {
+fn changes_since_a_bookmark() {
     let mut comments = Comments::default();
-    assert_eq!(comments.take_changes(), Changes::None);
+    assert_eq!(comments.changes_since(0), Changes::None);
     comments.add(comment(4, "a"));
     comments.add(comment(9, "b"));
     comments.drop_before(5);
-    assert_eq!(comments.take_changes(), Changes::Bytes(vec![4, 9, 4]));
-    assert_eq!(comments.take_changes(), Changes::None);
+    assert_eq!(comments.changes_since(0), Changes::Bytes(vec![4, 9, 4]));
+    assert_eq!(comments.changes_since(0), Changes::Bytes(vec![4, 9, 4]));
+    assert_eq!(comments.changes_since(comments.version()), Changes::None);
+}
 
+/// MAX-303: two readers at different bookmarks each get what they haven't seen, whatever the
+/// other read: the reason the log isn't consumed (line mode and terminal mode both read it).
+/// How: reader A keeps the version after the first add, reader B starts at 0; one more add
+#[test]
+fn two_readers_catch_up_on_their_own() {
+    let mut comments = Comments::default();
+    comments.add(comment(4, "a"));
+    let reader_a = comments.version();
+    comments.add(comment(9, "b"));
+    assert_eq!(comments.changes_since(reader_a), Changes::Bytes(vec![9]));
+    assert_eq!(comments.changes_since(0), Changes::Bytes(vec![4, 9]));
+}
+
+/// MAX-303: the log keeps the last `MAX_CHANGES` changes: a bookmark older than that, a clear
+/// after it, or a bookmark that isn't one of these comments' versions (kept from other
+/// comments, swapped in by a replay) gives `All`; a recent bookmark still gets its bytes.
+/// How: one more change than the log keeps, asked from 0 and from the version before the last;
+/// a clear, asked from before it and from it; a bookmark past the last version
+#[test]
+fn a_reader_too_far_behind_gets_all() {
+    let mut comments = Comments::default();
     for anchor in 0..=MAX_CHANGES as u64 {
         comments.add(comment(anchor, "x"));
     }
-    assert_eq!(comments.take_changes(), Changes::All);
+    assert_eq!(comments.changes_since(0), Changes::All);
+    let before_last = comments.version() - 1;
+    let last = MAX_CHANGES as u64;
+    assert_eq!(
+        comments.changes_since(before_last),
+        Changes::Bytes(vec![last])
+    );
+
+    comments.clear();
+    assert_eq!(comments.changes_since(before_last), Changes::All);
+    assert_eq!(comments.changes_since(comments.version()), Changes::None);
+    assert_eq!(comments.changes_since(comments.version() + 5), Changes::All);
 }
 
 /// MAX-297: the version changes with every change terminal mode must see, and only then.
@@ -100,8 +135,8 @@ fn the_version_follows_the_changes() {
     assert!(!changed(&comments), "already expanded");
     comments.fold(|_| true, Fold::Collapse);
     assert!(changed(&comments), "collapsed");
-    comments.take_changes();
-    assert!(!changed(&comments), "the line mode's taking isn't a change");
+    comments.changes_since(0);
+    assert!(!changed(&comments), "a reader's asking isn't a change");
     comments.clear();
     assert!(changed(&comments), "cleared");
     comments.clear();
@@ -121,7 +156,7 @@ fn folding_comments() {
     assert_eq!(ids, [0, 1, 2]);
     let collapsed =
         |comments: &Comments| -> Vec<bool> { comments.iter().map(|c| c.collapsed).collect() };
-    comments.take_changes();
+    let seen = comments.version();
 
     assert_eq!(comments.fold(|c| c.id == 1, Fold::Collapse), 1);
     assert_eq!(collapsed(&comments), [false, true, false]);
@@ -134,11 +169,16 @@ fn folding_comments() {
     assert_eq!(comments.fold(|c| c.anchor == 5, Fold::Toggle), 2);
     assert_eq!(collapsed(&comments), [false, false, false]);
     assert_eq!(
-        comments.take_changes(),
+        comments.changes_since(seen),
         Changes::Bytes(vec![5, 5, 5, 5]),
         "1 collapsed, 0 collapsed, 0 and 1 expanded"
     );
+    let seen = comments.version();
     assert_eq!(comments.fold(|_| true, Fold::Expand), 3);
-    assert_eq!(comments.take_changes(), Changes::None, "nothing changed");
+    assert_eq!(
+        comments.changes_since(seen),
+        Changes::None,
+        "nothing changed"
+    );
     assert_eq!(comments.fold(|c| c.anchor == 7, Fold::Toggle), 0);
 }

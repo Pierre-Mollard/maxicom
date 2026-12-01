@@ -151,6 +151,165 @@ pub struct ScrolledRow {
 /// A link's cells on the screen, as (screen row, columns) (MAX-277)
 pub type LinkCells = Vec<(u16, Range<u16>)>;
 
+/// Terminal mode's view of the comments (MAX-297, grouped by MAX-303): where each one goes,
+/// and the rows it draws there.
+///
+/// A comment only knows its byte (`Comment::anchor`). Terminal mode places it with the byte
+/// trace, under the cell of the last char drawn at or before that byte (`cell`): for a line's
+/// LF, which draws nothing, the line's last char. That cell is found once per comment: a
+/// traced cell never moves (its row is absolute, counted from the first row ever), and a byte
+/// that wasn't traced when it came never will be, so `None` is kept too. The comments are then
+/// grouped by that row and drawn (`update_rows`), again only when the comments or their look
+/// changed; the view's layout reads how many rows each line has, the render draws them.
+///
+/// Both caches are keyed by comment id or absolute row, so neither cares about the scroll or
+/// rows leaving the history: a world line is looked up as `first_row + line`, and a row gone
+/// is just never asked for again (the next rebuild leaves it out)
+#[derive(Debug, Default)]
+struct TermComments {
+    /// The cell each comment goes under, by its id; `None` when its byte wasn't traced
+    cells: HashMap<u64, Option<Cell>>,
+    /// The comments' version `cells` was last pruned at: the ids of comments gone are dropped
+    /// once per change of the comments, not once per frame
+    cells_seen: u64,
+    /// The drawn rows of the comments on each main screen row, by its absolute number, each
+    /// with its comment's id (a click on it folds that comment)
+    rows: BTreeMap<u64, Vec<(Line<'static>, u64)>>,
+    /// What `rows` were built for: the comments' version (their bookmark, MAX-303), the hash of
+    /// the look (width, bar, padding), and whether comments are shown
+    rows_key: Option<(u64, u64, bool)>,
+}
+
+impl TermComments {
+    /// The cell `comment` goes under, from the cache or else from the trace
+    /// (`Dump::last_written_to`), then kept
+    fn cell(
+        &mut self,
+        dump: &Dump,
+        rx: &RxStream,
+        encoding: TextEncoding,
+        comment: &Comment,
+    ) -> Option<Cell> {
+        *(self.cells)
+            .entry(comment.id)
+            .or_insert_with(|| dump.last_written_to(rx, comment.anchor, encoding))
+    }
+
+    /// Forgets the cells of the comments gone, when the comments changed since the last time
+    fn prune_cells(&mut self, comments: &Comments) {
+        if self.cells_seen == comments.version() {
+            return;
+        }
+        self.cells_seen = comments.version();
+        let kept: HashSet<u64> = comments.iter().map(|comment| comment.id).collect();
+        self.cells.retain(|id, _| kept.contains(id));
+    }
+
+    /// Builds `rows` again when `key` changed: each comment placed on its cell's row (main
+    /// screen only, rows from `first_row` on), the comments of a row drawn together by `draw`
+    /// in the order of their bytes. Nothing while comments are hidden
+    fn update_rows(
+        &mut self,
+        (dump, rx, encoding): (&Dump, &RxStream, TextEncoding),
+        comments: &Comments,
+        first_row: u64,
+        (look, shown): (u64, bool),
+        draw: impl Fn(&[&Comment]) -> Vec<(Line<'static>, u64)>,
+    ) {
+        // the comments' version is this cache's bookmark (MAX-303): it rebuilds every row
+        // anyway, so "changed since" is all it needs, not which bytes `changes_since` names
+        let key = (comments.version(), look, shown);
+        if self.rows_key == Some(key) {
+            return;
+        }
+        self.rows_key = Some(key);
+        self.prune_cells(comments);
+        self.rows.clear();
+        if !shown {
+            return;
+        }
+        let mut by_row: BTreeMap<u64, Vec<&Comment>> = BTreeMap::new();
+        for comment in comments.iter() {
+            let cell = self.cell(dump, rx, encoding, comment);
+            if let Some(cell) = cell.filter(|cell| !cell.alternate && cell.row >= first_row) {
+                by_row.entry(cell.row).or_default().push(comment);
+            }
+        }
+        self.rows = (by_row.into_iter())
+            .map(|(row, list)| (row, draw(&list)))
+            .collect();
+    }
+
+    /// The comment rows under absolute row `row`, none when it has no comment
+    fn rows_at(&self, row: u64) -> &[(Line<'static>, u64)] {
+        self.rows.get(&row).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// How the scroll offset (`scroller.offset_y`, 0 = the live view, more = further up) maps to
+/// the view's bottom world line, and back (MAX-303). Every conversion between the two goes
+/// through here, so a caller can't count one way and convert back the other.
+///
+/// There are two countings because comment rows change what a step up should do. Without
+/// them the offset counts the grid's rows up from the live view's last one, the blank rows
+/// under the cursor included, as terminal mode always has. With them, those blank rows would
+/// take the place of the lines the comment rows push out at the top (MAX-297 blank-rows fix),
+/// so the offset counts lines up from the content's last one instead, and the first step up
+/// keeps that line at the bottom: the comments show without the lines moving.
+///
+/// ```text
+///  Grid { total: 61 }              Content { floor: 57 }   (3 blank rows under line 57)
+///  offset 0 -> bottom 60           offset 0 -> 57 (live view; in copy mode the same line)
+///  offset 1 -> bottom 59           offset 1 -> 57 (first step: comments show, lines stay)
+///  offset 4 -> bottom 56           offset 4 -> 54
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScrollCount {
+    /// No comment rows (or the alternate screen): `total` is the world lines down to the live
+    /// view's last row (`scrollback + live_rows`), blank rows included
+    Grid { total: usize },
+    /// Comment rows: `floor` is the last world line with text or the cursor, `copy` whether
+    /// copy mode is on (at offset 0 it stays at the live end, which is the floor too)
+    Content { floor: usize, copy: bool },
+}
+
+impl ScrollCount {
+    /// The view's bottom line at `offset`: `offset` rows above the grid's last, or `offset - 1`
+    /// lines above the floor (offsets 0 and 1 both end on the floor)
+    fn bottom_of(self, offset: usize) -> usize {
+        match self {
+            Self::Grid { total } => total.saturating_sub(1).saturating_sub(offset),
+            Self::Content { floor, .. } => floor.saturating_sub(offset.saturating_sub(1)),
+        }
+    }
+
+    /// The offset that puts line `bottom` at the view's bottom: the inverse of `bottom_of`. A
+    /// line at or below the floor can't be lower than the floor: the live end in copy mode
+    /// (offset 0, copy mode keeps the live view), else the first step up (offset 1, the live
+    /// view itself shows no comment rows)
+    fn offset_of(self, bottom: usize) -> usize {
+        match self {
+            Self::Grid { total } => total.saturating_sub(1).saturating_sub(bottom),
+            Self::Content { floor, copy } => match floor.checked_sub(bottom) {
+                Some(above) if above > 0 => above + 1,
+                _ if copy => 0,
+                _ => 1,
+            },
+        }
+    }
+
+    /// What the offset counts back from: when rows come in under a view scrolled up, its
+    /// offset grows by as much as this did, so it keeps showing the same lines. With comment
+    /// rows, a line printed into the blank rows moves the floor but not the grid's last row:
+    /// counted the grid's way, the view would slide by a line
+    fn base(self) -> usize {
+        match self {
+            Self::Grid { total } => total,
+            Self::Content { floor, .. } => floor + 1,
+        }
+    }
+}
+
 pub struct TerminalMode {
     vt100_parser: TerminalParser,
     max_content_scrollback: usize,
@@ -227,16 +386,9 @@ pub struct TerminalMode {
     marks: Marks,
     /// The strongest sign the device is a shell, from its live bytes (MAX-255)
     shell_signal: Option<ShellSignal>,
-    /// The cell each comment goes under, by its id, found once: a traced cell never changes,
-    /// and a byte not traced now never will be (MAX-297). With the comments' version they were
-    /// last pruned at
-    comment_cells: HashMap<u64, Option<Cell>>,
-    comment_cells_version: u64,
-    /// The drawn rows of the comments on each main screen row, by its absolute number, each
-    /// with its comment's id (MAX-297): built by the render, read by the view's layout for
-    /// their counts. With the comments' version and the look they were built for
-    comment_rows: BTreeMap<u64, Vec<(Line<'static>, u64)>>,
-    comment_rows_key: Option<(u64, u64, bool)>,
+    /// Where the comments go and the rows they draw (MAX-297): built by the render, read by
+    /// the view's layout for their counts
+    term_comments: TermComments,
 }
 
 impl TerminalMode {
@@ -286,10 +438,7 @@ impl TerminalMode {
             copy_held: false,
             marks: Marks::default(),
             shell_signal: None,
-            comment_cells: HashMap::new(),
-            comment_cells_version: 0,
-            comment_rows: BTreeMap::new(),
-            comment_rows_key: None,
+            term_comments: TermComments::default(),
         }
     }
 
@@ -960,63 +1109,21 @@ impl TerminalMode {
         Some((at, self.still_shows(&write)))
     }
 
-    /// The cell `comment` goes under (MAX-297): the last char drawn at or before its byte
-    /// (`Dump::last_written_to`), found once. None when nothing there is traced: the byte trace
-    /// off, the runs dropped
-    pub fn comment_cell(
-        &mut self,
-        rx: &RxStream,
-        encoding: TextEncoding,
-        comment: &Comment,
-    ) -> Option<Cell> {
-        *(self.comment_cells)
-            .entry(comment.id)
-            .or_insert_with(|| self.dump.last_written_to(rx, comment.anchor, encoding))
-    }
-
-    /// The cells of the comments gone forgotten, once per change of the comments (MAX-297)
-    pub fn prune_comment_cells(&mut self, comments: &Comments) {
-        if self.comment_cells_version == comments.version() {
-            return;
-        }
-        self.comment_cells_version = comments.version();
-        let kept: HashSet<u64> = comments.iter().map(|comment| comment.id).collect();
-        self.comment_cells.retain(|id, _| kept.contains(id));
-    }
-
     /// The comments' rows on each main screen row (MAX-297), built again when the comments
-    /// changed or `look` did (the hash of what draws them: width, bar, padding): the comments
-    /// on a row's cells together, drawn by `draw`. A comment with no cell, on the alternate
-    /// screen or on a row gone has none. Nothing while they're hidden
+    /// changed or `look` did (the hash of what draws them: width, bar, padding), drawn by
+    /// `draw`: see `TermComments::update_rows`. Called by the render before anything lays the
+    /// view out
     pub fn update_comment_rows(
         &mut self,
         rx: &RxStream,
         encoding: TextEncoding,
         comments: &Comments,
-        (look, shown): (u64, bool),
+        look: (u64, bool),
         draw: impl Fn(&[&Comment]) -> Vec<(Line<'static>, u64)>,
     ) {
-        let key = (comments.version(), look, shown);
-        if self.comment_rows_key == Some(key) {
-            return;
-        }
-        self.comment_rows_key = Some(key);
-        self.prune_comment_cells(comments);
-        self.comment_rows.clear();
-        if !shown {
-            return;
-        }
-        let first = self.first_row();
-        let mut by_row: BTreeMap<u64, Vec<&Comment>> = BTreeMap::new();
-        for comment in comments.iter() {
-            let cell = self.comment_cell(rx, encoding, comment);
-            if let Some(cell) = cell.filter(|cell| !cell.alternate && cell.row >= first) {
-                by_row.entry(cell.row).or_default().push(comment);
-            }
-        }
-        self.comment_rows = (by_row.into_iter())
-            .map(|(row, list)| (row, draw(&list)))
-            .collect();
+        let first_row = self.first_row();
+        let trace = (&self.dump, rx, encoding);
+        (self.term_comments).update_rows(trace, comments, first_row, look, draw);
     }
 
     /// The ids of the comments under world line `line` (MAX-297): the ones whose cell is on it,
@@ -1030,7 +1137,7 @@ impl TerminalMode {
     ) -> Vec<u64> {
         let mut ids = Vec::new();
         for comment in comments.iter() {
-            let cell = self.comment_cell(rx, encoding, comment);
+            let cell = self.term_comments.cell(&self.dump, rx, encoding, comment);
             if cell.and_then(|cell| self.line_of(cell)).map(|(at, _)| at) == Some(line) {
                 ids.push(comment.id);
             }
@@ -1040,8 +1147,7 @@ impl TerminalMode {
 
     /// The comment rows under world line `line`, each with its comment's id (MAX-297)
     pub fn comment_rows_at(&self, line: usize) -> &[(Line<'static>, u64)] {
-        let row = self.first_row() + line as u64;
-        self.comment_rows.get(&row).map_or(&[], Vec::as_slice)
+        self.term_comments.rows_at(self.first_row() + line as u64)
     }
 
     /// Where world line `line` is in the grid once vt100 is scrolled back so it shows (MAX-297):
@@ -1071,7 +1177,7 @@ impl TerminalMode {
 
         let started_on_main = !self.vt100_parser.screen().alternate_screen();
         let cursor_row_before = self.vt100_parser.screen().cursor_position().0 as usize;
-        let base_before = self.scroll_base();
+        let base_before = self.scroll_count().base();
         let lines_before = self.max_content_scrollback;
 
         match feed {
@@ -1135,7 +1241,7 @@ impl TerminalMode {
         let held = started_on_main && self.scroller.offset_y == 0 && self.copy_state.active;
         self.copy_held |= held;
         if started_on_main && (self.scroller.offset_y > 0 || held) {
-            let added = (self.scroll_base() + evicted).saturating_sub(base_before);
+            let added = (self.scroll_count().base() + evicted).saturating_sub(base_before);
             self.scroller.offset_y += added;
             self.reconcile_both_vertical_scroll();
         }
@@ -1735,17 +1841,45 @@ impl TerminalMode {
         self.live_rows().saturating_sub(self.scroller.view_height)
     }
 
-    /// The scroll up to the top of the history: the grid's; with comment rows, the steps from
-    /// the content's last line to the view with line 0 on top, at least one (MAX-297)
+    /// The scroll up to the top of the history. Without comment rows, the grid's own: its pan
+    /// and its history. With them, the offset of the view whose first line is line 0, found
+    /// by laying out from the top (`bottom_for_top(0)`) then converting its bottom line: at
+    /// least 1, the first step up, which shows the comments even when everything fits
     pub fn max_vertical_scroll(&self) -> usize {
         match self.comment_counts() {
             Some(counts) => {
                 let top =
                     TermLayout::bottom_for_top(0, self.view_rows(), self.world_lines(), counts);
-                self.offset_for_bottom(top).max(1)
+                self.scroll_count().offset_of(top).max(1)
             }
             None => self.max_grid_scroll(),
         }
+    }
+
+    /// How the scroll is counted now (MAX-303): from the content's last line while comment
+    /// rows exist on the main screen, from the grid's last row otherwise
+    fn scroll_count(&self) -> ScrollCount {
+        match self.comment_counts() {
+            Some(_) => ScrollCount::Content {
+                floor: self.content_floor(),
+                copy: self.copy_state.active,
+            },
+            None => self.grid_count(),
+        }
+    }
+
+    /// The grid's counting, whatever the comments: `reconcile_both_vertical_scroll` uses it to
+    /// turn the view's bottom line into the scroll vt100 understands
+    fn grid_count(&self) -> ScrollCount {
+        ScrollCount::Grid {
+            total: self.live_total(),
+        }
+    }
+
+    /// The world lines down to the live view's last row: the history kept, then the grid's
+    /// rows down to the cursor or the last content, at least the view's height (`live_rows`)
+    fn live_total(&self) -> usize {
+        self.max_content_scrollback + self.live_rows()
     }
 
     /// The last world line with content or the cursor (MAX-297): the blank grid rows under it
@@ -1753,39 +1887,6 @@ impl TerminalMode {
     fn content_floor(&self) -> usize {
         let rows = self.get_vt100_size().0 as usize;
         (self.max_content_scrollback + self.live_bottom.min(rows)).saturating_sub(1)
-    }
-
-    /// The view's bottom line at scroll `offset` while it lays out comment rows (MAX-297): the
-    /// content's last line at the first step up (or in copy mode at the live end, the
-    /// comments then shown without moving the lines), a line higher at each step after
-    fn laid_bottom(&self, offset: usize) -> usize {
-        self.content_floor()
-            .saturating_sub(offset.saturating_sub(1))
-    }
-
-    /// The scroll that puts world line `bottom` at the view's bottom (MAX-297): counted from
-    /// the content's last line with comment rows (`laid_bottom`), from the live view's last row
-    /// without (its blank rows included, as before)
-    fn offset_for_bottom(&self, bottom: usize) -> usize {
-        if self.comment_counts().is_none() {
-            let total = self.max_content_scrollback + self.live_rows();
-            return total.saturating_sub(1).saturating_sub(bottom);
-        }
-        match self.content_floor().checked_sub(bottom) {
-            Some(above) if above > 0 => above + 1,
-            _ if self.copy_state.active => 0,
-            _ => 1,
-        }
-    }
-
-    /// What the scroll counts back from (MAX-297): the lines down to the content's last one
-    /// with comment rows, down to the live view's last row without; rows coming in below a
-    /// view scrolled up add to its scroll by as much
-    fn scroll_base(&self) -> usize {
-        match self.comment_counts() {
-            Some(_) => self.content_floor() + 1,
-            None => self.max_content_scrollback + self.live_rows(),
-        }
     }
 
     /// The scroll the grid takes: its pan, and the history on the main screen
@@ -1806,13 +1907,14 @@ impl TerminalMode {
         self.scroller.max_scroll_y = max_total;
         self.scroller.clamp();
 
-        // laying out comment rows, the grid follows the layout's bottom line, so what reads
-        // vt100's scroll reads about the rows shown (MAX-297)
+        // vt100 only knows the grid's counting. While comment rows are laid out, the offset
+        // counts the content's way: the view's bottom line it gives is turned back into the
+        // grid offset ending on that same line, so what reads vt100's scroll (links, the plain
+        // drawing path) reads about the lines shown (MAX-297, MAX-303)
         let offset = match self.laid_counts() {
             Some(_) => {
-                let total = self.max_content_scrollback + self.live_rows();
-                let bottom = self.laid_bottom(self.scroller.offset_y);
-                (total.saturating_sub(1).saturating_sub(bottom)).min(self.max_grid_scroll())
+                let bottom = self.scroll_count().bottom_of(self.scroller.offset_y);
+                (self.grid_count().offset_of(bottom)).min(self.max_grid_scroll())
             }
             None => self.scroller.offset_y,
         };
@@ -1932,10 +2034,10 @@ impl TerminalMode {
     /// Scrolls so the view's last world line is `line_idx` (clamped), with its comment rows
     /// under it
     fn scroll_to_bottom_line(&mut self, line_idx: usize) {
-        if self.max_content_scrollback + self.live_rows() == 0 {
+        if self.live_total() == 0 {
             return;
         }
-        let target_offset = self.offset_for_bottom(line_idx);
+        let target_offset = self.scroll_count().offset_of(line_idx);
 
         self.scroller.max_scroll_y = self.max_vertical_scroll();
         self.scroller.scroll_to(target_offset);
@@ -2232,14 +2334,14 @@ impl TerminalMode {
     }
 
     /// The view laid out (MAX-297): the world lines shown with the comment rows under them,
-    /// anchored on the bottom line the scroll gives, counted from the content's last line
-    /// (`laid_bottom`): the blank grid rows under it never push lines out. Without comment
-    /// rows, or on the live view, the grid's rows as they are
+    /// anchored on the bottom line the scroll gives (counted the content's way, see
+    /// `ScrollCount`: the blank grid rows under the content never push lines out). Without
+    /// comment rows, or on the live view, the grid's rows as they are
     pub fn layout(&self) -> TermLayout {
         let lines = self.world_lines();
         match self.laid_counts() {
             Some(counts) => {
-                let bottom = self.laid_bottom(self.scroller.offset_y);
+                let bottom = self.scroll_count().bottom_of(self.scroller.offset_y);
                 TermLayout::lay_out(bottom, self.view_rows(), lines, counts)
             }
             None => {
@@ -2252,11 +2354,11 @@ impl TerminalMode {
     /// The number of rows each world line's comments take (MAX-297); none on the alternate screen or
     /// without comment rows
     fn comment_counts(&self) -> Option<impl Fn(usize) -> usize + '_> {
-        if self.comment_rows.is_empty() || self.vt100_screen().alternate_screen() {
+        if self.term_comments.rows.is_empty() || self.vt100_screen().alternate_screen() {
             return None;
         }
         let first = self.first_row();
-        Some(move |line: usize| (self.comment_rows.get(&(first + line as u64))).map_or(0, Vec::len))
+        Some(move |line: usize| self.term_comments.rows_at(first + line as u64).len())
     }
 
     /// `comment_counts` while the view shows comment rows: scrolled up or in copy mode, not on
@@ -2756,13 +2858,13 @@ impl TerminalMode {
         view_w: usize,
         view_h: usize,
     ) {
-        let total_world_lines = self.max_content_scrollback + self.live_rows();
-        if total_world_lines == 0 || target_row >= total_world_lines {
+        let total = self.live_total();
+        if total == 0 || target_row >= total {
             return;
         }
 
         let bottom = self.bottom_for_middle(target_row, view_h);
-        let target_scroll_y = self.offset_for_bottom(bottom);
+        let target_scroll_y = self.scroll_count().offset_of(bottom);
 
         self.scroller.max_scroll_y = self.max_vertical_scroll();
         self.scroller.scroll_to(target_scroll_y);

@@ -816,3 +816,29 @@ fn bytes_not_fed_hold_no_line() {
     lm.clear_history();
     assert!(lm.rx_gaps.is_empty());
 }
+
+/// MAX-303: line mode's row heights keep their own bookmark in the comments: each frame gets
+/// the changes since the last one it drew, then nothing until something changes again. Frames
+/// in terminal mode don't move it: back in line mode, the changes made meanwhile come at once.
+/// How: a comment added, asked twice; two more added "while in terminal mode", asked once
+#[test]
+fn comment_changes_since_the_last_frame() {
+    use crate::comments::{Changes, Comment, CommentSource, Comments};
+    let comment = |anchor| {
+        Comment::new(
+            anchor,
+            CommentSource::User,
+            String::new(),
+            Timestamp::UNIX_EPOCH,
+        )
+    };
+    let mut lm = line_mode(10);
+    let mut comments = Comments::default();
+    comments.add(comment(4));
+    assert_eq!(lm.comment_changes(&comments), Changes::Bytes(vec![4]));
+    assert_eq!(lm.comment_changes(&comments), Changes::None);
+
+    comments.add(comment(9));
+    comments.add(comment(12));
+    assert_eq!(lm.comment_changes(&comments), Changes::Bytes(vec![9, 12]));
+}

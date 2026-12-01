@@ -267,7 +267,7 @@ pub fn render_monitor(
         app.settings().comments.show.hash(&mut hasher);
         hasher.finish()
     };
-    let comment_changes = app.comments.take_changes();
+    let comment_changes = app.line_mode.comment_changes(&app.comments);
     let mut row_heights = app.line_mode.take_row_heights(heights_key);
     row_heights.resize(total_entries, 0);
     // a line whose comments changed is counted again (MAX-297)

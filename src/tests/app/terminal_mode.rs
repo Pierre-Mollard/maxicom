@@ -154,13 +154,14 @@ impl Term {
         self.mode.written_at(&self.rx, offset, encoding)
     }
 
-    /// The cell a comment numbered `id` on byte `anchor` goes under (MAX-297)
+    /// The cell a comment numbered `id` on byte `anchor` goes under (MAX-297), from the
+    /// comments' cache
     fn comment_cell(&mut self, id: u64, anchor: u64) -> Option<Cell> {
         let mut comment =
             Comment::new(anchor, CommentSource::User, String::new(), Timestamp::now());
         comment.id = id;
-        self.mode
-            .comment_cell(&self.rx, TextEncoding::Utf8, &comment)
+        let mode = &mut self.mode;
+        (mode.term_comments).cell(&mode.dump, &self.rx, TextEncoding::Utf8, &comment)
     }
 }
 
@@ -1783,11 +1784,11 @@ fn comment_cells_are_cached() {
         String::new(),
         Timestamp::now(),
     ));
-    tm.prune_comment_cells(&comments);
-    assert_eq!(tm.comment_cells.len(), 1, "comment 0 kept");
+    tm.term_comments.prune_cells(&comments);
+    assert_eq!(tm.term_comments.cells.len(), 1, "comment 0 kept");
     comments.clear();
-    tm.prune_comment_cells(&comments);
-    assert!(tm.comment_cells.is_empty());
+    tm.term_comments.prune_cells(&comments);
+    assert!(tm.term_comments.cells.is_empty());
 }
 
 /// 60 numbered lines on a 10-row grid as tall as the view: line `i` is world line `i`, the
@@ -1805,7 +1806,7 @@ fn sixty_lines() -> Term {
 /// Comment rows under the world lines listed, as the render builds them (MAX-297)
 fn with_comment_rows(tm: &mut Term, list: &[(usize, usize)]) {
     let first = tm.first_row();
-    tm.comment_rows = (list.iter())
+    tm.term_comments.rows = (list.iter())
         .map(|&(line, count)| (first + line as u64, vec![(Line::from("c"), 0); count]))
         .collect();
 }
@@ -1995,6 +1996,40 @@ fn restore_separator_on_top_with_comment_rows() {
     );
     assert_eq!(layout.screen_row_of(separator), Some(8));
     assert_eq!(layout.screen_row_of(separator - 1), Some(5), "{layout:?}");
+}
+
+/// MAX-303: the grid's counting is the old arithmetic, offset rows up from the last one, and
+/// converts back to the same offset; the content's keeps the floor at the bottom for offsets 0
+/// and 1, then a line a step, and converts back to the offset that gives the line, a line at
+/// or below the floor to the live end in copy mode, else to the first step. Each grows its
+/// base by what came in: the grid by its rows, the content by its lines.
+/// How: the numbers of `ScrollCount`'s doc: 61 grid lines, a floor on line 57
+#[test]
+fn scroll_counts_and_their_inverse() {
+    let grid = ScrollCount::Grid { total: 61 };
+    for (offset, bottom) in [(0, 60), (1, 59), (4, 56)] {
+        assert_eq!(grid.bottom_of(offset), bottom);
+        assert_eq!(grid.offset_of(bottom), offset);
+    }
+    assert_eq!(grid.base(), 61);
+
+    let content = ScrollCount::Content {
+        floor: 57,
+        copy: false,
+    };
+    for (offset, bottom) in [(0, 57), (1, 57), (2, 56), (4, 54)] {
+        assert_eq!(content.bottom_of(offset), bottom, "offset {offset}");
+    }
+    for (bottom, offset) in [(57, 1), (60, 1), (56, 2), (54, 4)] {
+        assert_eq!(content.offset_of(bottom), offset, "bottom {bottom}");
+    }
+    let copy = ScrollCount::Content {
+        floor: 57,
+        copy: true,
+    };
+    assert_eq!(copy.offset_of(57), 0, "copy mode stays at the live end");
+    assert_eq!(copy.offset_of(54), 4);
+    assert_eq!(content.base(), 58);
 }
 
 // ---- MAX-270: differences found against minicom ----
