@@ -2348,7 +2348,8 @@ fn settings_scroll_on_a_short_screen() {
 /// narrower screen has one column, scrolled. Each value is padded to the longest one, so
 /// the popup keeps its width as they change (the mode, `Line` or `Terminal`). MAX-230: the
 /// raw panel's and the plot's rows sit together, after Mouse. MAX-235: the values read the
-/// same way, words in Title Case, switches `On` / `Off`, acronyms in capitals.
+/// same way, words in Title Case, switches `On` / `Off`, acronyms in capitals. MAX-297:
+/// Comments last in General, a setting of both modes.
 /// How: the popup at 80x24, a click on Query Answers, `N` three times, `M`; then at 60x24.
 #[test]
 fn settings_in_two_columns() {
@@ -2364,10 +2365,10 @@ fn settings_in_two_columns() {
     for row in [
         "General                           Line Mode",
         "[M] Input Mode    : Line          [W] Line Wrap     : Word-Wrap",
-        "[Z] Mouse         : On            [F] Comments      : On",
-        "[V] Plot          : Off           Terminal Mode",
-        "                                  [S] Size Mode     : Auto     ",
-        "Newlines                          [R] Query Answers : On",
+        "[B] Byte Inspect  : Off           Terminal Mode",
+        "[V] Plot          : Off           [S] Size Mode     : Auto     ",
+        "[F] Comments      : On            [R] Query Answers : On",
+        "Newlines                          [X] Backspace     : DEL",
         "Newlines",
         "[N] Line Enter    : LF",
         "Files",
@@ -8159,6 +8160,8 @@ fn hover() {
 
     let rows = h.draw();
     let echo = cell_of(&rows, "Local Echo");
+    // the mouse off the popup first: the menu's Settings row can be on Local Echo's
+    moved(&mut h, (0, 0));
     assert!(!moved(&mut h, echo));
     h.draw();
     assert!(reversed(&h, echo));
@@ -13069,7 +13072,7 @@ fn comments_under_their_lines() {
         ]
     );
     let buffer = h.terminal.backend().buffer();
-    let (theme, background) = (&h.theme, h.theme.line_mode.comment.bg);
+    let (theme, background) = (&h.theme, h.theme.ui.comment.bg);
     assert_eq!(buffer[(0, 1)].fg, theme.palette.main, "the user's bar");
     assert_eq!(buffer[(0, 7)].fg, theme.palette.api, "claude's bar");
     // the last text column, the scrollbar's after it
@@ -13080,7 +13083,7 @@ fn comments_under_their_lines() {
 }
 
 /// MAX-297: with the history's borders, the bar goes beside the left border, or in its cell
-/// with `comment_bar = "border"`, the text then on the view's first column and the comment's
+/// with `comments.bar = "border"`, the text then on the view's first column and the comment's
 /// background over the border cell.
 /// How: borders shown, `commented_lines` without padding, the "boot" comment's row, the bar
 /// inset then in the border.
@@ -13088,7 +13091,7 @@ fn comments_under_their_lines() {
 fn comment_bar_beside_or_in_the_border() {
     let mut h = commented_lines(40, 14);
     h.app.settings_mut().ui.show_borders = true;
-    h.app.settings_mut().line_mode.comment_padding = false;
+    h.app.settings_mut().comments.padding = false;
     let row = |h: &mut Harness| {
         let rows = h.draw();
         let y = rows
@@ -13100,12 +13103,12 @@ fn comment_bar_beside_or_in_the_border() {
     let (inset, _) = row(&mut h);
     assert!(inset.starts_with("│┃ the board came up"), "{inset}");
 
-    h.app.settings_mut().line_mode.comment_bar = crate::configs::settings::CommentBar::Border;
+    h.app.settings_mut().comments.bar = crate::configs::settings::CommentBar::Border;
     let (merged, y) = row(&mut h);
     assert!(merged.starts_with("┃the board came up"), "{merged}");
     let buffer = h.terminal.backend().buffer();
     assert_eq!(buffer[(0, y)].fg, h.theme.palette.main);
-    assert_eq!(Some(buffer[(0, y)].bg), h.theme.line_mode.comment.bg);
+    assert_eq!(Some(buffer[(0, y)].bg), h.theme.ui.comment.bg);
 }
 
 /// MAX-297: a narrower view wraps the comments again, nothing cut: their rows follow the
@@ -13114,7 +13117,7 @@ fn comment_bar_beside_or_in_the_border() {
 #[test]
 fn comments_wrap_again_on_resize() {
     let mut h = commented_lines(40, 16);
-    h.app.settings_mut().line_mode.comment_padding = false;
+    h.app.settings_mut().comments.padding = false;
     h.draw();
     h.terminal.backend_mut().resize(26, 16);
     let rows = h.draw();
@@ -13154,7 +13157,7 @@ fn comments_wrap_again_on_resize() {
 #[test]
 fn comment_rows_count_in_the_scroll() {
     let mut h = Harness::line_mode(LineDisplayMode::Pretty, 40, 10);
-    h.app.settings_mut().line_mode.comment_padding = false;
+    h.app.settings_mut().comments.padding = false;
     for i in 0..20 {
         h.app.feed_rx(format!("line {i:02}\r\n").as_bytes());
     }
@@ -13190,7 +13193,7 @@ fn comment_rows_count_in_the_scroll() {
     assert_eq!(top[4].trim_end(), "│ line 01");
     assert_eq!(views.len(), before + 3 + 1);
 
-    h.app.settings_mut().line_mode.comment_padding = true;
+    h.app.settings_mut().comments.padding = true;
     h.draw();
     assert_eq!(h.app.line_mode.scroll_status().max_scroll, before + 5);
 }
@@ -13202,7 +13205,7 @@ fn comment_rows_count_in_the_scroll() {
 fn comments_are_not_panned() {
     let mut h = Harness::line_mode(LineDisplayMode::Pretty, 40, 8);
     h.app.settings_mut().line_mode.wrap_mode = crate::configs::WrapMode::Truncate;
-    h.app.settings_mut().line_mode.comment_padding = false;
+    h.app.settings_mut().comments.padding = false;
     h.app
         .feed_rx(format!("start {}\r\n", "x".repeat(80)).as_bytes());
     add_comment(&mut h, &Origin::CommandLine, 0, "a note");
@@ -13219,7 +13222,7 @@ fn comments_are_not_panned() {
 fn raw_panel_beside_comments() {
     let mut h = commented_lines(100, 12);
     h.app.settings_mut().raw_side.view = RawSideView::Hex;
-    h.app.settings_mut().line_mode.comment_padding = false;
+    h.app.settings_mut().comments.padding = false;
     let rows = h.draw();
     let mem = rows
         .iter()
@@ -13290,7 +13293,7 @@ fn click_folds_a_comment() {
 fn copy_mode_keys_fold_comments() {
     use crossterm::event::KeyCode;
     let mut h = commented_lines(40, 16);
-    h.app.settings_mut().line_mode.comment_padding = false;
+    h.app.settings_mut().comments.padding = false;
     h.draw();
     h.app.update(Action::CopyMode(CopyModeAction::Enter));
     h.app.update(Action::CopyMode(CopyModeAction::JumpToTop));
@@ -13349,4 +13352,261 @@ fn hidden_comments_take_no_row() {
     )));
     h.app.notifications.dismiss_all();
     assert_eq!(h.draw()[..14], shown[..14]);
+}
+
+// ---- MAX-297 split E: comments in terminal mode ----
+
+/// Terminal mode on 40x12 (11 rows of view, no borders), `count` lines "line NN" received
+/// through the app (the byte trace on), a comment of the user's under line 25: its LF, byte 233
+fn terminal_commented(count: usize) -> Harness {
+    let mut h = Harness::line_mode_with(LineDisplayMode::Pretty, 40, 12, |s| {
+        s.mode = Mode::Terminal;
+    });
+    h.draw();
+    let lines: String = (0..count).map(|i| format!("line {i:02}\r\n")).collect();
+    h.app.feed_rx(lines.as_bytes());
+    add_comment(&mut h, &Origin::CommandLine, 25 * 9 + 8, "about line 25");
+    h
+}
+
+/// The view's rows without the scrollbar's column, their blank end cut
+fn view_rows(h: &mut Harness) -> Vec<String> {
+    let height = h.app.frame_areas().content.height as usize;
+    text_rows(h, height)
+}
+
+/// MAX-297: the live view stays as the device drew it; scrolled up, the comment's rows (its
+/// padding included) sit under its line, the lines above pushed out at the top, the bottom
+/// line kept; its bar in the user's color, its background across the row.
+/// How: `terminal_commented` with 60 lines, live, then scrolled up 34 (line 27 at the bottom,
+/// in the history: the first step keeps line 60, the cursor's, at the bottom)
+#[test]
+fn terminal_comment_rows_when_scrolled() {
+    let mut h = terminal_commented(60);
+    let live: Vec<String> = (50..60).map(|i| format!("line {i:02}")).collect();
+    assert_eq!(view_rows(&mut h)[..10], live[..]);
+
+    h.app.terminal_mode.scroll_up(34);
+    let scrolled = h.app.terminal_mode.vt100_screen().scrollback();
+    assert!(scrolled > 0);
+    assert_eq!(
+        view_rows(&mut h),
+        [
+            "line 20",
+            "line 21",
+            "line 22",
+            "line 23",
+            "line 24",
+            "line 25",
+            "┃",
+            "┃ about line 25",
+            "┃",
+            "line 26",
+            "line 27",
+        ]
+    );
+    let buffer = h.terminal.backend().buffer();
+    assert_eq!(buffer[(0, 7)].fg, h.theme.palette.main);
+    assert_eq!(Some(buffer[(30, 7)].bg), h.theme.ui.comment.bg);
+    assert_ne!(Some(buffer[(30, 5)].bg), h.theme.ui.comment.bg);
+    // vt100 back where the scroll put it, and the device's text never holds a comment
+    assert_eq!(h.app.terminal_mode.vt100_screen().scrollback(), scrolled);
+    let text = h.app.terminal_mode.all_text_lines().join("\n");
+    assert!(!text.contains("about"));
+}
+
+/// MAX-297: copy mode shows the rows at the live end too; a click on one folds its comment,
+/// a click on a line doesn't. Hidden, no rows.
+/// How: `terminal_commented`, copy mode, a click on the comment's text row, then on line 24;
+/// `show-comments` off
+#[test]
+fn terminal_comment_rows_in_copy_mode_and_folded() {
+    let mut h = terminal_commented(30);
+    h.app.update(Action::CopyMode(CopyModeAction::Enter));
+    let rows = view_rows(&mut h);
+    let at = rows
+        .iter()
+        .position(|row| row == "┃ about line 25")
+        .unwrap();
+    assert_eq!(rows[at - 2], "line 25");
+    assert_eq!(
+        rows.last().map(String::as_str),
+        Some(""),
+        "the cursor's line"
+    );
+
+    click(&mut h, (5, at as u16));
+    assert!(h.app.comments.iter().all(|comment| comment.collapsed));
+    let rows = view_rows(&mut h);
+    let at = rows.iter().position(|row| row == "line 25").unwrap();
+    assert!(rows[at + 1].starts_with("┃ about line 25"), "{rows:#?}");
+    assert_eq!(rows[at + 2], "line 26", "one row, no padding");
+    click(&mut h, (5, at as u16 - 1));
+    assert!(h.app.comments.iter().all(|comment| comment.collapsed));
+
+    h.app.settings_mut().comments.show = false;
+    assert!(!view_rows(&mut h).iter().any(|row| row.contains('┃')));
+}
+
+/// MAX-297: on the live view, a row holding comments gets the bar in the left border's cell,
+/// in the color of who wrote it; none without borders. Scrolled up, the rows show from the
+/// border's cell with `comments.bar = "border"`.
+/// How: `terminal_commented` with borders, live; then scrolled up 3, the bar in the border
+#[test]
+fn terminal_live_bars_and_bar_in_the_border() {
+    let mut h = terminal_commented(30);
+    h.app.settings_mut().ui.show_borders = true;
+    let rows = h.draw();
+    let y = rows.iter().position(|row| row.contains("line 25")).unwrap();
+    assert!(rows[y].starts_with("┃line 25"), "{}", rows[y]);
+    assert_eq!(
+        h.terminal.backend().buffer()[(0, y as u16)].fg,
+        h.theme.palette.main
+    );
+    assert!(rows[y - 1].starts_with("│line 24"), "{}", rows[y - 1]);
+
+    h.app.settings_mut().comments.bar = crate::configs::settings::CommentBar::Border;
+    h.app.terminal_mode.scroll_up(3);
+    let rows = h.draw();
+    assert!(
+        rows.iter().any(|row| row.starts_with("┃about line 25")),
+        "{rows:#?}"
+    );
+}
+
+/// MAX-297: the comment rows wrap again when the view's width changes; a comment on the
+/// alternate screen shows nowhere.
+/// How: a long comment on line 25, scrolled up, at 40 then 24 columns; then the alternate
+/// screen with a line and a comment on it, scrolled up
+#[test]
+fn terminal_comment_rows_wrap_again_and_not_on_the_alternate_screen() {
+    let mut h = terminal_commented(30);
+    h.app.update(Action::App(AppAction::ClearComments));
+    let text = "a comment long enough to wrap on a narrow view";
+    add_comment(&mut h, &Origin::CommandLine, 25 * 9 + 8, text);
+    h.app.terminal_mode.scroll_up(3);
+    let count = |h: &mut Harness| h.draw().iter().filter(|row| row.starts_with('┃')).count();
+    assert_eq!(count(&mut h), 4);
+    h.terminal.backend_mut().resize(24, 12);
+    assert_eq!(count(&mut h), 5);
+
+    let mut h = terminal_commented(30);
+    h.app.update(Action::App(AppAction::ClearComments));
+    let start = h.app.rx_bytes.end();
+    h.app.feed_rx(b"\x1b[?1049h\x1b[Hon the alt screen\r\n");
+    add_comment(&mut h, &Origin::CommandLine, start + 8 + 3 + 17 + 1, "alt");
+    h.app.update(Action::CopyMode(CopyModeAction::Enter));
+    assert!(!h.draw().iter().any(|row| row.contains('┃')));
+}
+
+/// The screen row showing `text`
+fn row_with(rows: &[String], text: &str) -> u16 {
+    let found = rows.iter().position(|row| row.contains(text));
+    found.unwrap_or_else(|| panic!("{text} in {rows:#?}")) as u16
+}
+
+/// MAX-297: the overlays land on a line's row under a comment's rows: the copy cursor, the
+/// selection (not on the comment's rows), a search match, a mark jump's flash, a mark's
+/// letter in the border.
+/// How: `terminal_commented` with 60 lines scrolled up 34 (line 26 on row 9, under the
+/// comment's 3 rows): copy mode up to line 26, `V`; a search for "line 26"; mark `a` on line
+/// 26 jumped to, borders shown
+#[test]
+fn terminal_overlays_under_comment_rows() {
+    let mut h = terminal_commented(60);
+    h.app.terminal_mode.scroll_up(34);
+    h.draw();
+    h.app.update(Action::CopyMode(CopyModeAction::Enter));
+    h.app.update(Action::CopyMode(CopyModeAction::MoveUp));
+    let rows = h.draw();
+    assert_eq!(row_with(&rows, "line 26"), 9);
+    assert_eq!(cursor_cell(&mut h), (0, 9));
+
+    h.app.update(Action::CopyMode(CopyModeAction::SelectLine));
+    h.draw();
+    let selected = h.theme.ui.selection_style(false).bg;
+    let buffer = h.terminal.backend().buffer();
+    assert_eq!(buffer[(2, 9)].style().bg, selected);
+    assert_ne!(
+        buffer[(2, 8)].style().bg,
+        selected,
+        "the comment's padding row"
+    );
+    assert_ne!(buffer[(2, 5)].style().bg, selected, "line 25");
+    h.app.update(Action::CopyMode(CopyModeAction::Exit));
+
+    search(&mut h, "line 26");
+    let rows = h.draw();
+    let y = row_with(&rows, "line 26");
+    assert!(
+        rows[y as usize - 1].starts_with('┃'),
+        "under the comment: {rows:#?}"
+    );
+    let active = h.theme.search.search_match_active.bg;
+    assert_eq!(h.terminal.backend().buffer()[(0, y)].style().bg, active);
+    h.app.update(Action::Search(SearchModeAction::Cancel));
+
+    h.app.settings_mut().ui.show_borders = true;
+    assert!(h.app.terminal_mode.add_mark_at('a', 26).is_some());
+    h.app.update(Action::App(AppAction::Mark(
+        crate::inputs::MarkAction::Jump('a'),
+    )));
+    let rows = h.draw();
+    let y = row_with(&rows, "line 26");
+    assert!(
+        rows[y as usize - 1].contains("┃"),
+        "under the comment: {rows:#?}"
+    );
+    assert!(rows[y as usize].starts_with('a'), "{}", rows[y as usize]);
+    let owner = h.app.terminal_mode.marks().owner('a');
+    let flash = crate::ui::common::flash_style(owner, &h.theme).bg;
+    assert_eq!(h.terminal.backend().buffer()[(20, y)].style().bg, flash);
+}
+
+/// MAX-297: with timestamps, each line's time stays on its row, the comment's rows drawn over
+/// the gutter from its left edge.
+/// How: `terminal_commented` with 60 lines and timestamps, scrolled up 34
+#[test]
+fn terminal_timestamps_beside_comment_rows() {
+    let mut h = terminal_commented(60);
+    h.app.settings_mut().show_timestamps = true;
+    h.app.terminal_mode.scroll_up(34);
+    let rows = h.draw();
+    let comment = row_with(&rows, "about line 25") as usize;
+    assert!(rows[comment].starts_with("┃ about line 25"), "{rows:#?}");
+    for line in ["line 25", "line 26"] {
+        let row = &rows[row_with(&rows, line) as usize];
+        assert!(row.starts_with('['), "a time before {line}: {row}");
+    }
+}
+
+/// MAX-297: in terminal copy mode `z` folds the comments of the cursor's line, found by the
+/// cell each one goes under, `Z` all of them; a line without one says so.
+/// How: `terminal_commented` with 30 lines and a second comment under line 27: copy mode on
+/// line 25, `z` twice; on line 24, `z`; `Z`
+#[test]
+fn terminal_copy_mode_keys_fold_comments() {
+    use crossterm::event::KeyCode;
+    let mut h = terminal_commented(30);
+    add_comment(&mut h, &claude(), 27 * 9 + 8, "about line 27");
+    h.draw();
+    h.app.update(Action::CopyMode(CopyModeAction::Enter));
+    let collapsed =
+        |h: &Harness| -> Vec<bool> { h.app.comments.iter().map(|c| c.collapsed).collect() };
+
+    h.app.terminal_mode.go_to_row(25);
+    key_do(&mut h, KeyCode::Char('z'), KeyModifiers::NONE);
+    assert_eq!(collapsed(&h), [true, false]);
+    let rows = h.draw();
+    assert!(has(&rows, "┃ about line 25"), "{rows:#?}");
+    key_do(&mut h, KeyCode::Char('z'), KeyModifiers::NONE);
+    assert_eq!(collapsed(&h), [false, false]);
+
+    h.app.terminal_mode.go_to_row(24);
+    key_do(&mut h, KeyCode::Char('z'), KeyModifiers::NONE);
+    let toasts = h.app.notifications.active_toasts();
+    assert_eq!(toasts.last().unwrap().message, "No comment on this line");
+
+    key_do(&mut h, KeyCode::Char('Z'), KeyModifiers::SHIFT);
+    assert_eq!(collapsed(&h), [true, true]);
 }

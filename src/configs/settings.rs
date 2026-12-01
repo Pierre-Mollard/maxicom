@@ -843,13 +843,6 @@ pub struct LineModeConfig {
     pub shell_hint: bool,
     pub show_partial_rx: bool,
     pub entry_spacing: usize,
-    /// The comments drawn under their lines (MAX-297); hidden, they are kept
-    pub show_comments: bool,
-    /// A row above, between and below a line's comments, with their bar and background, so
-    /// they stand apart from the lines (MAX-297)
-    pub comment_padding: bool,
-    /// Where a comment's bar goes: before its text, or in the history's left border (MAX-297)
-    pub comment_bar: CommentBar,
     pub prefix_place: PrefixPlace,
     pub inset_prefix: InsetPrefix,
     pub unfocused_cursor_glyph: String,
@@ -871,9 +864,6 @@ impl Default for LineModeConfig {
             shell_hint: true,
             show_partial_rx: true,
             entry_spacing: 0,
-            show_comments: true,
-            comment_padding: true,
-            comment_bar: CommentBar::default(),
             prefix_place: PrefixPlace::default(),
             inset_prefix: InsetPrefix::default(),
             unfocused_cursor_glyph: String::from("█"),
@@ -881,6 +871,29 @@ impl Default for LineModeConfig {
             prompt_vi_prefix: String::from("< "),
             prompt_hidden_left: String::from("◀"),
             prompt_hidden_right: String::from("▶"),
+        }
+    }
+}
+
+/// How the comments show (MAX-297), in both modes
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CommentsConfig {
+    /// The comments drawn under their lines; hidden, they are kept
+    pub show: bool,
+    /// A row above, between and below a line's comments, with their bar and background, so
+    /// they stand apart from the lines
+    pub padding: bool,
+    /// Where a comment's bar goes: before its text, or in the history's left border
+    pub bar: CommentBar,
+}
+
+impl Default for CommentsConfig {
+    fn default() -> Self {
+        Self {
+            show: true,
+            padding: true,
+            bar: CommentBar::default(),
         }
     }
 }
@@ -1255,6 +1268,7 @@ pub struct SettingsConfig {
     pub inactivity_detach_timeout: Duration,
     pub line_mode: LineModeConfig,
     pub terminal_mode: TerminalModeConfig,
+    pub comments: CommentsConfig,
     pub capture: CaptureConfig,
     pub sessions: SessionsConfig,
     pub screenshot: ScreenshotConfig,
@@ -1294,6 +1308,7 @@ impl Default for SettingsConfig {
             timestamp_format: String::from("[%H:%M:%S%.3f]"),
             line_mode: LineModeConfig::default(),
             terminal_mode: TerminalModeConfig::default(),
+            comments: CommentsConfig::default(),
             capture: CaptureConfig::default(),
             sessions: SessionsConfig::default(),
             screenshot: ScreenshotConfig::default(),

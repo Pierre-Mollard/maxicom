@@ -306,9 +306,6 @@ See [Line mode](line-mode.md).
 | `shell_hint` | `true` | Tell once when the device looks like a shell: [Line mode](line-mode.md#the-shell-hint) |
 | `show_partial_rx` | `true` | Show the line still coming in |
 | `entry_spacing` | `0` | Blank rows between lines |
-| `show_comments` | `true` | Show the [comments](comments.md) |
-| `comment_padding` | `true` | A row above, between and below a line's comments |
-| `comment_bar` | `"inset"` | Where a comment's bar goes: `inset`, `border` |
 | `prefix_place` | `"border"` | Row marks: `border`, `inset`, `none` |
 | `inset_prefix` | `{ line = "> ", wrap = "  ", partial = "… " }` | The marks of `inset` |
 | `unfocused_cursor_glyph` | `"█"` | The input's cursor while unfocused |
@@ -333,6 +330,16 @@ See [Terminal mode](terminal-mode.md).
 | `answer_groups` | `["status", "identity", "size", "modes"]` | Which queries are answered, none when empty, see [Answering the device's queries](terminal-mode.md#answering-the-devices-queries) |
 | `notify_unhandled` | `[]` | A notification counting what the terminal received but didn't handle, for these groups, see [What the terminal doesn't handle](terminal-mode.md#what-the-terminal-doesnt-handle) |
 | `mark_unhandled` | `[]` | A marker in the cell where something of these groups wasn't handled, see [Markers on the screen](terminal-mode.md#markers-on-the-screen) |
+
+### `[comments]`
+
+How the [comments](comments.md#settings) show.
+
+| Setting | Default | |
+| --- | --- | --- |
+| `show` | `true` | Show the comments |
+| `padding` | `true` | A row above, between and below a line's comments |
+| `bar` | `"inset"` | Where a comment's bar goes: `inset`, `border` |
 
 ### `[link]`
 

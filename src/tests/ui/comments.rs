@@ -63,7 +63,7 @@ fn client_comment_rows() {
             "┃          aaaa         ",
         ]
     );
-    let background = theme.line_mode.comment.bg;
+    let background = theme.ui.comment.bg;
     for span in rows.iter().flat_map(|row| &row.spans) {
         assert_eq!(span.style.bg, background, "{:?}", span.content);
     }
@@ -137,7 +137,7 @@ fn padding_rows_around_a_lines_comments() {
     let bars: Vec<_> = rows.iter().map(|(row, _)| row.spans[0].style.fg).collect();
     let (main, api) = (Some(palette.main), Some(palette.api));
     assert_eq!(bars, [main, main, api, api, api]);
-    let background = theme.line_mode.comment.bg;
+    let background = theme.ui.comment.bg;
     assert!(
         rows[0]
             .0

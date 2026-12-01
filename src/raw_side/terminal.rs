@@ -135,6 +135,22 @@ impl Dump {
         (self.writes_of(rx, run, encoding).into_iter()).find(|write| write.bytes.contains(&offset))
     }
 
+    /// The cell of the last char drawn at or before byte `offset` (MAX-297): where a comment on
+    /// that byte goes. Its byte is mostly a line end, which draws nothing: the line's last char
+    /// then, on the row it wrapped to. None when no run that far back is kept
+    pub fn last_written_to(
+        &self,
+        rx: &RxStream,
+        offset: u64,
+        encoding: TextEncoding,
+    ) -> Option<Cell> {
+        let run = self.writes.last_to(offset)?;
+        (self.writes_of(rx, run, encoding).into_iter())
+            .take_while(|write| write.bytes.start <= offset)
+            .last()
+            .map(|write| write.cell)
+    }
+
     /// The writes to `cell`, newest first, `max` at most
     pub fn writes_to(
         &self,

@@ -304,8 +304,8 @@ value as `settings.toml` writes it, like `word` or `grow_only`.
 
 | Name | Setting |
 | --- | --- |
-| `mode`, `encoding`, `local-echo`, `timestamps`, `mouse`, `answer-queries`, `byte-trace`, `add-cr`, `add-lf` | As `mode`, `encoding` and `set` take them |
-| `line-wrap`, `indent-wrap`, `prefix-place`, `display-mode`, `display-raw`, `tx-eol`, `show-comments` | Line mode's wrapping, prefixes, display, raw view, line ending and comments |
+| `mode`, `encoding`, `local-echo`, `timestamps`, `mouse`, `answer-queries`, `byte-trace`, `add-cr`, `add-lf`, `show-comments` | As `mode`, `encoding` and `set` take them |
+| `line-wrap`, `indent-wrap`, `prefix-place`, `display-mode`, `display-raw`, `tx-eol` | Line mode's wrapping, prefixes, display, raw view and line ending |
 | `size-mode`, `backspace` | Terminal mode's size mode and Backspace byte |
 | `plot` | The plot shown, `off` when none |
 

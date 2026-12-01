@@ -7,8 +7,9 @@ that shows it.
 
 ![Two comments in line mode: the user's under the reset line, an agent's under the I2C timeout](images/comments.png)
 
-Comments show in line mode. In terminal mode they are kept, and show again
-when you switch back.
+Comments show in both modes. In terminal mode they leave the live screen as
+the device drew it, and show between the rows once you scroll up or start
+copy mode, see [In terminal mode](#in-terminal-mode).
 
 ## Adding a comment
 
@@ -79,6 +80,53 @@ search, copy mode, the yank, the raw side panel, triggers, plots and the
 getters (`history`, `partial-line`) see the device's lines only. A trigger
 never fires on a comment's text, and copy mode steps over comments.
 
+## In terminal mode
+
+The live screen stays exactly as the device drew it: a full-screen program
+or the prompt never moves. A row holding comments gets the `┃` bar in the
+left border's cell, in the color of who wrote the first one, so you know
+there is something to read.
+
+![Terminal mode in copy mode: your comment under the reset line, an agent's under the I2C timeout](images/comments-terminal.png)
+
+Scroll up, or start [copy mode](copy-mode-and-mouse.md), and the comments
+show under their rows, as in line mode: the bar, the name, the background,
+the padding. They are drawn from the timestamps' left edge to the view's
+right edge and never pan with the text. The view keeps its bottom row in
+place: a comment's rows push the rows above it out at the top.
+
+The first step up shows the comments without moving the lines: the last line
+with text, or the cursor's, stays on the bottom row, and the blank rows of a
+screen not full yet go below it, never in place of the lines above. Each step
+after moves up one of the device's rows, its comments coming with it. A
+comment taller than the view can't be scrolled through: collapse it. The top
+of the history stays reachable, comments included.
+
+A comment goes under the row of the last char drawn at or before its byte.
+Its byte is mostly its line's end, which draws nothing, so the comment goes
+under the line's last row when the line wrapped. Under a blank line, it goes
+under the row above.
+
+In terminal mode, `comment` puts a comment under the last row received;
+`comment-at` takes line mode's line numbers.
+
+### Where terminal mode can't show one
+
+Terminal mode places a comment with the
+[byte trace](raw-side-panel.md#the-byte-trace), which says which cell each
+byte drew. A comment doesn't show in terminal mode, and still shows in line
+mode and in `comment-list`, when:
+
+| Case | Why |
+| --- | --- |
+| `byte_trace` was off when its byte came | Nothing says where the byte drew |
+| Its byte drew on the alternate screen | A full-screen program's screen has no history |
+| Its row left the trace or the history | The trace keeps 16 runs a history row, the oldest go first |
+
+A program that redraws its screen (a clear, cursor moves) can leave a
+comment under a row that now shows other text: comments fit output that
+scrolls, like a shell, a bootloader or a log.
+
 ## Collapsing comments
 
 A collapsed comment takes one row: the start of its text, then `…` and how
@@ -91,7 +139,7 @@ many rows it hides.
 | How | Collapses or expands |
 | --- | --- |
 | A click on a comment | That comment |
-| `z` in copy mode | The comments of the cursor's line |
+| `z` in copy mode | The comments of the cursor's line, in both modes |
 | `Z` in copy mode | Every comment |
 | `comments collapse`, `comments expand`, `comments toggle` | Every comment |
 
@@ -122,16 +170,16 @@ session backup.
 
 ## Settings
 
-In `[line_mode]` of [`config.toml`](settings.md#line_mode):
+In `[comments]` of [`config.toml`](settings.md#comments):
 
 | Setting | Default | Does |
 | --- | --- | --- |
-| `show_comments` | `true` | Shows the comments; hidden, they are kept |
-| `comment_padding` | `true` | A row above, between and below the comments of a line |
-| `comment_bar` | `"inset"` | Where the bar goes: `inset` next to the history's left border, `border` in the border's cell, the text then starting at the first column |
+| `show` | `true` | Shows the comments; hidden, they are kept |
+| `padding` | `true` | A row above, between and below the comments of a line |
+| `bar` | `"inset"` | Where the bar goes: `inset` next to the history's left border, `border` in the border's cell, the text then starting at the first column |
 
 The text and the background are the theme's
-[`line_mode.comment`](theme.md#line_mode); the bar and the name take the
+[`ui.comment`](theme.md#ui); the bar and the name take the
 palette colors above.
 
 ## For programs and agents

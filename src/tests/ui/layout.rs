@@ -505,3 +505,145 @@ fn byte_mode_rows_match_the_word_wrap() {
     // most cases are counted, the fallback is only for rows too narrow
     assert!(counted > 3000, "{counted}");
 }
+
+// ---- MAX-297: terminal mode's view with comment rows ----
+
+use TermRow::Device;
+
+/// Comment row `row` under world line `line`
+fn comment(line: usize, row: usize) -> TermRow {
+    TermRow::Comment { line, row }
+}
+
+/// The comment rows of each line listed, none for the others
+fn counts(list: &'static [(usize, usize)]) -> impl Fn(usize) -> usize {
+    move |line| {
+        (list.iter())
+            .find(|&&(at, _)| at == line)
+            .map_or(0, |&(_, count)| count)
+    }
+}
+
+/// The rows of `lay_out`
+fn laid(
+    bottom: usize,
+    height: usize,
+    lines: usize,
+    list: &'static [(usize, usize)],
+) -> Vec<TermRow> {
+    TermLayout::lay_out(bottom, height, lines, counts(list))
+        .rows()
+        .to_vec()
+}
+
+/// MAX-297: without comments the layout is the view as it was: `height` lines ending on the
+/// bottom one, a line's row its distance from the top; the scroll helpers give today's
+/// bottoms. Fewer lines than rows: all of them.
+/// How: 50 lines, 10 rows, bottom 49; then 3 lines
+#[test]
+fn term_layout_without_comments_is_the_view() {
+    let none = counts(&[]);
+    let layout = TermLayout::lay_out(49, 10, 50, &none);
+    assert_eq!(layout.rows(), (40..50).map(Device).collect::<Vec<_>>());
+    assert_eq!(layout.lines(), (40, 49));
+    assert_eq!(layout.device_rows(), 10);
+    assert_eq!(layout.screen_row_of(45), Some(5));
+    assert_eq!(layout.screen_row_of(39), None);
+    assert_eq!(layout.row(9), Some(Device(49)));
+    assert_eq!(layout.row(10), None);
+    assert_eq!(TermLayout::bottom_for_top(40, 10, 50, &none), 49);
+    // 5 rows above it, as `rows_below_middle` centers
+    assert_eq!(TermLayout::bottom_for_middle(45, 10, 50, &none), 49);
+    assert_eq!(TermLayout::bottom_for_middle(45, 9, 50, &none), 49);
+
+    assert_eq!(laid(2, 10, 3, &[]), [Device(0), Device(1), Device(2)]);
+    assert!(laid(0, 10, 0, &[]).is_empty());
+}
+
+/// MAX-297: comment rows go under their line and push the lines above out at the top, the
+/// bottom line staying last; the bottom line's own comments go under it, as many as fit with
+/// it; the top cut can fall inside a comment's rows, its line then not shown.
+/// How: 50 lines, bottom 49: 3 rows on line 45 in 10 rows; 3 rows on line 49; 20 on line 49
+/// in 5 rows; 6 on line 48 in 5 rows
+#[test]
+fn term_layout_comment_rows_under_their_line() {
+    let layout = TermLayout::lay_out(49, 10, 50, counts(&[(45, 3)]));
+    let mut expected: Vec<TermRow> = (43..=45).map(Device).collect();
+    expected.extend((0..3).map(|row| comment(45, row)));
+    expected.extend((46..=49).map(Device));
+    assert_eq!(layout.rows(), expected);
+    assert_eq!(layout.lines(), (43, 49));
+    assert_eq!(layout.device_rows(), 7);
+    assert_eq!(layout.screen_row_of(46), Some(6));
+    assert_eq!(layout.row(4), Some(comment(45, 1)));
+
+    let mut expected: Vec<TermRow> = (43..=49).map(Device).collect();
+    expected.extend((0..3).map(|row| comment(49, row)));
+    assert_eq!(laid(49, 10, 50, &[(49, 3)]), expected);
+
+    let mut expected = vec![Device(49)];
+    expected.extend((0..4).map(|row| comment(49, row)));
+    assert_eq!(laid(49, 5, 50, &[(49, 20)]), expected, "the line kept");
+
+    let layout = TermLayout::lay_out(49, 5, 50, counts(&[(48, 6)]));
+    let mut expected: Vec<TermRow> = (2..6).map(|row| comment(48, row)).collect();
+    expected.push(Device(49));
+    assert_eq!(layout.rows(), expected);
+    assert_eq!(layout.screen_row_of(48), None);
+    assert_eq!(layout.lines(), (49, 49));
+}
+
+/// MAX-297: at the top of the history, comments leave room the lines under the bottom one
+/// fill, so line 0 stays on the first row; the view with line 0 on top ends higher.
+/// How: 20 lines, 10 rows, 3 rows on line 2, bottom 5; 50 lines, 4 rows on line 3
+#[test]
+fn term_layout_top_of_the_history() {
+    let mut expected: Vec<TermRow> = (0..=2).map(Device).collect();
+    expected.extend((0..3).map(|row| comment(2, row)));
+    expected.extend((3..=6).map(Device));
+    assert_eq!(laid(5, 10, 20, &[(2, 3)]), expected);
+
+    // the view with line 0 on top ends on line 5, not 9
+    let rows = counts(&[(3, 4)]);
+    assert_eq!(TermLayout::bottom_for_top(0, 10, 50, &rows), 5);
+    let layout = TermLayout::lay_out(5, 10, 50, &rows);
+    assert_eq!(layout.lines(), (0, 5));
+}
+
+/// MAX-297: the bottom line for a view starting on a line, or centered on one, counts the
+/// comments between: laid out from it, the line is the top's first device row, or has `h / 2`
+/// rows above it. A line whose comments don't fit stays out, and the top line is then lower
+/// than the first row; a centered line with comments under it sits on the middle row too, one
+/// with more comments than the half below is the bottom line.
+/// How: 50 lines, 10 rows: top 40 with 3 rows on 42; top 40 with 5 rows on 45; centered 45
+/// with 2 rows on 46; centered 45 with 8 rows of its own
+#[test]
+fn term_layout_bottoms_for_a_top_or_a_middle() {
+    let rows = counts(&[(42, 3)]);
+    let bottom = TermLayout::bottom_for_top(40, 10, 50, &rows);
+    assert_eq!(bottom, 46);
+    let layout = TermLayout::lay_out(bottom, 10, 50, &rows);
+    assert_eq!(layout.screen_row_of(40), Some(0));
+
+    let rows = counts(&[(45, 5)]);
+    let bottom = TermLayout::bottom_for_top(40, 10, 50, &rows);
+    assert_eq!(bottom, 44, "line 45 and its 5 rows don't fit");
+    let layout = TermLayout::lay_out(bottom, 10, 50, &rows);
+    assert_eq!(layout.screen_row_of(40), Some(5));
+
+    let rows = counts(&[(46, 2)]);
+    let bottom = TermLayout::bottom_for_middle(45, 10, 50, &rows);
+    assert_eq!(bottom, 47);
+    let layout = TermLayout::lay_out(bottom, 10, 50, &rows);
+    assert_eq!(layout.screen_row_of(45), Some(5));
+
+    let rows = counts(&[(45, 8)]);
+    assert_eq!(TermLayout::bottom_for_middle(45, 10, 50, &rows), 45);
+    let layout = TermLayout::lay_out(45, 10, 50, &rows);
+    assert_eq!(layout.screen_row_of(45), Some(1));
+    assert_eq!(
+        TermLayout::bottom_for_middle(48, 10, 50, counts(&[])),
+        49,
+        "clamped"
+    );
+}

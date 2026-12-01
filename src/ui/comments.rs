@@ -2,7 +2,7 @@
 //! its name (`[claude] `, none for the user's own), then its text, word-wrapped to the view,
 //! every row after the first indented past the name; the comment style's background across
 //! the whole row. A line's comments drawn together, with a padding row above, between and
-//! below them (`comment_padding`)
+//! below them (`comments.padding`)
 
 use ratatui::{
     style::Color,
@@ -18,7 +18,7 @@ use crate::{
 /// The bar on the left of every row of a comment, before its text
 pub const COMMENT_BAR: &str = "┃ ";
 
-/// The bar in the history's left border cell (`comment_bar = "border"`): the text starts on
+/// The bar in the history's left border cell (`comments.bar = "border"`): the text starts on
 /// the view's first column
 pub const COMMENT_BAR_IN_BORDER: &str = "┃";
 
@@ -65,7 +65,7 @@ pub fn line_comments_rows<'a>(
 
 /// A row of the comment's bar and background only
 fn padding_row(source: &CommentSource, look: CommentLook, theme: &ThemeConfig) -> Line<'static> {
-    let style = *theme.line_mode.comment;
+    let style = *theme.ui.comment;
     let bar = Span::styled(look.bar, style.fg(source_color(source, theme)));
     let rest = " ".repeat(look.width.saturating_sub(look.bar.width()));
     Line::from(vec![bar, Span::styled(rest, style)])
@@ -140,7 +140,7 @@ fn collapsed_row(comment: &Comment, look: CommentLook, theme: &ThemeConfig) -> L
     if rows.len() <= 1 {
         return rows.pop().unwrap_or_default();
     }
-    let style = *theme.line_mode.comment;
+    let style = *theme.ui.comment;
     let marked = style.fg(source_color(&comment.source, theme));
     let TextPlace { name, room, .. } = TextPlace::of(comment, look);
     let folded = format!("… (+{})", rows.len() - 1);
@@ -176,7 +176,7 @@ pub fn comment_rows(
     theme: &ThemeConfig,
 ) -> Vec<Line<'static>> {
     let CommentLook { width, bar, .. } = look;
-    let style = *theme.line_mode.comment;
+    let style = *theme.ui.comment;
     let marked = style.fg(source_color(&comment.source, theme));
     let TextPlace { name, indent, room } = TextPlace::of(comment, look);
 

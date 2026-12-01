@@ -750,6 +750,16 @@ SCENARIOS = {
          # the toast of the client connecting off the picture
          press("C-a", "n"), wait(0.4)],
         config={**LINE, ("api", "enabled"): "true"}, links=esp_link, size=(COLS, 32)),
+    # the same comments in terminal mode, shown by copy mode at the live end; the boot log is
+    # shorter than the screen, the blank rows below it push nothing out (MAX-297)
+    "comments-terminal": lambda: scenario(
+        "comments-terminal", [esp()],
+        [fed(), press("C-a", ":"), typed("comment-at 1 power-on reset: the board was just "
+                                         "plugged in"), press("Enter"), wait(0.4),
+         agent_comment('comment-at 15 "The I2C bus timed out: the sensor did not answer.'
+                       '\\nCheck the SDA and SCL wiring and the 4.7k pull-ups."'),
+         press("C-a", "n"), wait(0.4), press("C-a", "b"), wait(0.4)],
+        config={("api", "enabled"): "true"}, links=esp_link, size=(COLS, 32)),
     "plots": lambda: scenario(
         "plots", [Pty(pid_feed(), 0.02)], [fed(0.8)],
         config={("plot_side", "split_percent"): "50"},

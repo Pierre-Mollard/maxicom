@@ -78,7 +78,7 @@ pub fn render_settings_popup(
     let mouse_str = on_off(app.settings().ui.mouse);
     let answers_str = on_off(!app.settings().terminal_mode.answer_groups.is_empty());
     let trace_str = on_off(app.settings().terminal_mode.byte_trace);
-    let comments_str = on_off(app.settings().line_mode.show_comments);
+    let comments_str = on_off(app.settings().comments.show);
     let add_cr_str = on_off(app.settings().add_cr);
     let add_lf_str = on_off(app.settings().add_lf);
     let tx_eol_str = app.settings().line_mode.tx_eol.as_str();
@@ -109,6 +109,8 @@ pub fn render_settings_popup(
                 row("B", "Byte Inspect", raw_display_str),
             ),
             (SettingKey::Plot, row("V", "Plot", &plot_str)),
+            // both modes (MAX-297)
+            (SettingKey::ShowComments, row("F", "Comments", comments_str)),
         ],
     );
     // what's received (both modes) and what Enter sends (line mode, MAX-184)
@@ -133,7 +135,6 @@ pub fn render_settings_popup(
                 SettingKey::DisplayMode,
                 row("D", "Display Mode", display_mode_str),
             ),
-            (SettingKey::ShowComments, row("F", "Comments", comments_str)),
         ],
     );
     let terminal_mode = group(

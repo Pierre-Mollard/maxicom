@@ -86,6 +86,7 @@ these names too (`main`, `secondary`...).
 | `scrollbar_thumb` / `scrollbar_track` | `DarkGray` / `#303038` | The scrollbar |
 | `flash` | `DarkGray` on `White` | The flash when a screenshot is taken, and on a mark's line after a jump |
 | `mark` / `scrollbar_mark` | `Yellow` bold / `Yellow` | A mark's letter in the history's left column / on the scrollbar |
+| `comment` | `#9aa0ac` on `#252730` | A [comment](comments.md)'s text and the background of its rows; its bar and name take the color of who wrote it |
 
 The selection colors match the copy mode badge: magenta in the text, red
 while the cursor is in the raw side panel. The panel without the cursor
@@ -100,7 +101,6 @@ cell mixes its background with the selection's when both are RGB colors, see
 | `line_prefix`, `line_indent_prefix`, `line_partial_prefix` | `DarkGray` | The row marks: a line, a wrapped row, the line coming in |
 | `timestamp` | `Yellow` | The times |
 | `prompt` / `history` | `Reset` bg | The input box, the history |
-| `comment` | `#9aa0ac` on `#252730` | A [comment](comments.md)'s text and the background of its rows; its bar and name take the color of who wrote it |
 
 ### `[terminal]`
 

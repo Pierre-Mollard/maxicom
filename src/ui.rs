@@ -59,7 +59,7 @@ use crate::{
             triggers::render_triggers_popup,
         },
         status_bar::{CompiledStatusBar, render_status_bar},
-        terminal::{draw_mark_letters, render_timestamp_gutter, render_vt100_terminal},
+        terminal::{draw_mark_letters, render_vt100_terminal},
         transfer_row::render_transfer_row,
     },
 };
@@ -194,13 +194,10 @@ pub fn render(
 
     let post_effect = match app.settings().mode {
         Mode::Terminal => {
-            if let Some(g_area) = layout.timestamp_gutter {
-                render_timestamp_gutter(app, frame, g_area, theme);
-            }
             render_vt100_terminal(
                 app,
                 frame,
-                layout.content_area,
+                (layout.content_area, layout.timestamp_gutter),
                 layout.raw_side_area,
                 layout.scrollbar_area,
                 theme,

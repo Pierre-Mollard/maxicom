@@ -79,6 +79,35 @@ fn changes_say_which_lines_to_count_again() {
     assert_eq!(comments.take_changes(), Changes::All);
 }
 
+/// MAX-297: the version changes with every change terminal mode must see, and only then.
+/// How: an add, a drop, a fold, a clear, each also done once with nothing to change
+#[test]
+fn the_version_follows_the_changes() {
+    let mut comments = Comments::default();
+    let mut last = comments.version();
+    let mut changed = |comments: &Comments| {
+        let new = comments.version();
+        std::mem::replace(&mut last, new) != new
+    };
+    comments.add(comment(4, "a"));
+    comments.add(comment(9, "b"));
+    assert!(changed(&comments), "added");
+    comments.drop_before(4);
+    assert!(!changed(&comments), "nothing dropped");
+    comments.drop_before(5);
+    assert!(changed(&comments), "dropped");
+    comments.fold(|_| true, Fold::Expand);
+    assert!(!changed(&comments), "already expanded");
+    comments.fold(|_| true, Fold::Collapse);
+    assert!(changed(&comments), "collapsed");
+    comments.take_changes();
+    assert!(!changed(&comments), "the line mode's taking isn't a change");
+    comments.clear();
+    assert!(changed(&comments), "cleared");
+    comments.clear();
+    assert!(!changed(&comments), "nothing to clear");
+}
+
 /// A fold acts on the comments it picks: a toggle collapses them all when one is expanded,
 /// else expands them all; only the ones it changes count as changed; ids follow the adds.
 /// How: three comments; one collapsed by id; toggling the two on byte 5; expand all.

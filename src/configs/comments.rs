@@ -45,7 +45,6 @@ pub const CONFIG_COMMENTS: &[(&str, &str)] = &[
         "line_mode.shell_hint",
         "a notice when the device looks like a shell: its history is in terminal mode",
     ),
-    ("line_mode.comment_bar", "values: inset, border"),
     ("line_mode.prefix_place", "values: inset, border, none"),
     ("terminal_mode", guide!("terminal-mode.html")),
     (
@@ -73,6 +72,8 @@ pub const CONFIG_COMMENTS: &[(&str, &str)] = &[
         "terminal_mode.byte_trace",
         "connects the screen and the raw side panel; false: no memory or time spent",
     ),
+    ("comments", guide!("comments.html#settings")),
+    ("comments.bar", "values: inset, border"),
     ("capture", guide!("capture.html#settings")),
     ("sessions", guide!("capture.html#settings")),
     ("sessions.keep", "0: no limit"),

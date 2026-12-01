@@ -64,6 +64,30 @@ fn a_byte_finds_its_run() {
     assert_eq!(newest, [20, 10, 0]);
 }
 
+/// MAX-297: the last run starting at or before a byte: the one holding it, else the one before
+/// (a byte that drew nothing); none before the first run kept.
+/// How: runs at 5..8, 10..12 and 20..25
+#[test]
+fn a_byte_finds_the_last_run_to_it() {
+    let mut writes = Writes::new(100);
+    for (start, end) in [(5, 8), (10, 12), (20, 25)] {
+        writes.push(run(start, end, start, 0), (end - start) as u32, 80);
+    }
+    let last_to = |offset| writes.last_to(offset).map(|run| run.start);
+    assert_eq!(last_to(4), None);
+    for (offset, start) in [
+        (5, 5),
+        (7, 5),
+        (9, 5),
+        (10, 10),
+        (19, 10),
+        (24, 20),
+        (99, 20),
+    ] {
+        assert_eq!(last_to(offset), Some(start), "{offset}");
+    }
+}
+
 /// The oldest runs go past the limit, and with the bytes they were made of.
 /// How: a limit of 3, 5 runs; then trim at 35
 #[test]

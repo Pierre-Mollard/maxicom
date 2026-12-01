@@ -153,6 +153,15 @@ impl Term {
     ) -> Option<((usize, usize), bool)> {
         self.mode.written_at(&self.rx, offset, encoding)
     }
+
+    /// The cell a comment numbered `id` on byte `anchor` goes under (MAX-297)
+    fn comment_cell(&mut self, id: u64, anchor: u64) -> Option<Cell> {
+        let mut comment =
+            Comment::new(anchor, CommentSource::User, String::new(), Timestamp::now());
+        comment.id = id;
+        self.mode
+            .comment_cell(&self.rx, TextEncoding::Utf8, &comment)
+    }
 }
 
 fn terminal(rows: u16) -> Term {
@@ -1661,6 +1670,331 @@ fn the_alternate_screen_has_its_own_links() {
     device(&mut tm, &[b"\x1b[?1049l"]);
     assert_eq!(tm.written_at(alt, TextEncoding::Utf8), None);
     assert_eq!(tm.written_at(0, TextEncoding::Utf8), Some(((0, 0), true)));
+}
+
+// ---- MAX-297: where a comment goes in terminal mode ----
+
+use crate::comments::CommentSource;
+
+/// A main screen cell
+fn main_cell(row: u64, col: u16) -> Option<Cell> {
+    Some(Cell {
+        row,
+        col,
+        alternate: false,
+    })
+}
+
+/// MAX-297: a comment goes on the last char drawn at or before its byte: on a line end, the
+/// line's last char, on the row a long line wrapped to; on a prompt still waiting, its last
+/// char; on an empty line, the line above's last char; on a char, that char.
+/// How: "hello" CRLF, its CR and LF; 85 'x' CRLF at 80 columns; "ok" CRLF "$ "; "a" CRLF CRLF
+/// "b"; 'l' of "hello"
+#[test]
+fn a_comment_goes_on_the_last_char_to_its_byte() {
+    let mut tm = terminal(24);
+    device(&mut tm, &[b"hello\r\nworld"]);
+    assert_eq!(tm.comment_cell(0, 5), main_cell(0, 4), "the CR");
+    assert_eq!(tm.comment_cell(1, 6), main_cell(0, 4), "the LF");
+    assert_eq!(tm.comment_cell(2, 2), main_cell(0, 2), "a char");
+
+    let mut tm = terminal(24);
+    let mut bytes = vec![b'x'; 85];
+    bytes.extend_from_slice(b"\r\n");
+    device(&mut tm, &[&bytes]);
+    assert_eq!(tm.comment_cell(0, 86), main_cell(1, 4), "wrapped");
+
+    let mut tm = terminal(24);
+    device(&mut tm, &[b"ok\r\n$ "]);
+    assert_eq!(tm.comment_cell(0, 5), main_cell(1, 1), "the prompt's space");
+
+    let mut tm = terminal(24);
+    device(&mut tm, &[b"a\r\n\r\nb"]);
+    assert_eq!(tm.comment_cell(0, 4), main_cell(0, 0), "the line above");
+}
+
+/// MAX-297: a byte before any run traced has no cell; a char drawn on the alternate screen
+/// gives its cell there, which `line_of` refuses once the main screen is back; with the byte
+/// trace off, or the runs dropped past their limit, nothing.
+/// How: ESC[1m then "a"; "main" then the alternate screen with "alt" CRLF, then back; "abc"
+/// with the trace off; 5000 lines on a history of 100 rows (4096 runs kept)
+#[test]
+fn a_comment_has_no_cell_without_its_trace() {
+    let mut tm = terminal(24);
+    device(&mut tm, &[b"\x1b[1ma"]);
+    assert_eq!(tm.comment_cell(0, 2), None, "before the first char");
+
+    let mut tm = terminal(24);
+    device(&mut tm, &[b"main\x1b[?1049h\x1b[Halt\r\n"]);
+    let lf = 4 + 8 + 3 + 3 + 1;
+    let cell = tm.comment_cell(0, lf).unwrap();
+    assert_eq!(
+        cell,
+        Cell {
+            row: 0,
+            col: 2,
+            alternate: true
+        }
+    );
+    device(&mut tm, &[b"\x1b[?1049l"]);
+    assert_eq!(tm.line_of(cell), None);
+
+    let mut tm = terminal(24);
+    tm.process_device_rx(TextEncoding::Utf8, b"abc\r\n", false, false, false);
+    assert_eq!(tm.comment_cell(0, 4), None, "trace off");
+
+    let mut tm = terminal(24);
+    let lines: String = (0..5000).map(|i| format!("{i:04}\r\n")).collect();
+    device(&mut tm, &[lines.as_bytes()]);
+    assert_eq!(tm.comment_cell(0, 5), None, "line 0's run dropped");
+    assert_eq!(tm.comment_cell(1, 6 * 4999 + 5), main_cell(4999, 3));
+}
+
+/// MAX-297: a line written after the screen got narrower wraps at its width then.
+/// How: "a" CRLF at 80 columns, then 40 columns and 45 'b' CRLF: its LF is on row 2, col 4
+#[test]
+fn a_comment_cell_follows_the_width_then() {
+    let mut tm = terminal(10);
+    device(&mut tm, &[b"a\r\n"]);
+    tm.set_vt100_size(10, 40);
+    let mut bytes = vec![b'b'; 45];
+    bytes.extend_from_slice(b"\r\n");
+    device(&mut tm, &[&bytes]);
+    assert_eq!(tm.comment_cell(0, 3 + 45 + 1), main_cell(2, 4));
+}
+
+/// MAX-297: a comment's cell is found once, then kept without the trace; the cells of the
+/// comments gone are forgotten once the comments changed.
+/// How: "hi" CRLF; comment 0 looked up, the trace dropped, looked up again; comment 1 on the
+/// same byte finds nothing; comment 0 cleared from the comments, the cells pruned
+#[test]
+fn comment_cells_are_cached() {
+    let mut tm = terminal(24);
+    device(&mut tm, &[b"hi\r\n"]);
+    assert_eq!(tm.comment_cell(0, 3), main_cell(0, 1));
+    tm.dump.forget_trace();
+    assert_eq!(tm.comment_cell(0, 3), main_cell(0, 1), "kept");
+    assert_eq!(tm.comment_cell(1, 3), None, "not traced any more");
+
+    let mut comments = Comments::default();
+    comments.add(Comment::new(
+        3,
+        CommentSource::User,
+        String::new(),
+        Timestamp::now(),
+    ));
+    tm.prune_comment_cells(&comments);
+    assert_eq!(tm.comment_cells.len(), 1, "comment 0 kept");
+    comments.clear();
+    tm.prune_comment_cells(&comments);
+    assert!(tm.comment_cells.is_empty());
+}
+
+/// 60 numbered lines on a 10-row grid as tall as the view: line `i` is world line `i`, the
+/// cursor on line 60 (MAX-297)
+fn sixty_lines() -> Term {
+    let mut tm = Term::new(100, 10, 80);
+    view(&mut tm, TerminalDimensionMode::MatchView, 80, 10);
+    let lines: String = (0..60).map(|i| format!("line {i:02}\r\n")).collect();
+    device(&mut tm, &[lines.as_bytes()]);
+    tm.refresh_max_scrollback();
+    assert_eq!(tm.world_lines(), 61);
+    tm
+}
+
+/// Comment rows under the world lines listed, as the render builds them (MAX-297)
+fn with_comment_rows(tm: &mut Term, list: &[(usize, usize)]) {
+    let first = tm.first_row();
+    tm.comment_rows = (list.iter())
+        .map(|&(line, count)| (first + line as u64, vec![(Line::from("c"), 0); count]))
+        .collect();
+}
+
+/// MAX-297: the live view stays as the device drew it, comment rows or not; scrolled up, the
+/// comment rows push the lines above out, the bottom line kept: the first step shows them with
+/// the content's last line at the bottom, each step after moves up a line; copy mode shows
+/// them at the live end too, its cursor in the view.
+/// How: 60 lines, 3 rows on line 57: live, scrolled up 3 (line 58 at the bottom), then copy
+/// mode back at the live end
+#[test]
+fn comment_rows_show_scrolled_or_in_copy_mode() {
+    let settings = SettingsConfig::default();
+    let mut tm = sixty_lines();
+    with_comment_rows(&mut tm, &[(57, 3)]);
+    assert_eq!(tm.visible_lines(), (51, 60));
+    assert_eq!(tm.layout().device_rows(), 10);
+
+    tm.scroll_up(3);
+    assert_eq!(tm.visible_lines(), (52, 58));
+    assert_eq!(tm.layout().screen_row_of(58), Some(9));
+
+    tm.scroll_to_bottom();
+    tm.handle_copy_action(CopyModeAction::Enter, &settings);
+    assert_eq!(tm.visible_lines(), (54, 60));
+    assert!(tm.copy_cursor_shown());
+}
+
+/// MAX-297: the copy cursor stepping out of the view brings its line to the top or the bottom
+/// with the comment rows counted; a jump centers it on the middle row, comment rows above it
+/// cut, or a row lower when the next line's comments don't fit in the half below; a search
+/// match off copy mode too.
+/// How: 60 lines, 3 rows on lines 45 and 50: copy mode up from line 51 to 50, then down past
+/// the bottom; jumps to lines 53 and 46; off copy mode, a search match on line 30 between
+/// comments
+#[test]
+fn reveals_count_the_comment_rows() {
+    let settings = SettingsConfig::default();
+    let mut tm = sixty_lines();
+    with_comment_rows(&mut tm, &[(45, 3), (50, 3)]);
+    tm.handle_copy_action(CopyModeAction::Enter, &settings);
+    assert_eq!(tm.visible_lines(), (51, 60));
+    tm.copy_state.enter_at(51, 0);
+    tm.handle_copy_action(CopyModeAction::MoveUp, &settings);
+    assert_eq!(tm.copy_state.cursor.line_idx, 50);
+    // line 50, its 3 comment rows, lines 51 to 56
+    assert_eq!(tm.layout().screen_row_of(50), Some(0));
+    assert_eq!(tm.visible_lines(), (50, 56));
+
+    let (_, bottom) = tm.visible_lines();
+    tm.copy_state.enter_at(bottom, 0);
+    tm.handle_copy_action(CopyModeAction::MoveDown, &settings);
+    let line = tm.copy_state.cursor.line_idx;
+    assert_eq!(tm.visible_lines().1, line);
+
+    tm.go_to_row(53);
+    let layout = tm.layout();
+    assert_eq!(layout.screen_row_of(53), Some(5), "{layout:?}");
+    assert_eq!(
+        layout.row(0),
+        Some(crate::ui::layout::TermRow::Comment { line: 50, row: 0 })
+    );
+    tm.go_to_row(46);
+    assert_eq!(
+        tm.layout().screen_row_of(46),
+        Some(6),
+        "line 50 and its rows don't fit"
+    );
+    tm.handle_copy_action(CopyModeAction::Exit, &settings);
+
+    with_comment_rows(&mut tm, &[(29, 2), (31, 2)]);
+    tm.center_on_target_match(30, 0, 80, 10);
+    assert_eq!(tm.layout().screen_row_of(30), Some(5));
+}
+
+/// MAX-297: a page up puts the line that was on top on the bottom row, comment rows or not;
+/// the scroll reaches the view with line 0 on the first row and its comment shown: as many
+/// steps as from the content's last line to that view's bottom line, plus the first one.
+/// How: 60 lines, 3 rows on line 40: scrolled up 10 then a page; 2 rows on line 1, to the top
+#[test]
+fn page_and_top_with_comment_rows() {
+    let mut tm = sixty_lines();
+    with_comment_rows(&mut tm, &[(40, 3)]);
+    tm.scroll_up(10);
+    let (top, _) = tm.visible_lines();
+    tm.scroll_up_page();
+    assert_eq!(tm.visible_lines().1, top);
+
+    with_comment_rows(&mut tm, &[(1, 2)]);
+    // from line 60 (the cursor's) to line 7 (that view's bottom): 53 steps, and the first
+    assert_eq!(tm.max_vertical_scroll(), 54);
+    tm.scroll_to_top();
+    let layout = tm.layout();
+    assert_eq!(layout.lines(), (0, 7));
+    assert_eq!(
+        layout.row(2),
+        Some(crate::ui::layout::TermRow::Comment { line: 1, row: 0 })
+    );
+    assert_eq!(tm.vt100_screen().scrollback(), tm.max_content_scrollback);
+    // line 9 at the bottom: line 1's rows push lines 0 and 1 out
+    tm.scroll_down(2);
+    assert_eq!(tm.visible_lines(), (2, 9));
+}
+
+/// MAX-297: the blank grid rows under the cursor never push lines out: with comment rows the
+/// view counts from the content's last line. A screen not full yet, in copy mode at the live
+/// end, shows all its lines and the comment, the blank rows after them; after a clear, the
+/// first step up puts the prompt on the bottom row, each step after moves up one line; a
+/// line printed into the blank rows leaves a view scrolled up where it is.
+/// How: 10-row view: "a" "b" "c" with 3 comment rows on line 1, copy mode; 40 lines then a
+/// clear and a prompt, 2 rows on the line before it, scrolled up 1, 2, 4, then "ok" CRLF
+#[test]
+fn blank_rows_under_the_cursor_push_nothing_out() {
+    let settings = SettingsConfig::default();
+    let mut tm = Term::new(100, 10, 80);
+    view(&mut tm, TerminalDimensionMode::MatchView, 80, 10);
+    device(&mut tm, &[b"a\r\nb\r\nc"]);
+    tm.refresh_max_scrollback();
+    with_comment_rows(&mut tm, &[(1, 3)]);
+    tm.handle_copy_action(CopyModeAction::Enter, &settings);
+    let layout = tm.layout();
+    assert_eq!(layout.screen_row_of(0), Some(0), "{layout:?}");
+    assert_eq!(layout.screen_row_of(2), Some(5));
+    assert_eq!(tm.visible_lines(), (0, 6));
+
+    let mut tm = Term::new(100, 10, 80);
+    view(&mut tm, TerminalDimensionMode::MatchView, 80, 10);
+    let lines: String = (0..40).map(|i| format!("line {i:02}\r\n")).collect();
+    device(&mut tm, &[lines.as_bytes(), b"\x1b[2J\x1b[H$ "]);
+    tm.refresh_max_scrollback();
+    let prompt = tm.max_content_scrollback;
+    with_comment_rows(&mut tm, &[(prompt - 1, 2)]);
+    assert_eq!(
+        tm.visible_lines(),
+        (prompt, prompt + 9),
+        "live: the screen as drawn"
+    );
+    tm.scroll_up(1);
+    assert_eq!(tm.layout().screen_row_of(prompt), Some(9));
+    assert_eq!(tm.layout().screen_row_of(prompt - 1), Some(6));
+    tm.scroll_up(1);
+    assert_eq!(tm.visible_lines().1, prompt - 1);
+    tm.scroll_up(2);
+    let shown = tm.visible_lines();
+    assert_eq!(shown.1, prompt - 3);
+
+    device(&mut tm, &[b"ok\r\n"]);
+    tm.refresh_max_scrollback();
+    assert_eq!(tm.visible_lines(), shown, "the view stays");
+}
+
+/// MAX-297 with MAX-176: after a restore the live view keeps the separator on the top row,
+/// comment rows or not; the first step up puts it with the cursor's row at the bottom, the
+/// restored lines and their comments above.
+/// How: 30 lines restored, a 10-row view, 2 comment rows on the last restored line; live,
+/// then scrolled up 1
+#[test]
+fn restore_separator_on_top_with_comment_rows() {
+    let raw: String = (0..30).map(|i| format!("line {i:02}\r\n")).collect();
+    let mut tm = Term::new(100, 24, 80);
+    tm.restore(
+        TextEncoding::Utf8,
+        &untimed(raw.as_bytes()),
+        "-- restored --",
+        true,
+    );
+    view(&mut tm, TerminalDimensionMode::MatchView, 80, 10);
+    let lines = tm.all_text_lines();
+    let separator = lines.iter().position(|l| l == "-- restored --").unwrap();
+    with_comment_rows(&mut tm, &[(separator - 1, 2)]);
+    assert_eq!(
+        tm.visible_lines().0,
+        separator,
+        "live: the separator on top"
+    );
+    assert_eq!(
+        tm.vt100_screen().rows(0, 80).next().unwrap(),
+        "-- restored --"
+    );
+
+    tm.scroll_up(1);
+    let layout = tm.layout();
+    assert_eq!(
+        layout.screen_row_of(separator + 1),
+        Some(9),
+        "the cursor's row"
+    );
+    assert_eq!(layout.screen_row_of(separator), Some(8));
+    assert_eq!(layout.screen_row_of(separator - 1), Some(5), "{layout:?}");
 }
 
 // ---- MAX-270: differences found against minicom ----

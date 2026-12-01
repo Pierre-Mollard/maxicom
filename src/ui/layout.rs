@@ -390,6 +390,163 @@ impl PreparedLayout {
     }
 }
 
+/// A row of terminal mode's view (MAX-297)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TermRow {
+    /// A world line, as the device drew it
+    Device(usize),
+    /// Row `row` of the comment rows under world line `line`
+    Comment { line: usize, row: usize },
+}
+
+impl TermRow {
+    /// Its place in the view's order: a line, then its comment rows
+    fn key(self) -> (usize, usize) {
+        match self {
+            Self::Device(line) => (line, 0),
+            Self::Comment { line, row } => (line, row + 1),
+        }
+    }
+}
+
+/// Terminal mode's view laid out (MAX-297): its rows from the top, the world lines with the
+/// rows of their comments under them, from `comment_rows(line)`. Anchored on its bottom line,
+/// as line mode is: the rows above it are cut at the top, inside a comment's rows too. Without
+/// comments, the lines `bottom - height + 1..=bottom`: the view as it was. Not kept: computed
+/// for each use from the scroll and the comments' row counts, so the drawing and the scroll
+/// code always agree
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TermLayout {
+    rows: Vec<TermRow>,
+}
+
+impl TermLayout {
+    /// The view `height` rows tall over `lines` world lines, with line `bottom` on its last
+    /// device row: under it as many of its comment rows as fit, the lines above it up to the
+    /// top. When line 0 comes before the view is full, the lines under `bottom` fill the rest:
+    /// the top of the history stays reachable
+    pub fn lay_out(
+        bottom: usize,
+        height: usize,
+        lines: usize,
+        comment_rows: impl Fn(usize) -> usize,
+    ) -> Self {
+        let mut rows = Vec::with_capacity(height);
+        if lines == 0 || height == 0 {
+            return Self { rows };
+        }
+        let bottom = bottom.min(lines - 1);
+        // filled bottom up, then turned over
+        let under = comment_rows(bottom).min(height - 1);
+        let comments =
+            |line, count: usize| (0..count).map(move |row| TermRow::Comment { line, row });
+        rows.extend(comments(bottom, under).rev());
+        rows.push(TermRow::Device(bottom));
+        let mut line = bottom;
+        while rows.len() < height && line > 0 {
+            line -= 1;
+            let room = height - rows.len();
+            rows.extend(comments(line, comment_rows(line)).rev().take(room));
+            if rows.len() < height {
+                rows.push(TermRow::Device(line));
+            }
+        }
+        rows.reverse();
+        let mut line = bottom;
+        while rows.len() < height && line + 1 < lines {
+            line += 1;
+            rows.push(TermRow::Device(line));
+            let room = height - rows.len();
+            rows.extend(comments(line, comment_rows(line)).take(room));
+        }
+        Self { rows }
+    }
+
+    /// The bottom line of the view `height` rows tall whose first device row is `top`: the
+    /// last line that fits under it with its comments (the bottom line's as many as
+    /// `lay_out` shows)
+    pub fn bottom_for_top(
+        top: usize,
+        height: usize,
+        lines: usize,
+        comment_rows: impl Fn(usize) -> usize,
+    ) -> usize {
+        Self::last_fitting(top, height, height, lines, comment_rows)
+    }
+
+    /// The bottom line of the view `height` rows tall with `line` on its middle row: `h / 2`
+    /// rows above it, as `rows_below_middle` centers. Lower when the lines under it don't
+    /// fill the half below, as their comments come whole
+    pub fn bottom_for_middle(
+        line: usize,
+        height: usize,
+        lines: usize,
+        comment_rows: impl Fn(usize) -> usize,
+    ) -> usize {
+        Self::last_fitting(line, height - height / 2, height, lines, comment_rows)
+    }
+
+    /// The last line from `first` on whose rows fit in `budget` rows, `first` always: each
+    /// line with all its comment rows, the last with the ones `lay_out` shows in `height`
+    fn last_fitting(
+        first: usize,
+        budget: usize,
+        height: usize,
+        lines: usize,
+        comment_rows: impl Fn(usize) -> usize,
+    ) -> usize {
+        let first = first.min(lines.saturating_sub(1));
+        let mut used = 0;
+        let mut last = first;
+        for line in first..lines {
+            let count = comment_rows(line);
+            if line > first && used + 1 + count.min(height.saturating_sub(1)) > budget {
+                break;
+            }
+            last = line;
+            used += 1 + count;
+            if used >= budget {
+                break;
+            }
+        }
+        last
+    }
+
+    pub fn rows(&self) -> &[TermRow] {
+        &self.rows
+    }
+
+    /// The row at `screen_row` from the view's top
+    #[cfg(test)]
+    pub fn row(&self, screen_row: usize) -> Option<TermRow> {
+        self.rows.get(screen_row).copied()
+    }
+
+    /// The screen row showing world line `line`, none when it isn't shown
+    pub fn screen_row_of(&self, line: usize) -> Option<usize> {
+        (self.rows)
+            .binary_search_by_key(&(line, 0), |row| row.key())
+            .ok()
+    }
+
+    /// The first and the last world line shown; `(0, 0)` with none
+    pub fn lines(&self) -> (usize, usize) {
+        let mut device = self.rows.iter().filter_map(|row| match row {
+            TermRow::Device(line) => Some(*line),
+            TermRow::Comment { .. } => None,
+        });
+        let top = device.next().unwrap_or(0);
+        (top, device.next_back().unwrap_or(top))
+    }
+
+    /// The world lines shown
+    pub fn device_rows(&self) -> usize {
+        (self.rows.iter())
+            .filter(|row| matches!(row, TermRow::Device(_)))
+            .count()
+    }
+}
+
 struct WordToken {
     part_count: usize,
     is_whitespace: bool,

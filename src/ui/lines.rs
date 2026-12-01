@@ -241,7 +241,7 @@ pub fn render_monitor(
     // back once the position is known
     let display_mode = app.settings().line_mode.display_mode;
     // the comments' bar in the left border cell, when there is one (MAX-297)
-    let bar_in_border = app.settings().line_mode.comment_bar == CommentBar::Border
+    let bar_in_border = app.settings().comments.bar == CommentBar::Border
         && app.show_borders()
         && content_area.x > 0;
     let comment_look = CommentLook {
@@ -251,7 +251,7 @@ pub fn render_monitor(
         } else {
             COMMENT_BAR
         },
-        padding: app.settings().line_mode.comment_padding,
+        padding: app.settings().comments.padding,
     };
     let heights_key = {
         let mut hasher = DefaultHasher::new();
@@ -264,7 +264,7 @@ pub fn render_monitor(
         std::mem::discriminant(&app.settings().line_mode.prefix_place).hash(&mut hasher);
         app.settings().line_mode.entry_spacing.hash(&mut hasher);
         comment_look.hash(&mut hasher);
-        app.settings().line_mode.show_comments.hash(&mut hasher);
+        app.settings().comments.show.hash(&mut hasher);
         hasher.finish()
     };
     let comment_changes = app.comments.take_changes();
@@ -291,7 +291,7 @@ pub fn render_monitor(
     // In the order of their bytes, so of their lines; a comment on a byte that has no line
     // (dropped, cleared, not fed) isn't drawn. The partial RX line's are at `total_entries`.
     // None while they're hidden
-    let shown = app.settings().line_mode.show_comments;
+    let shown = app.settings().comments.show;
     let comment_lines: Vec<(usize, &Comment)> = (app.comments.iter())
         .filter(|_| shown)
         .filter_map(|comment| Some((app.line_mode.line_of_offset(comment.anchor)?, comment)))

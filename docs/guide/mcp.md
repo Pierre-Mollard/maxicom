@@ -146,8 +146,8 @@ The tools that act, which your `[api]` levels hold:
 | `reset` | Resets the board through `board-reset`, or starts its bootloader through `bootloader`, then waits for its texts when given some |
 | `run` | Runs a command line, as you type it on the [command line](command-line.md): `detach` before flashing with another tool, `attach` after, `set local-echo on`... |
 
-With `run`, the agent can also leave [comments](comments.md) in line mode,
-under the lines it talks about: `comment-at 42 "the sensor stopped answering
+With `run`, the agent can also leave [comments](comments.md) under the lines
+it talks about, in both modes: `comment-at 42 "the sensor stopped answering
 here"`. They show in its color with its name, and `query` `comment-list`
 reads them back.
 

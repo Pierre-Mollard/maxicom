@@ -196,6 +196,13 @@ impl Writes {
         Some(self.unpack(run))
     }
 
+    /// The last run starting at or before byte `offset` (MAX-297): the one holding it, else the
+    /// last one before it, when the byte drew nothing (a line end)
+    pub fn last_to(&self, offset: u64) -> Option<Run> {
+        let idx = (self.runs).partition_point(|run| run.start <= offset);
+        Some(self.unpack(self.runs.get(idx.checked_sub(1)?)?))
+    }
+
     /// The runs holding bytes of `range`, in byte order
     pub fn within(&self, range: Range<u64>) -> impl Iterator<Item = Run> + '_ {
         let first =

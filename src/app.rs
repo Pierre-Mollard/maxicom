@@ -1759,7 +1759,7 @@ impl App {
             SettingKey::ByteTrace => Some(self.settings.terminal_mode.byte_trace),
             SettingKey::AddCr => Some(self.settings.add_cr),
             SettingKey::AddLf => Some(self.settings.add_lf),
-            SettingKey::ShowComments => Some(self.settings.line_mode.show_comments),
+            SettingKey::ShowComments => Some(self.settings.comments.show),
             _ => None,
         }
     }
@@ -2619,16 +2619,29 @@ impl App {
     }
 
     /// Collapses or expands the comments `target` picks (MAX-297): a click on one, the copy
-    /// cursor line's, all of them. Said when there is none; a click that focuses the window
-    /// does nothing
+    /// cursor line's (in the mode shown: a line mode line, or a terminal line by the cell each
+    /// comment goes under), all of them. Said when there is none; a click that focuses the
+    /// window does nothing
     fn fold_comments(&mut self, target: FoldTarget, fold: Fold) -> Option<Note> {
         if matches!(target, FoldTarget::One(_)) && self.is_focus_click() {
             return None;
         }
+        let on_terminal_line = match (target, self.settings.mode) {
+            (FoldTarget::CursorLine, Mode::Terminal) => {
+                let tm = &mut self.terminal_mode;
+                let line = tm.copy_state().cursor.line_idx;
+                let encoding = self.settings.encoding;
+                tm.comments_on_line(&self.rx_bytes, encoding, &self.comments, line)
+            }
+            _ => Vec::new(),
+        };
         let comments = &mut self.comments;
         let count = match target {
             FoldTarget::One(id) => comments.fold(|comment| comment.id == id, fold),
             FoldTarget::All => comments.fold(|_| true, fold),
+            FoldTarget::CursorLine if self.settings.mode == Mode::Terminal => {
+                comments.fold(|comment| on_terminal_line.contains(&comment.id), fold)
+            }
             FoldTarget::CursorLine => {
                 let line_mode = &self.line_mode;
                 let line = line_mode.copy_state().cursor.line_idx;
@@ -3133,13 +3146,9 @@ impl App {
             }
             // kept when hidden (MAX-297)
             SettingKey::ShowComments => {
-                let line_mode = &mut self.settings.line_mode;
-                line_mode.show_comments = !line_mode.show_comments;
-                let state = if line_mode.show_comments {
-                    "shown"
-                } else {
-                    "hidden"
-                };
+                let comments = &mut self.settings.comments;
+                comments.show = !comments.show;
+                let state = if comments.show { "shown" } else { "hidden" };
                 note = Some(setting_note(
                     "setting:comments",
                     format!("Comments {state}"),

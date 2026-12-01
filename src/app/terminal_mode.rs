@@ -1,12 +1,13 @@
 use std::{
     borrow::Cow,
-    collections::VecDeque,
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     ops::Range,
     time::{Duration, Instant},
 };
 
 use crossterm::event::KeyEvent;
 use jiff::Timestamp;
+use ratatui::text::Line;
 use terminput::Encoding;
 use terminput_crossterm::to_terminput_key;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -24,6 +25,7 @@ use crate::{
         term_answers::{Answer, focus_report, size_report},
     },
     capture::{Screenshot, TimedChunk},
+    comments::{Comment, Comments},
     configs::{
         LineDisplayMode, SettingsConfig, TerminalDimensionMode, TextEncoding,
         settings::{BackspaceByte, RawSideView, UnhandledGroup},
@@ -41,6 +43,7 @@ use crate::{
     },
     rx_stream::RxStream,
     terminal::{DropKind, Dropped, Hyperlink, TerminalParser, new_parser, vt100_dim, vt100_size},
+    ui::layout::TermLayout,
 };
 
 /// The modes a restored session may have left set, reset (MAX-148): the scroll region,
@@ -224,6 +227,16 @@ pub struct TerminalMode {
     marks: Marks,
     /// The strongest sign the device is a shell, from its live bytes (MAX-255)
     shell_signal: Option<ShellSignal>,
+    /// The cell each comment goes under, by its id, found once: a traced cell never changes,
+    /// and a byte not traced now never will be (MAX-297). With the comments' version they were
+    /// last pruned at
+    comment_cells: HashMap<u64, Option<Cell>>,
+    comment_cells_version: u64,
+    /// The drawn rows of the comments on each main screen row, by its absolute number, each
+    /// with its comment's id (MAX-297): built by the render, read by the view's layout for
+    /// their counts. With the comments' version and the look they were built for
+    comment_rows: BTreeMap<u64, Vec<(Line<'static>, u64)>>,
+    comment_rows_key: Option<(u64, u64, bool)>,
 }
 
 impl TerminalMode {
@@ -273,6 +286,10 @@ impl TerminalMode {
             copy_held: false,
             marks: Marks::default(),
             shell_signal: None,
+            comment_cells: HashMap::new(),
+            comment_cells_version: 0,
+            comment_rows: BTreeMap::new(),
+            comment_rows_key: None,
         }
     }
 
@@ -943,6 +960,104 @@ impl TerminalMode {
         Some((at, self.still_shows(&write)))
     }
 
+    /// The cell `comment` goes under (MAX-297): the last char drawn at or before its byte
+    /// (`Dump::last_written_to`), found once. None when nothing there is traced: the byte trace
+    /// off, the runs dropped
+    pub fn comment_cell(
+        &mut self,
+        rx: &RxStream,
+        encoding: TextEncoding,
+        comment: &Comment,
+    ) -> Option<Cell> {
+        *(self.comment_cells)
+            .entry(comment.id)
+            .or_insert_with(|| self.dump.last_written_to(rx, comment.anchor, encoding))
+    }
+
+    /// The cells of the comments gone forgotten, once per change of the comments (MAX-297)
+    pub fn prune_comment_cells(&mut self, comments: &Comments) {
+        if self.comment_cells_version == comments.version() {
+            return;
+        }
+        self.comment_cells_version = comments.version();
+        let kept: HashSet<u64> = comments.iter().map(|comment| comment.id).collect();
+        self.comment_cells.retain(|id, _| kept.contains(id));
+    }
+
+    /// The comments' rows on each main screen row (MAX-297), built again when the comments
+    /// changed or `look` did (the hash of what draws them: width, bar, padding): the comments
+    /// on a row's cells together, drawn by `draw`. A comment with no cell, on the alternate
+    /// screen or on a row gone has none. Nothing while they're hidden
+    pub fn update_comment_rows(
+        &mut self,
+        rx: &RxStream,
+        encoding: TextEncoding,
+        comments: &Comments,
+        (look, shown): (u64, bool),
+        draw: impl Fn(&[&Comment]) -> Vec<(Line<'static>, u64)>,
+    ) {
+        let key = (comments.version(), look, shown);
+        if self.comment_rows_key == Some(key) {
+            return;
+        }
+        self.comment_rows_key = Some(key);
+        self.prune_comment_cells(comments);
+        self.comment_rows.clear();
+        if !shown {
+            return;
+        }
+        let first = self.first_row();
+        let mut by_row: BTreeMap<u64, Vec<&Comment>> = BTreeMap::new();
+        for comment in comments.iter() {
+            let cell = self.comment_cell(rx, encoding, comment);
+            if let Some(cell) = cell.filter(|cell| !cell.alternate && cell.row >= first) {
+                by_row.entry(cell.row).or_default().push(comment);
+            }
+        }
+        self.comment_rows = (by_row.into_iter())
+            .map(|(row, list)| (row, draw(&list)))
+            .collect();
+    }
+
+    /// The ids of the comments under world line `line` (MAX-297): the ones whose cell is on it,
+    /// shown or hidden
+    pub fn comments_on_line(
+        &mut self,
+        rx: &RxStream,
+        encoding: TextEncoding,
+        comments: &Comments,
+        line: usize,
+    ) -> Vec<u64> {
+        let mut ids = Vec::new();
+        for comment in comments.iter() {
+            let cell = self.comment_cell(rx, encoding, comment);
+            if cell.and_then(|cell| self.line_of(cell)).map(|(at, _)| at) == Some(line) {
+                ids.push(comment.id);
+            }
+        }
+        ids
+    }
+
+    /// The comment rows under world line `line`, each with its comment's id (MAX-297)
+    pub fn comment_rows_at(&self, line: usize) -> &[(Line<'static>, u64)] {
+        let row = self.first_row() + line as u64;
+        self.comment_rows.get(&row).map_or(&[], Vec::as_slice)
+    }
+
+    /// Where world line `line` is in the grid once vt100 is scrolled back so it shows (MAX-297):
+    /// the scrollback, and the grid row it is on (0 in the history, its row on the screen)
+    pub fn grid_window(&self, line: usize) -> (usize, u16) {
+        let sb = self.max_content_scrollback;
+        let scrollback = sb.saturating_sub(line);
+        (scrollback, (line + scrollback - sb) as u16)
+    }
+
+    /// vt100 scrolled back by `rows`, to draw the view's lines a run at a time (MAX-297): the
+    /// render puts the scroll's back after
+    pub fn set_grid_scrollback(&mut self, rows: usize) {
+        self.vt100_parser.screen_mut().set_scrollback(rows);
+    }
+
     /// Bytes to the emulator, received at `time` (none when it isn't known: the rows the cursor
     /// goes through get no time then, MAX-175)
     fn process_rx_at(
@@ -956,7 +1071,7 @@ impl TerminalMode {
 
         let started_on_main = !self.vt100_parser.screen().alternate_screen();
         let cursor_row_before = self.vt100_parser.screen().cursor_position().0 as usize;
-        let live_rows_before = self.live_rows();
+        let base_before = self.scroll_base();
         let lines_before = self.max_content_scrollback;
 
         match feed {
@@ -1020,8 +1135,7 @@ impl TerminalMode {
         let held = started_on_main && self.scroller.offset_y == 0 && self.copy_state.active;
         self.copy_held |= held;
         if started_on_main && (self.scroller.offset_y > 0 || held) {
-            let added = (scrollback + self.live_rows() + evicted)
-                .saturating_sub(scrollback_before + live_rows_before);
+            let added = (self.scroll_base() + evicted).saturating_sub(base_before);
             self.scroller.offset_y += added;
             self.reconcile_both_vertical_scroll();
         }
@@ -1168,16 +1282,48 @@ impl TerminalMode {
     }
 
     pub fn row_has_content(&self, row: u16) -> bool {
-        let screen = self.vt100_parser.screen();
-        let cols = vt100_size(screen).1;
-        for c in 0..cols {
-            if let Some(cell) = screen.cell(row, c)
-                && cell.has_contents()
-            {
-                return true;
-            }
+        grid_row_has_content(self.vt100_parser.screen(), row)
+    }
+
+    /// Whether each of world lines `lines` holds a char, as `row_has_content` tells (MAX-297)
+    pub fn lines_with_content(&mut self, lines: Range<usize>) -> Vec<bool> {
+        let mut found = Vec::with_capacity(lines.len());
+        self.read_windows(lines, |screen, first, count| {
+            let rows = first..first + count as u16;
+            found.extend(rows.map(|row| grid_row_has_content(screen, row)));
+        });
+        found
+    }
+
+    /// The text of world lines `lines`, as vt100's row text has it (MAX-297)
+    pub fn line_texts(&mut self, lines: Range<usize>) -> Vec<String> {
+        let mut texts = Vec::with_capacity(lines.len());
+        self.read_windows(lines, |screen, first, count| {
+            let rows = screen.rows(0, WHOLE_ROW).skip(usize::from(first));
+            texts.extend(rows.take(count).map(shown_string));
+        });
+        texts
+    }
+
+    /// Reads world lines `lines` a grid at a time (MAX-297): vt100 scrolled back so the next
+    /// ones are in its grid, `read` given the screen, their first grid row and how many there
+    /// are; vt100's scroll put back after
+    fn read_windows(
+        &mut self,
+        lines: Range<usize>,
+        mut read: impl FnMut(&vt100::Screen, u16, usize),
+    ) {
+        let kept = self.vt100_parser.screen().scrollback();
+        let grid_rows = self.get_vt100_size().0 as usize;
+        let mut line = lines.start;
+        while line < lines.end.min(self.world_lines()) {
+            let (scrollback, first) = self.grid_window(line);
+            self.set_grid_scrollback(scrollback);
+            let count = (lines.end - line).min(grid_rows - usize::from(first));
+            read(self.vt100_parser.screen(), first, count);
+            line += count;
         }
-        false
+        self.set_grid_scrollback(kept);
     }
 
     fn rebase_line_refs(&mut self, evicted: usize) {
@@ -1589,7 +1735,61 @@ impl TerminalMode {
         self.live_rows().saturating_sub(self.scroller.view_height)
     }
 
+    /// The scroll up to the top of the history: the grid's; with comment rows, the steps from
+    /// the content's last line to the view with line 0 on top, at least one (MAX-297)
     pub fn max_vertical_scroll(&self) -> usize {
+        match self.comment_counts() {
+            Some(counts) => {
+                let top =
+                    TermLayout::bottom_for_top(0, self.view_rows(), self.world_lines(), counts);
+                self.offset_for_bottom(top).max(1)
+            }
+            None => self.max_grid_scroll(),
+        }
+    }
+
+    /// The last world line with content or the cursor (MAX-297): the blank grid rows under it
+    /// never had any, the copy cursor stops above them too
+    fn content_floor(&self) -> usize {
+        let rows = self.get_vt100_size().0 as usize;
+        (self.max_content_scrollback + self.live_bottom.min(rows)).saturating_sub(1)
+    }
+
+    /// The view's bottom line at scroll `offset` while it lays out comment rows (MAX-297): the
+    /// content's last line at the first step up (or in copy mode at the live end, the
+    /// comments then shown without moving the lines), a line higher at each step after
+    fn laid_bottom(&self, offset: usize) -> usize {
+        self.content_floor()
+            .saturating_sub(offset.saturating_sub(1))
+    }
+
+    /// The scroll that puts world line `bottom` at the view's bottom (MAX-297): counted from
+    /// the content's last line with comment rows (`laid_bottom`), from the live view's last row
+    /// without (its blank rows included, as before)
+    fn offset_for_bottom(&self, bottom: usize) -> usize {
+        if self.comment_counts().is_none() {
+            let total = self.max_content_scrollback + self.live_rows();
+            return total.saturating_sub(1).saturating_sub(bottom);
+        }
+        match self.content_floor().checked_sub(bottom) {
+            Some(above) if above > 0 => above + 1,
+            _ if self.copy_state.active => 0,
+            _ => 1,
+        }
+    }
+
+    /// What the scroll counts back from (MAX-297): the lines down to the content's last one
+    /// with comment rows, down to the live view's last row without; rows coming in below a
+    /// view scrolled up add to its scroll by as much
+    fn scroll_base(&self) -> usize {
+        match self.comment_counts() {
+            Some(_) => self.content_floor() + 1,
+            None => self.max_content_scrollback + self.live_rows(),
+        }
+    }
+
+    /// The scroll the grid takes: its pan, and the history on the main screen
+    fn max_grid_scroll(&self) -> usize {
         let max_pan_y = self.max_screen_pan_y();
         if self.vt100_parser.screen().alternate_screen() {
             max_pan_y
@@ -1606,14 +1806,24 @@ impl TerminalMode {
         self.scroller.max_scroll_y = max_total;
         self.scroller.clamp();
 
-        let (y_offset, vt_scrollback) = if self.scroller.offset_y <= max_pan_y {
+        // laying out comment rows, the grid follows the layout's bottom line, so what reads
+        // vt100's scroll reads about the rows shown (MAX-297)
+        let offset = match self.laid_counts() {
+            Some(_) => {
+                let total = self.max_content_scrollback + self.live_rows();
+                let bottom = self.laid_bottom(self.scroller.offset_y);
+                (total.saturating_sub(1).saturating_sub(bottom)).min(self.max_grid_scroll())
+            }
+            None => self.scroller.offset_y,
+        };
+        let (y_offset, vt_scrollback) = if offset <= max_pan_y {
             // In the active screen: pan from bottom to top
-            let y = max_pan_y - self.scroller.offset_y;
+            let y = max_pan_y - offset;
             (y as u16, 0)
         } else {
             // Past the active screen: camera is at top (y=0), vt100 scrolls history
-            let history_offset = self.scroller.offset_y - max_pan_y;
-            (0, history_offset)
+            let history_offset = offset - max_pan_y;
+            (0, history_offset.min(self.max_content_scrollback))
         };
 
         self.pan_offset_y = y_offset as usize;
@@ -1647,12 +1857,23 @@ impl TerminalMode {
         self.reconcile_both_vertical_scroll();
     }
 
+    /// A page up: the lines shown but one, so the top one ends at the bottom
     pub fn scroll_up_page(&mut self) {
-        self.scroll_up(self.scroller.view_height.saturating_sub(1));
+        self.scroll_up(self.page_rows());
     }
 
     pub fn scroll_down_page(&mut self) {
-        self.scroll_down(self.scroller.view_height.saturating_sub(1));
+        self.scroll_down(self.page_rows());
+    }
+
+    /// The lines a page scrolls: the view's rows but one, or with comment rows the world lines
+    /// shown but one (MAX-297)
+    fn page_rows(&self) -> usize {
+        let rows = match self.laid_counts() {
+            Some(_) => self.layout().device_rows(),
+            None => self.scroller.view_height,
+        };
+        rows.saturating_sub(1)
     }
 
     /// The screen back live (a key typed, a paste, `Shift-End`...): the dump too
@@ -1676,8 +1897,29 @@ impl TerminalMode {
     }
 
     pub fn scroll_to_target_line(&mut self, target_line_idx: usize, view_height: usize) {
-        let below = self.rows_below_middle(view_height);
-        self.scroll_to_bottom_line(target_line_idx + below);
+        self.scroll_to_bottom_line(self.bottom_for_middle(target_line_idx, view_height));
+    }
+
+    /// The bottom line of the view centered on world line `line`: `h / 2` rows above it, the
+    /// comment rows between counted (MAX-297)
+    fn bottom_for_middle(&self, line: usize, view_height: usize) -> usize {
+        match self.comment_counts() {
+            Some(counts) => {
+                let shown = (self.get_vt100_size().0 as usize).min(view_height);
+                TermLayout::bottom_for_middle(line, shown, self.world_lines(), counts)
+            }
+            None => line + self.rows_below_middle(view_height),
+        }
+    }
+
+    /// The bottom line of the view whose first world line is `top` (MAX-297)
+    fn bottom_for_top(&self, top: usize) -> usize {
+        match self.comment_counts() {
+            Some(counts) => {
+                TermLayout::bottom_for_top(top, self.view_rows(), self.world_lines(), counts)
+            }
+            None => top + self.view_rows().saturating_sub(1),
+        }
     }
 
     /// The rows under a centered line: `h / 2` above it, as line mode centers, so an even
@@ -1687,14 +1929,13 @@ impl TerminalMode {
         shown.saturating_sub(1) - shown / 2
     }
 
-    /// Scrolls so the view's last row is world row `line_idx` (clamped)
+    /// Scrolls so the view's last world line is `line_idx` (clamped), with its comment rows
+    /// under it
     fn scroll_to_bottom_line(&mut self, line_idx: usize) {
-        // the offsets count from the live view's last row, not the grid's
-        let total_world_lines = self.max_content_scrollback + self.live_rows();
-        if total_world_lines == 0 {
+        if self.max_content_scrollback + self.live_rows() == 0 {
             return;
         }
-        let target_offset = (total_world_lines - 1).saturating_sub(line_idx);
+        let target_offset = self.offset_for_bottom(line_idx);
 
         self.scroller.max_scroll_y = self.max_vertical_scroll();
         self.scroller.scroll_to(target_offset);
@@ -1769,6 +2010,7 @@ impl TerminalMode {
         vt100_size(self.vt100_parser.screen())
     }
 
+    #[cfg(test)]
     pub fn get_max_scrollback(&self) -> usize {
         self.max_content_scrollback
     }
@@ -1981,8 +2223,61 @@ impl TerminalMode {
         }
     }
 
-    /// The world rows on screen, first and last
+    /// The world lines on screen, first and last, comment rows between them (MAX-297)
     pub fn visible_lines(&self) -> (usize, usize) {
+        match self.laid_counts() {
+            Some(_) => self.layout().lines(),
+            None => self.grid_lines(),
+        }
+    }
+
+    /// The view laid out (MAX-297): the world lines shown with the comment rows under them,
+    /// anchored on the bottom line the scroll gives, counted from the content's last line
+    /// (`laid_bottom`): the blank grid rows under it never push lines out. Without comment
+    /// rows, or on the live view, the grid's rows as they are
+    pub fn layout(&self) -> TermLayout {
+        let lines = self.world_lines();
+        match self.laid_counts() {
+            Some(counts) => {
+                let bottom = self.laid_bottom(self.scroller.offset_y);
+                TermLayout::lay_out(bottom, self.view_rows(), lines, counts)
+            }
+            None => {
+                let (top, bottom) = self.grid_lines();
+                TermLayout::lay_out(bottom, bottom - top + 1, lines, |_| 0)
+            }
+        }
+    }
+
+    /// The number of rows each world line's comments take (MAX-297); none on the alternate screen or
+    /// without comment rows
+    fn comment_counts(&self) -> Option<impl Fn(usize) -> usize + '_> {
+        if self.comment_rows.is_empty() || self.vt100_screen().alternate_screen() {
+            return None;
+        }
+        let first = self.first_row();
+        Some(move |line: usize| (self.comment_rows.get(&(first + line as u64))).map_or(0, Vec::len))
+    }
+
+    /// `comment_counts` while the view shows comment rows: scrolled up or in copy mode, not on
+    /// the live view, which stays as the device drew it (MAX-297)
+    fn laid_counts(&self) -> Option<impl Fn(usize) -> usize + '_> {
+        let live = self.scroller.offset_y == 0 && !self.copy_state.active;
+        self.comment_counts().filter(|_| !live)
+    }
+
+    /// The world lines there are: the history kept and the grid
+    fn world_lines(&self) -> usize {
+        self.max_content_scrollback + self.get_vt100_size().0 as usize
+    }
+
+    /// The view's rows the grid fills: its height, or the grid's when shorter
+    fn view_rows(&self) -> usize {
+        (self.get_vt100_size().0 as usize).min(self.scroller.view_height)
+    }
+
+    /// The grid rows on screen, first and last, as the scroll shows them without comments
+    fn grid_lines(&self) -> (usize, usize) {
         let (grid_rows, _) = self.get_vt100_size();
         let current_sb = self.vt100_screen().scrollback();
         // on the live screen the view starts `pan_offset_y` rows into a grid taller than it: a
@@ -2019,7 +2314,7 @@ impl TerminalMode {
             Reveal::Area => self.reveal_selection(view_h),
             _ if shown => {}
             Reveal::Edge if cursor_row < top_visible => {
-                self.scroll_to_bottom_line(cursor_row + (bottom_visible - top_visible));
+                self.scroll_to_bottom_line(self.bottom_for_top(cursor_row));
             }
             Reveal::Edge => self.scroll_to_bottom_line(cursor_row),
             Reveal::Center => self.scroll_to_target_line(cursor_row, view_h),
@@ -2053,8 +2348,13 @@ impl TerminalMode {
         let (from, to) = (anchor.min(cursor), anchor.max(cursor));
         let shown = (self.get_vt100_size().0 as usize).min(view_height);
         let rows = to - from + 1;
-        let above = (shown / 2).saturating_sub(rows / 2);
-        self.scroll_to_bottom_line((from + shown).saturating_sub(above + 1));
+        // its middle line centered, or its first line on top (MAX-297: comments between)
+        let bottom = if rows / 2 >= shown / 2 {
+            self.bottom_for_top(from)
+        } else {
+            self.bottom_for_middle(from + rows / 2, view_height)
+        };
+        self.scroll_to_bottom_line(bottom);
     }
 
     /// After data: the search text's lines from the first one it may have changed are to be
@@ -2456,16 +2756,13 @@ impl TerminalMode {
         view_w: usize,
         view_h: usize,
     ) {
-        let max_sb = self.max_content_scrollback;
-        // the offsets count from the live view's last row, not the grid's
-        let total_world_lines = max_sb + self.live_rows();
-
+        let total_world_lines = self.max_content_scrollback + self.live_rows();
         if total_world_lines == 0 || target_row >= total_world_lines {
             return;
         }
 
-        let lines_from_bottom = (total_world_lines - 1).saturating_sub(target_row);
-        let target_scroll_y = lines_from_bottom.saturating_sub(self.rows_below_middle(view_h));
+        let bottom = self.bottom_for_middle(target_row, view_h);
+        let target_scroll_y = self.offset_for_bottom(bottom);
 
         self.scroller.max_scroll_y = self.max_vertical_scroll();
         self.scroller.scroll_to(target_scroll_y);
@@ -2580,6 +2877,16 @@ pub fn raw_row(formatted: &str) -> (Cow<'_, [u8]>, Vec<usize>) {
             (Cow::Owned(bytes), map)
         }
     }
+}
+
+/// Whether grid row `row` of the screen as scrolled holds a char
+fn grid_row_has_content(screen: &vt100::Screen, row: u16) -> bool {
+    let cols = vt100_size(screen).1;
+    (0..cols).any(|col| {
+        screen
+            .cell(row, col)
+            .is_some_and(|cell| cell.has_contents())
+    })
 }
 
 /// Reads world row `world_row` (history first, then the screen) from the screen scrolled back

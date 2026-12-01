@@ -104,6 +104,8 @@ pub struct Comments {
     /// The bytes whose comments changed since the line mode last took them: their lines'
     /// heights are to count again
     changes: Changes,
+    /// Bumped by every change: terminal mode compares it, `changes` is the line mode's to take
+    version: u64,
 }
 
 /// What changed for the line mode's heights: the bytes whose comments changed, or too many to
@@ -135,6 +137,7 @@ impl Comments {
         self.next_id += 1;
         let at = (self.list).partition_point(|old| old.anchor <= comment.anchor);
         self.changes.push(comment.anchor);
+        self.version += 1;
         self.list.insert(at, comment);
         if self.list.len() > MAX_COMMENTS
             && let Some(dropped) = self.list.pop_front()
@@ -147,6 +150,7 @@ impl Comments {
     pub fn drop_before(&mut self, start: u64) {
         while let Some(dropped) = (self.list.front()).filter(|comment| comment.anchor < start) {
             self.changes.push(dropped.anchor);
+            self.version += 1;
             self.list.pop_front();
         }
     }
@@ -165,6 +169,7 @@ impl Comments {
             if comment.collapsed != collapse {
                 comment.collapsed = collapse;
                 self.changes.push(comment.anchor);
+                self.version += 1;
             }
         }
         count
@@ -176,6 +181,7 @@ impl Comments {
         if count > 0 {
             self.list.clear();
             self.changes = Changes::All;
+            self.version += 1;
         }
         count
     }
@@ -183,6 +189,12 @@ impl Comments {
     /// The changes since the last call: the lines whose heights are to count again
     pub fn take_changes(&mut self) -> Changes {
         std::mem::take(&mut self.changes)
+    }
+
+    /// Changes with every comment added, dropped, folded or cleared (MAX-297): terminal mode
+    /// compares it, as it can't take `take_changes`
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Comment> {
