@@ -3760,7 +3760,7 @@ fn every_command_shows_what_it_did() {
         ),
         (
             "comment-at 0 hi",
-            "error comment-at: line 0 holds no byte received (sent, restored or not started)",
+            "error comment-at: line 0 holds no byte received (sent, a separator or not started)",
         ),
         ("comments collapse", "info [comments] No comment"),
         ("comment-list", "popup Query"),
@@ -3862,7 +3862,7 @@ fn line_offsets_are_the_rx_stream_offsets() {
 
 /// Runs a command line as the user, the toasts it showed given back (the ones before
 /// dismissed: a message shown again would only count one more)
-fn run_line(app: &mut App, line: &str) -> Vec<String> {
+pub fn run_line(app: &mut App, line: &str) -> Vec<String> {
     app.notifications.dismiss_all();
     app.update(Action::App(AppAction::QueueCommands(
         crate::commands::parse(line).unwrap(),
@@ -3951,7 +3951,7 @@ fn comment_at_goes_under_a_line() {
         ),
         (
             "comment-at 3 x",
-            "comment-at: line 3 holds no byte received (sent, restored or not started)",
+            "comment-at: line 3 holds no byte received (sent, a separator or not started)",
         ),
         (
             "comment-at 9 x",
@@ -3964,7 +3964,7 @@ fn comment_at_goes_under_a_line() {
     app.line_mode.push_history("ls".to_string());
     assert_eq!(
         run_line(&mut app, "comment-at 3 x"),
-        ["comment-at: line 3 holds no byte received (sent, restored or not started)"]
+        ["comment-at: line 3 holds no byte received (sent, a separator or not started)"]
     );
     app.feed_rx(b"pr");
     run_line(&mut app, "comment-at 4 on the prompt");

@@ -382,7 +382,7 @@ pub fn comment_list(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> 
         let (from, name) = match &comment.source {
             CommentSource::User => ("user", None),
             CommentSource::Trigger(name) => ("trigger", Some(name.as_str())),
-            CommentSource::Profile(hook) => ("profile", Some(*hook)),
+            CommentSource::Profile(hook) => ("profile", Some(hook.as_str())),
             CommentSource::Client(name) => ("client", Some(name.as_deref().unwrap_or("client"))),
         };
         entries.push(("from".to_string(), Value::text(from)));

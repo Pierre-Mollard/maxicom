@@ -3,8 +3,9 @@ use std::time::Duration;
 
 use super::*;
 use crate::{
-    app::tests::{app, record_full_meta, set_line, texts, toasts},
+    app::tests::{app, record_full_meta, run_line, set_line, texts, toasts},
     capture::RecordingMeta,
+    comments::{Comment, Fold, FoldTarget, read_saved},
     configs::DualBufferMode,
     inputs::{Action, AppAction, DialogAction},
     link::LinkConfig,
@@ -238,6 +239,270 @@ fn restored_line_mode_is_what_live_showed() {
     let mut restored_texts = texts(&restored);
     assert_eq!(restored_texts.pop().as_deref(), Some("── restored"));
     assert_eq!(restored_texts, texts(&live));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MAX-304: a restore and a group load keep in the RX stream the bytes as received, add CR /
+/// add LF applied on the way to the terminal only, as live: the stream holds the session's
+/// `.raw` bytes, so an offset in it is one in the `.raw`. The terminal shows what live showed.
+/// How: a device ending lines with a lone CR, add LF on; restored in one app, loaded as a
+/// group of two in another, fed live to a third.
+#[test]
+fn restored_stream_is_the_raw_bytes() {
+    let dir = crate::capture::tests::temp_dir("restored_stream_raw");
+    let text = CaptureFormat::default();
+    let (one, two): (&[u8], &[u8]) = (b"one\rtwo\r", b"three\rfour");
+    let write = crate::capture::tests::write_test_session;
+    let first = write(&dir.join("a"), "/dev/a", &text, one, b"");
+    let second = write(&dir.join("b"), "/dev/a", &text, two, b"");
+    let stream = |app: &App| app.rx_bytes.bytes(app.rx_bytes.start()..app.rx_bytes.end());
+    let rows = |app: &mut App| {
+        let mut rows = app.terminal_mode.all_text_lines();
+        rows.retain(|row| !row.is_empty() && !row.starts_with("──"));
+        rows
+    };
+    let with_add_lf = || {
+        let mut app = app();
+        app.settings.add_lf = true;
+        app
+    };
+
+    let mut live = with_add_lf();
+    live.settings.mode = Mode::Terminal;
+    live.feed_rx(one);
+    assert_eq!(rows(&mut live), ["one", "two"]);
+
+    let mut restored = with_add_lf();
+    restored.restore_session(&first).unwrap();
+    assert_eq!(stream(&restored), one);
+    assert_eq!(rows(&mut restored), rows(&mut live));
+
+    let mut grouped = with_add_lf();
+    grouped.load_group(&[first, second], 1000);
+    assert_eq!(stream(&grouped), [one, two].concat());
+    assert_eq!(rows(&mut grouped), ["one", "two", "three", "four"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MAX-304: a group load puts each byte in the RX stream once, the most either mode reads:
+/// line mode's lines hold their offsets in it, a session only terminal mode reads gives line
+/// mode none, terminal mode shows all.
+/// How: three sessions of two lines; a line history of 3 (its separator and the newest
+/// session's two lines), terminal mode reading all three.
+#[test]
+fn group_load_streams_the_widest_tail_once() {
+    let dir = crate::capture::tests::temp_dir("group_widest_tail");
+    let text = CaptureFormat::default();
+    let write = crate::capture::tests::write_test_session;
+    let raws: [&[u8]; 3] = [b"a1\r\na2\r\n", b"b1\r\nb2\r\n", b"c1\r\nc2\r\n"];
+    let sessions: Vec<_> = (raws.iter().enumerate())
+        .map(|(i, raw)| write(&dir.join(i.to_string()), "/dev/a", &text, raw, b""))
+        .collect();
+    let mut app = app();
+    app.load_group(&sessions, 3);
+
+    let stream = app.rx_bytes.bytes(app.rx_bytes.start()..app.rx_bytes.end());
+    assert_eq!(stream, raws.concat());
+    assert_eq!(texts(&app)[..2], ["c1", "c2"]);
+    let first = app.line_mode.first_line();
+    // "c1\r\n" is bytes 16 to 19 of the stream
+    assert_eq!(app.line_mode.last_rx_byte(first), Some(19));
+    let lines: Vec<_> = (0..24).map(|at| app.line_mode.line_of_offset(at)).collect();
+    let expected: Vec<_> = (0..24)
+        .map(|at| match at {
+            16..20 => Some(0),
+            20..24 => Some(1),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lines, expected);
+    let mut rows = app.terminal_mode.all_text_lines();
+    rows.retain(|row| !row.is_empty() && !row.starts_with("──"));
+    assert_eq!(rows, ["a1", "a2", "b1", "b2", "c1", "c2"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MAX-304: a line restored from a past session, by a restore or a group load, takes a comment
+/// like a live one: `comment-at` puts it on the line's last byte, which line mode finds on that
+/// line and terminal mode on that line's row (the byte is the same in both modes).
+/// How: "one" and "two" restored, then loaded as a group of one; `comment-at` on "two" (line
+/// 1, its LF at 9); the separator line refuses one.
+#[test]
+fn comment_on_a_restored_line_shows_in_both_modes() {
+    let dir = crate::capture::tests::temp_dir("comment_restored");
+    let text = CaptureFormat::default();
+    let write = crate::capture::tests::write_test_session;
+    let session = write(&dir, "/dev/a", &text, b"one\r\ntwo\r\n", b"");
+    let check = |mut app: App| {
+        assert!(run_line(&mut app, "comment-at 1 on two").is_empty());
+        let comment = app.comments.iter().next().unwrap();
+        assert_eq!(comment.anchor, 9);
+        assert_eq!(app.line_mode.line_of_offset(comment.anchor), Some(1));
+        let world = (app.terminal_mode.all_text_lines().iter())
+            .position(|row| row == "two")
+            .unwrap();
+        let tm = &mut app.terminal_mode;
+        let encoding = app.settings.encoding;
+        let ids = tm.comments_on_line(&app.rx_bytes, encoding, &app.comments, world);
+        assert_eq!(ids, [0]);
+        assert_eq!(
+            run_line(&mut app, "comment-at 2 x"),
+            ["comment-at: line 2 holds no byte received (sent, a separator or not started)"]
+        );
+    };
+
+    let mut restored = app();
+    restored.settings.mode = Mode::Line;
+    restored.restore_session(&session).unwrap();
+    check(restored);
+    let mut grouped = app();
+    grouped.settings.mode = Mode::Line;
+    grouped.load_group(std::slice::from_ref(&session), 100);
+    check(grouped);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MAX-304: the session backup knows where each byte of the RX stream is in its `.raw`: not a
+/// restored byte (restored after the session started, as the restore dialog does), not a
+/// transfer's answer (in the `.raw` only), and the same map after a replay set the session
+/// aside and gave it back; a session started mid-stream maps from its first byte.
+/// How: a session started, a session of "old\r\n" restored into the stream (0..5), "ab" fed
+/// (raw 0..2), "XY" recorded as a transfer's answer (raw 2..4), "cd" fed (raw 4..6), a replay
+/// started and stopped, "ef" fed (raw 6..8); every byte read back from the `.raw` file. Then
+/// a new baud rate, so a new session, and "gh" fed (stream 11..13, raw 0..2 of the new one).
+#[test]
+fn session_rx_map_follows_the_stream() {
+    let dir = crate::capture::tests::temp_dir("session_rx_map");
+    let old = crate::capture::tests::write_test_session(
+        &dir.join("old"),
+        "/dev/ttyUSB1",
+        &CaptureFormat::default(),
+        b"old\r\n",
+        b"",
+    );
+    let mut app = app();
+    app.start_session(Some(dir.join("new")));
+    app.restore_session(&old).unwrap();
+    app.feed_rx(b"ab");
+    app.record_protocol_rx(b"XY");
+    app.feed_rx(b"cd");
+    let device = crate::capture::tests::device("/dev/ttyUSB1");
+    app.start_replay(dir.join("old.raw"), Some(&device));
+    app.feed_rx(b"replayed");
+    assert!(app.recorder.session_rx_map().is_none());
+    assert!(app.stop_replay());
+    app.feed_rx(b"ef");
+
+    let map = app.recorder.session_rx_map().unwrap();
+    let raw: Vec<_> = (0..12).map(|rx| map.raw_of(rx)).collect();
+    let expected: Vec<_> = [None; 5]
+        .into_iter()
+        .chain([0, 1, 4, 5, 6, 7].map(Some))
+        .chain([None])
+        .collect();
+    assert_eq!(raw, expected);
+    assert_eq!(
+        (map.rx_of(2), map.rx_of(3), map.rx_of(4)),
+        (None, None, Some(7))
+    );
+    let raw_path = app.recorder.session_raw().unwrap().to_path_buf();
+    // taken out flushed, then given back
+    let session = app.recorder.take_session();
+    app.recorder.set_session(session);
+    let file = std::fs::read(&raw_path).unwrap();
+    assert_eq!(file, b"abXYcdef");
+    let map = app.recorder.session_rx_map().unwrap();
+    for rx in 5..11 {
+        let raw = map.raw_of(rx).unwrap() as usize;
+        assert_eq!(app.rx_bytes.bytes(rx..rx + 1), [file[raw]], "byte {rx}");
+    }
+
+    // new line settings start a new session mid-stream: its `.raw` starts at the next byte
+    std::thread::sleep(Duration::from_millis(2));
+    let mut line = app.link_config().line;
+    line.baud = 9600;
+    set_line(&mut app, line);
+    app.feed_rx(b"gh");
+    assert_ne!(app.recorder.session_raw().unwrap(), raw_path);
+    let map = app.recorder.session_rx_map().unwrap();
+    assert_eq!((map.raw_of(10), map.raw_of(11)), (None, Some(0)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MAX-304: the session backup writes its comments to `<stem>.comments`, each on its byte's
+/// `.raw` offset, only the ones on bytes it has (not a restored line's); a change is written
+/// on the tick at most every flush, at once when the session is set aside or ends; no
+/// comment left removes the file. A switch writes the old session's last and leaves the new
+/// one without.
+/// How: a session started, "old\r\n" restored (stream 0..5), "boot\r\n" fed (raw 0..6),
+/// a transfer's "XY" (raw 6..8), "ok\r\n" fed (stream 11..15, raw 8..12); comments on the
+/// restored line and on "ok"; then a fold, a forced save, a clear, a switch.
+#[test]
+fn comments_saved_with_the_session() {
+    let dir = crate::capture::tests::temp_dir("comments_saved");
+    let old = crate::capture::tests::write_test_session(
+        &dir.join("old"),
+        "/dev/ttyUSB1",
+        &CaptureFormat::default(),
+        b"old\r\n",
+        b"",
+    );
+    let mut app = app();
+    app.settings.mode = Mode::Line;
+    app.start_session(Some(dir.join("new")));
+    app.restore_session(&old).unwrap();
+    app.feed_rx(b"boot\r\n");
+    app.record_protocol_rx(b"XY");
+    app.feed_rx(b"ok\r\n");
+    let path = app
+        .recorder
+        .session_raw()
+        .unwrap()
+        .with_extension("comments");
+    let saved = |path: &Path| -> Vec<Comment> {
+        let text = std::fs::read_to_string(path).unwrap();
+        text.lines().map(|line| read_saved(line).unwrap()).collect()
+    };
+
+    // "old" is line 0, "boot" 1, the separator between them; "ok" 3
+    assert_eq!(texts(&app)[..4], ["old", "── restored", "boot", "ok"]);
+    assert!(run_line(&mut app, "comment-at 0 restored; comment-at 3 on ok").is_empty());
+    app.save_comments(CommentsSave::Due);
+    let written = saved(&path);
+    assert_eq!(written.len(), 1, "the restored line's isn't the session's");
+    // "ok\r\n"'s LF: stream 14, raw 11
+    assert_eq!((written[0].anchor, written[0].text.as_str()), (11, "on ok"));
+
+    let fold = Action::App(AppAction::FoldComments(FoldTarget::All, Fold::Collapse));
+    app.update(fold);
+    app.save_comments(CommentsSave::Due);
+    assert!(
+        !saved(&path)[0].collapsed,
+        "within the flush, kept for the next tick"
+    );
+    app.save_comments(CommentsSave::Now);
+    assert!(saved(&path)[0].collapsed);
+
+    app.update(Action::App(AppAction::ClearComments));
+    app.save_comments(CommentsSave::Now);
+    assert!(!path.exists());
+
+    run_line(&mut app, "comment-at 3 again");
+    app.switch_session();
+    assert_eq!(saved(&path)[0].text, "again");
+    let new_path = app
+        .recorder
+        .session_raw()
+        .unwrap()
+        .with_extension("comments");
+    assert_ne!(new_path, path);
+    app.save_comments(CommentsSave::Now);
+    assert!(!new_path.exists());
+    assert_eq!(
+        saved(&path)[0].text,
+        "again",
+        "the switch's empty screen didn't touch it"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

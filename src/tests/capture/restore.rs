@@ -76,6 +76,32 @@ fn raw_tail_starts_on_a_line() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// MAX-304: a tail's start found in a longer read of the file is where reading that tail
+/// starts, for every pair of lengths: cuts inside a line, on a line end, right after one, at
+/// the file's start, past it.
+/// How: every `max` up to past the file read, and every shorter `max` looked up in it.
+#[test]
+fn tail_start_is_the_shorter_reads_start() {
+    let dir = temp_dir("tail_start");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("x.raw");
+    let raw = b"\nab\n\ncde\r\nf\ngh";
+    fs::write(&path, raw).unwrap();
+    let len = raw.len() as u64;
+    for longer in 0..=len + 2 {
+        let (start, tail) = read_tail_bytes(&path, longer).unwrap();
+        for shorter in 0..=longer {
+            let expected = read_tail_bytes(&path, shorter).unwrap().0;
+            assert_eq!(
+                tail_start(start, &tail, shorter),
+                expected,
+                "{longer} {shorter}"
+            );
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// MAX-148: the text tail is the last lines, read backwards across chunks, with or without
 /// a last line ending.
 /// How: chunks of 3 bytes so a line spans several.

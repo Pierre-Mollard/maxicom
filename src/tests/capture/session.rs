@@ -747,3 +747,31 @@ fn session_names() {
     drop(recorder);
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// MAX-304: a session's `.comments` file is one of its files: its size counts in the
+/// session's, for the browser and the pruning by size, and it goes with the session; the
+/// temporary file a write renames over it isn't counted.
+/// How: a session with a `.comments` file and a leftover `.comments.tmp`, listed, then pruned
+/// by a size it doesn't fit.
+#[test]
+fn comments_file_is_a_session_file() {
+    let dir = temp_dir("comments_file");
+    let session = write_test_session(&dir, "/dev/a", &CaptureFormat::default(), b"x\r\n", b"");
+    let comments = folder_file(&session.folder, "comments");
+    fs::write(&comments, "{}\n").unwrap();
+    fs::write(comments.with_extension("comments.tmp"), "{}\n").unwrap();
+    let before = session.size;
+
+    let listed = list_sessions(&dir).unwrap();
+    assert!(listed[0].files.contains(&comments));
+    assert_eq!(listed[0].size, before + 3);
+
+    let limits = SessionLimits {
+        keep: None,
+        max_size: Some(1),
+    };
+    let report = prune_sessions(&dir, limits, "another").unwrap();
+    assert_eq!((report.removed, report.size), (1, before + 3));
+    assert!(!session.folder.exists());
+    let _ = fs::remove_dir_all(&dir);
+}

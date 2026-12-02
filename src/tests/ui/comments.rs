@@ -95,7 +95,7 @@ fn comment_names_and_colors() {
             "┃ [t] hi",
         ),
         (
-            CommentSource::Profile("on_load"),
+            CommentSource::Profile("on_load".to_string()),
             palette.ternary,
             "┃ [on_load] hi",
         ),

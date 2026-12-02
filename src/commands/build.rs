@@ -721,7 +721,7 @@ pub fn comment_at(app: &App, args: &[ArgValue]) -> Result<Action, String> {
         ));
     }
     let anchor = line_mode.last_rx_byte(line).ok_or_else(|| {
-        format!("line {line} holds no byte received (sent, restored or not started)")
+        format!("line {line} holds no byte received (sent, a separator or not started)")
     })?;
     add_comment(anchor, words)
 }

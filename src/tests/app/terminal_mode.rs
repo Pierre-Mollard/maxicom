@@ -110,7 +110,19 @@ impl Term {
         separator: &str,
         trace: bool,
     ) {
-        (self.mode).restore(&mut self.rx, encoding, chunks, separator, trace);
+        let first = self.rx.end();
+        for chunk in chunks {
+            self.rx.push(chunk.bytes);
+        }
+        let newlines = (false, false);
+        (self.mode).restore(
+            (&self.rx, first),
+            encoding,
+            chunks,
+            separator,
+            newlines,
+            trace,
+        );
     }
 
     /// The history cleared with the bytes received, as `clear-history` does

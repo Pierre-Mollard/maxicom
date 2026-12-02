@@ -9,10 +9,10 @@ mod session;
 mod tree;
 
 // Re-exports
-pub use recorder::{Recorder, RecordingWriter, Stream};
+pub use recorder::{CommentsSave, Recorder, RecordingWriter, Stream};
 pub use restore::{
     RESTORE_RAW_TAIL, TimedChunk, group_separator, read_tail_bytes, read_tail_lines, read_times,
-    restore_separator, tail_lines_len, timed_chunks, timed_ranges,
+    restore_separator, tail_lines_len, tail_start, timed_chunks, timed_ranges,
 };
 pub use screenshot::{Screenshot, ScreenshotFormat};
 pub use session::{

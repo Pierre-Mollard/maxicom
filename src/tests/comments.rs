@@ -182,3 +182,72 @@ fn folding_comments() {
     );
     assert_eq!(comments.fold(|c| c.anchor == 7, Fold::Toggle), 0);
 }
+
+/// MAX-304: a comment's line in its session's file reads back as the same comment, on the
+/// `.raw` offset it was saved with, for every kind of source; a client's line is the JSON
+/// people read.
+/// How: a comment from each source, multiline and collapsed, saved on offset 42.
+#[test]
+fn saved_comments_read_back() {
+    let time = Timestamp::from_millisecond(1_764_700_000_123).unwrap();
+    let sources = [
+        CommentSource::User,
+        CommentSource::Trigger("boot".to_string()),
+        CommentSource::Profile("on_open".to_string()),
+        CommentSource::Client(Some("claude".to_string())),
+        CommentSource::Client(None),
+    ];
+    for source in sources {
+        let mut comment = Comment::new(7, source, "first\nsecond".to_string(), time);
+        comment.collapsed = true;
+        let read = read_saved(&saved_line(&comment, 42)).unwrap();
+        assert_eq!(
+            read,
+            Comment {
+                anchor: 42,
+                ..comment
+            }
+        );
+    }
+
+    let comment = Comment::new(
+        0,
+        CommentSource::Client(Some("claude".to_string())),
+        "a \"b\"\nc".to_string(),
+        time,
+    );
+    assert_eq!(
+        saved_line(&comment, 42),
+        r#"{"anchor":42,"from":"client","name":"claude","time":"2025-12-02T18:26:40.123Z","text":"a \"b\"\nc","collapsed":false}"#
+    );
+}
+
+/// MAX-304: a line read back is checked as a command's text is (the file can be edited by
+/// hand): its text cleaned, refused when it isn't a comment's line, names a source it doesn't
+/// know or leaves out a trigger's name, has no time, or a text a command refuses.
+/// How: one good line with an ESC and no `collapsed`, then lines broken one way each.
+#[test]
+fn saved_lines_are_checked() {
+    let good = r#"{"anchor":3,"from":"user","time":"2025-12-02T18:26:40Z","text":"x\u001by\t"}"#;
+    let read = read_saved(good).unwrap();
+    // the tab to the next stop: "x^[y" takes 4 columns
+    assert_eq!((read.anchor, read.text.as_str()), (3, "x^[y    "));
+    assert!(!read.collapsed);
+
+    let long = format!(
+        r#"{{"anchor":3,"from":"user","time":"2025-12-02T18:26:40Z","text":"{}"}}"#,
+        "x".repeat(MAX_TEXT + 1)
+    );
+    let broken = [
+        "not json",
+        r#"{"anchor":3,"from":"robot","time":"2025-12-02T18:26:40Z","text":"x"}"#,
+        r#"{"anchor":3,"from":"trigger","time":"2025-12-02T18:26:40Z","text":"x"}"#,
+        r#"{"anchor":3,"from":"user","time":"yesterday","text":"x"}"#,
+        r#"{"anchor":3,"from":"user","text":"x"}"#,
+        r#"{"anchor":3,"from":"user","time":"2025-12-02T18:26:40Z","text":" \n "}"#,
+        &long,
+    ];
+    for line in broken {
+        assert_eq!(read_saved(line), None, "{line}");
+    }
+}

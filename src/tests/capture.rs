@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub fn record(recorder: &mut Recorder, bytes: &[u8]) {
-    recorder.record_rx(false, TextEncoding::Utf8, None, bytes);
+    recorder.record_rx(false, TextEncoding::Utf8, None, (0, bytes));
 }
 
 /// The files of every session in the session folder `dir`, sorted (MAX-175)
@@ -64,7 +64,7 @@ pub fn write_test_session(
     recorder
         .start_session(dir, &device, text, SessionLimits::keep(20))
         .unwrap();
-    recorder.record_rx(false, TextEncoding::Utf8, None, rx);
+    recorder.record_rx(false, TextEncoding::Utf8, None, (0, rx));
     if !tx.is_empty() {
         recorder.record_tx(TextEncoding::Utf8, None, None, tx);
     }

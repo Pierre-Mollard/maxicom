@@ -34,6 +34,22 @@ pub fn read_tail_bytes(path: &Path, max: u64) -> io::Result<(u64, Vec<u8>)> {
     Ok((start, tail))
 }
 
+/// Where `read_tail_bytes(path, max)` starts, found in a longer read of the same file: `tail`,
+/// read from `start` to the file's end by `read_tail_bytes` with a bigger `max` (MAX-304). A
+/// group load reads a session once for both modes and feeds each its own part
+pub fn tail_start(start: u64, tail: &[u8], max: u64) -> u64 {
+    let len = start + tail.len() as u64;
+    let cut = len.saturating_sub(max);
+    // the longer read's cut is before this one and ended at the `\n` before `start`: no line
+    // end between them, so a cut before `start` ends at that same `\n`. A cut at 0 is no cut
+    // (then `start` is 0 too)
+    if cut == 0 || cut < start {
+        return start;
+    }
+    let after = &tail[(cut - start) as usize..];
+    cut + memchr::memchr(b'\n', after).map_or(after.len(), |i| i + 1) as u64
+}
+
 /// A line of a session's `.times` file (MAX-175): where a received chunk starts in its `.raw`,
 /// and when it was received, in milliseconds since the Unix epoch
 pub fn times_line(offset: u64, time: Timestamp) -> String {

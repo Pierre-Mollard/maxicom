@@ -92,7 +92,7 @@ fn text_line_ends_with_one_newline() {
 fn text_timestamp_is_the_format_as_is() {
     let mut recorder = Recorder::default();
     let path = start(&mut recorder, Stream::Text, "ts");
-    recorder.record_rx(false, TextEncoding::Utf8, Some("[ts]"), b"abc\n");
+    recorder.record_rx(false, TextEncoding::Utf8, Some("[ts]"), (0, b"abc\n"));
     assert_eq!(
         stop_and_read(&mut recorder, Stream::Text, &path),
         b"[ts] abc\n"
@@ -107,9 +107,9 @@ fn timestamp_format_change_is_parsed_again() {
     let mut recorder = Recorder::default();
     let path = start(&mut recorder, Stream::Text, "ts_change");
     let enc = TextEncoding::Utf8;
-    recorder.record_rx(false, enc, Some("[a]"), b"one\n");
-    recorder.record_rx(false, enc, Some("[b]"), b"two\n");
-    recorder.record_rx(false, enc, None, b"\xFF\n");
+    recorder.record_rx(false, enc, Some("[a]"), (0, b"one\n"));
+    recorder.record_rx(false, enc, Some("[b]"), (4, b"two\n"));
+    recorder.record_rx(false, enc, None, (8, b"\xFF\n"));
     assert_eq!(
         stop_and_read(&mut recorder, Stream::Text, &path),
         "[a] one\n[b] two\n\u{FFFD}\n".as_bytes()
@@ -133,7 +133,12 @@ fn partial_and_overwritten_text_is_not_recorded() {
 fn raw_is_received_bytes_and_text_is_decoded() {
     let mut recorder = Recorder::default();
     let raw = start(&mut recorder, Stream::Full, "decoded");
-    recorder.record_rx(false, TextEncoding::Latin1, None, b"\xE9\x1b[31mred\r\n");
+    recorder.record_rx(
+        false,
+        TextEncoding::Latin1,
+        None,
+        (0, b"\xE9\x1b[31mred\r\n"),
+    );
     recorder.stop();
     let text = fs::read(raw.with_extension("log")).unwrap();
     assert_eq!(text, "é\x1b[31mred\n".as_bytes());
@@ -377,7 +382,7 @@ fn session_keeps_its_text_format() {
         .unwrap();
     let rec = start(&mut recorder, Stream::Text, "session_format");
     let enc = TextEncoding::Utf8;
-    recorder.record_rx(false, enc, Some("[r]"), b"rx\n");
+    recorder.record_rx(false, enc, Some("[r]"), (0, b"rx\n"));
     recorder.record_tx(enc, Some("[r]"), Some("R "), b"tx\n");
     recorder.record_tx(enc, None, None, b"off\n");
     assert_eq!(
@@ -489,4 +494,39 @@ fn end_line_writes_the_cut_line() {
         stop_and_read(&mut recorder, Stream::Text, &path),
         b"hal\nx\nb\n"
     );
+}
+
+/// MAX-304: the RX map keeps runs of bytes counted alike in the stream and the `.raw`: chunks
+/// that follow in both grow a run, a jump in either starts one, a stream counting from before
+/// the last run starts the map over; a byte outside the runs has no offset in the other.
+/// How: 0..5 in two chunks, a transfer's 2 bytes in the `.raw` only (raw 5..7), 5..8, 3
+/// restored bytes in the stream only (8..11), 11..13; then a fresh stream from 0.
+#[test]
+fn rx_map_runs() {
+    let mut map = RxMap::default();
+    map.note(0, 0, 3);
+    map.note(3, 3, 2);
+    map.note(5, 7, 3);
+    map.note(11, 10, 2);
+    map.note(13, 12, 0);
+    assert_eq!(map.runs, [(0, 0, 5), (5, 7, 3), (11, 10, 2)]);
+    let raw: Vec<_> = (0..14).map(|rx| map.raw_of(rx)).collect();
+    let none = None;
+    #[rustfmt::skip]
+    let expected = [
+        Some(0), Some(1), Some(2), Some(3), Some(4), Some(7), Some(8), Some(9),
+        none, none, none, Some(10), Some(11), none,
+    ];
+    assert_eq!(raw, expected);
+    let rx: Vec<_> = (0..13).map(|raw| map.rx_of(raw)).collect();
+    #[rustfmt::skip]
+    let expected = [
+        Some(0), Some(1), Some(2), Some(3), Some(4), none, none, Some(5), Some(6), Some(7),
+        Some(11), Some(12), none,
+    ];
+    assert_eq!(rx, expected);
+
+    map.note(0, 12, 4);
+    assert_eq!(map.runs, [(0, 12, 4)]);
+    assert_eq!((map.raw_of(1), map.rx_of(0)), (Some(13), None));
 }

@@ -5,6 +5,7 @@ use super::session::{
 };
 use crate::app::types::RxLineSplitter;
 use crate::clock;
+use crate::comments::{self, Comments};
 use crate::configs::TextEncoding;
 use crate::paths::create_parent_dirs;
 use jiff::Timestamp;
@@ -100,10 +101,83 @@ pub struct RecordingWriter {
     raw_path: PathBuf,
     /// The notification history's file, created at its first line (MAX-276)
     notices_path: PathBuf,
+    /// The comments' file (MAX-304), created at the first comment it gets
+    comments_path: PathBuf,
+    /// The comments' version last written there, and when: their bookmark (MAX-303)
+    comments_saved: Option<(u64, Instant)>,
+    /// Written for the last time (`CommentsSave::Last`): what comes after is another screen's
+    comments_closed: bool,
     timestamp: Option<String>,
     tx_mark: Option<String>,
     started: Timestamp,
     meta: Option<RecordingMeta>,
+    rx_map: RxMap,
+}
+
+/// Where the bytes of the RX stream are in a recording's `.raw` (MAX-304): runs of bytes in
+/// both, `(rx, raw, len)` for `len` bytes from offset `rx` in the stream and `raw` in the file.
+/// The two count alike within a run; a run ends where they stop doing so: a transfer's answers
+/// are in the `.raw` and not in the stream (MAX-162), a restore's bytes are in the stream and
+/// not in the `.raw` (MAX-148), and a session started mid-stream (a device change) has none
+/// of the stream's bytes before it. A comment saved with its session is anchored on its byte's
+/// `.raw` offset, found here, and found back in the stream from it
+#[derive(Debug, Default)]
+pub struct RxMap {
+    runs: Vec<(u64, u64, u64)>,
+}
+
+impl RxMap {
+    /// `len` bytes from stream offset `rx` written at `.raw` offset `raw`: the last run grown
+    /// when they follow it in both, else a new run. A stream counting from before the last run
+    /// (another stream: a device switch gives a fresh one) starts the map over
+    pub fn note(&mut self, rx: u64, raw: u64, len: u64) {
+        if len == 0 {
+            return;
+        }
+        if let Some(last) = self.runs.last_mut() {
+            let (last_rx, last_raw, last_len) = *last;
+            if last_rx + last_len == rx && last_raw + last_len == raw {
+                last.2 += len;
+                return;
+            }
+            if rx < last_rx + last_len {
+                self.runs.clear();
+            }
+        }
+        self.runs.push((rx, raw, len));
+    }
+
+    /// The `.raw` offset of the byte at stream offset `rx`; none for a byte the file doesn't
+    /// have (received before it started, or restored)
+    pub fn raw_of(&self, rx: u64) -> Option<u64> {
+        let run = self.runs.partition_point(|&(start, _, _)| start <= rx);
+        let (start, raw, len) = *self.runs.get(run.checked_sub(1)?)?;
+        (rx < start + len).then(|| raw + (rx - start))
+    }
+
+    /// The stream offset of the byte at `.raw` offset `raw`; none for a byte not from the
+    /// stream (a transfer's answer) or one received before the map started over
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "MAX-304 C4 reads comments back with it")
+    )]
+    pub fn rx_of(&self, raw: u64) -> Option<u64> {
+        let run = self.runs.partition_point(|&(_, start, _)| start <= raw);
+        let (rx, start, len) = *self.runs.get(run.checked_sub(1)?)?;
+        (raw < start + len).then(|| rx + (raw - start))
+    }
+}
+
+/// When `Recorder::save_session_comments` writes the comments, if they changed (MAX-304)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommentsSave {
+    /// On the tick: at most every `FLUSH_INTERVAL`
+    Due,
+    /// At once: the screen is about to be set aside with the session (a replay), both come back
+    Now,
+    /// At once and for the last time: the session ends (a quit, a switch, a new session), the
+    /// comments after it belong to another screen or another session
+    Last,
 }
 
 /// The user's recording (MAX-175), one at a time, and what it records (MAX-173)
@@ -313,6 +387,39 @@ impl Recorder {
         self.session = session;
     }
 
+    /// Where the session backup's `.raw` has the RX stream's bytes (MAX-304); none without a
+    /// session, or while a replay set it aside
+    #[cfg(test)]
+    pub fn session_rx_map(&self) -> Option<&RxMap> {
+        self.session.as_ref().map(|session| &session.rx_map)
+    }
+
+    /// `comments` written to the session's `.comments` file (MAX-304) when they changed since
+    /// it was last written, as `when` says. Nothing without a session, while a replay set it
+    /// aside, or once it was written for the last time
+    pub fn save_session_comments(
+        &mut self,
+        comments: &Comments,
+        when: CommentsSave,
+    ) -> io::Result<()> {
+        let Some(session) = (self.session.as_mut()).filter(|session| !session.comments_closed)
+        else {
+            return Ok(());
+        };
+        let version = comments.version();
+        let due = match session.comments_saved {
+            None => true,
+            Some((saved, _)) if saved == version => false,
+            Some((_, at)) => when != CommentsSave::Due || at.elapsed() >= FLUSH_INTERVAL,
+        };
+        session.comments_closed = when == CommentsSave::Last;
+        if due {
+            session.write_comments(comments)?;
+            session.comments_saved = Some((version, Instant::now()));
+        }
+        Ok(())
+    }
+
     /// The line being cut written as it is to the text files, and the next one started: the
     /// bytes come from elsewhere from here (a replay starts or ends, another device), so a line
     /// never mixes two sources and none is dropped
@@ -379,16 +486,17 @@ impl Recorder {
     /// without its EOL, to the text files, after its first byte's time when `timestamp_format`
     /// is given
     /// The raw bytes to the raw writers, their lines to the text ones, a lone CR ending one
-    /// with `add_lf` (MAX-181)
+    /// with `add_lf` (MAX-181). `rx` is where they start in the RX stream (MAX-304)
     pub fn record_rx(
         &mut self,
         add_lf: bool,
         encoding: TextEncoding,
         timestamp_format: Option<&str>,
-        bytes: &[u8],
+        (rx, bytes): (u64, &[u8]),
     ) {
         let now = Timestamp::now();
         for writer in self.writers() {
+            (writer.rx_map).note(rx, writer.raw_len, bytes.len() as u64);
             writer.record_raw(bytes, now);
         }
 
@@ -525,10 +633,14 @@ impl RecordingWriter {
             text_path,
             raw_path,
             notices_path: path("notices"),
+            comments_path: path("comments"),
+            comments_saved: None,
+            comments_closed: false,
             timestamp: text.timestamp.clone(),
             tx_mark: text.tx_mark.clone(),
             started,
             meta,
+            rx_map: RxMap::default(),
         })
     }
 
@@ -571,6 +683,29 @@ impl RecordingWriter {
         };
         meta.name = name;
         meta.write(&RecordingMeta::path_of(&self.raw_path))
+    }
+
+    /// The comments on bytes this session has, by their `.raw` offset, written whole to their
+    /// file (a temporary one renamed over it, so a crash leaves the old or the new); the file
+    /// removed when none is left. A comment on a byte the session doesn't have (restored, or
+    /// received before it started) isn't written
+    fn write_comments(&self, comments: &Comments) -> io::Result<()> {
+        let mut text = String::new();
+        for comment in comments.iter() {
+            if let Some(raw) = self.rx_map.raw_of(comment.anchor) {
+                text.push_str(&comments::saved_line(comment, raw));
+                text.push('\n');
+            }
+        }
+        if text.is_empty() {
+            return match fs::remove_file(&self.comments_path) {
+                Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+                result => result,
+            };
+        }
+        let temporary = self.comments_path.with_extension("comments.tmp");
+        fs::write(&temporary, text)?;
+        fs::rename(&temporary, &self.comments_path)
     }
 
     /// The bytes received at `time`: the time first, so a crash between the writes leaves

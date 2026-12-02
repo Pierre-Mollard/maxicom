@@ -37,7 +37,7 @@ spacing as typed. `\n` starts a new line in the comment. A comment holds
 | --- | --- |
 | Older than the history, or not there yet | No line has that number |
 | A line you sent | It holds no byte from the device |
-| A line restored from a past session | Its bytes aren't kept for comments |
+| A separator line (a restore's, a replay's) | It isn't from the device |
 | Any, while line mode isn't receiving the bytes | `dual_mode_buffering = "active_only"` in terminal mode |
 
 ### Who writes comments

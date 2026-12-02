@@ -11,12 +11,12 @@ use jiff::Timestamp;
 
 use super::App;
 use crate::{
-    app::{LineMode, terminal_mode::add_newlines, types::LogEntry},
+    app::{LineMode, types::LogEntry},
     capture::{
-        CaptureDevice, CaptureFormat, CaptureSource, PruneReport, RESTORE_RAW_TAIL,
+        CaptureDevice, CaptureFormat, CaptureSource, CommentsSave, PruneReport, RESTORE_RAW_TAIL,
         RecordingWriter, Session, Stream, TerminalSize, TimedChunk, clean_session_name,
         find_last_session, group_separator, read_tail_bytes, read_times, restore_separator,
-        session_name_notice, tail_lines_len, timed_chunks, timed_ranges,
+        session_name_notice, tail_lines_len, tail_start, timed_chunks, timed_ranges,
     },
     commands::report::{Note, Report},
     configs::{Mode, settings::RestoreMode},
@@ -51,6 +51,8 @@ impl App {
     /// Starts the session backup in `dir` when `sessions.enabled` is on. Without it, a toast
     /// says so and the app runs on (MAX-147)
     pub fn start_session(&mut self, dir: Option<PathBuf>) {
+        // the session it replaces keeps its comments (MAX-304)
+        self.save_comments(CommentsSave::Last);
         // the browser lists the past sessions even with the backup off
         self.sessions_dir.clone_from(&dir);
         let sessions = &self.settings.sessions;
@@ -76,6 +78,12 @@ impl App {
                 self.emit(Event::BackupOff { error });
             }
         }
+    }
+
+    /// The comments written to the session backup's file when they changed, as `when` says
+    /// (MAX-304). A failed write is tried again on the next change: the comments stay in the app
+    pub fn save_comments(&mut self, when: CommentsSave) {
+        let _ = self.recorder.save_session_comments(&self.comments, when);
     }
 
     /// A new session backup: for the device switched to, after its restore (MAX-12, MAX-187),
@@ -106,6 +114,8 @@ impl App {
             trigger.reset_hits();
         }
         self.recorder.end_line(self.settings.encoding);
+        // before the screen's clear takes them: the next ones are the new device's
+        self.save_comments(CommentsSave::Last);
         self.clear_screen();
         self.restored_session = None;
         let dir = self.sessions_dir.clone();
@@ -318,47 +328,49 @@ impl App {
             .unwrap_or_default();
         let chunks = timed_chunks(start, &raw, &times);
         let separator = restore_separator(session);
+        let first = self.push_restored(&chunks);
 
         let (add_lf, encoding) = (self.settings.add_lf, self.settings.encoding);
-        self.line_mode.restore_rx(add_lf, encoding, &chunks);
+        self.line_mode.restore_rx(add_lf, encoding, first, &chunks);
         // like a `clear`, the separator on the top row (MAX-176)
         self.line_mode.clear_view();
         let separator_line = LogEntry::restored(separator.clone(), None);
         self.line_mode.restore_entries([separator_line]);
-        self.restore_terminal(meta.terminal, &chunks, &separator);
+        self.restore_terminal(meta.terminal, (first, &chunks), &separator);
         Ok(())
+    }
+
+    /// A restore's chunks into the RX stream once, for both modes (MAX-304), each at its time
+    /// when known; returns the first one's offset, the others following it
+    fn push_restored(&mut self, chunks: &[TimedChunk]) -> u64 {
+        let first = self.rx_bytes.end();
+        for chunk in chunks {
+            let time = chunk.time.unwrap_or_else(Timestamp::now);
+            self.rx_bytes.push_at(chunk.bytes, time);
+        }
+        first
     }
 
     /// A past session's chunks through the terminal, then `separator`, at the size the session
     /// ended on when it is known. The view's size applies once the UI is up, by the dimension
-    /// mode
+    /// mode. The chunks are in the RX stream from offset `first` on
     fn restore_terminal(
         &mut self,
         size: Option<TerminalSize>,
-        chunks: &[TimedChunk],
+        (first, chunks): (u64, &[TimedChunk]),
         separator: &str,
     ) {
         if let Some(size) = size {
             self.terminal_mode.set_vt100_size(size.rows, size.cols);
         }
         let settings = &self.settings;
-        let (add_cr, add_lf, encoding) = (settings.add_cr, settings.add_lf, settings.encoding);
         // add CR / add LF as live, through all the chunks (MAX-181)
-        let mut after_cr = false;
-        let shown: Vec<_> = (chunks.iter())
-            .map(|chunk| add_newlines(chunk.bytes, add_cr, add_lf, &mut after_cr))
-            .collect();
-        let shown_chunks: Vec<TimedChunk> = (chunks.iter().zip(&shown))
-            .map(|(chunk, bytes)| TimedChunk {
-                bytes,
-                time: chunk.time,
-            })
-            .collect();
-        let trace = self.settings.terminal_mode.byte_trace;
+        let newlines = (settings.add_cr, settings.add_lf);
+        let (encoding, trace) = (settings.encoding, settings.terminal_mode.byte_trace);
         // its markers come back with its bytes (MAX-253)
         self.sync_unhandled();
-        let rx = &mut self.rx_bytes;
-        (self.terminal_mode).restore(rx, encoding, &shown_chunks, separator, trace);
+        let at = (&self.rx_bytes, first);
+        (self.terminal_mode).restore(at, encoding, chunks, separator, newlines, trace);
     }
 
     /// Loads a group of sessions, oldest first, for a replay (MAX-202): the end of the group that
@@ -410,14 +422,18 @@ impl App {
             rows.saturating_mul(GROUP_TERMINAL_LINES_PER_ROW),
             rows as u64 * GROUP_TERMINAL_BYTES_PER_ROW,
         );
-        let total = (line_tail.iter().chain(&terminal_tail))
+        let stream_tail = widest_tail(&line_tail, &terminal_tail);
+        let total = (stream_tail.iter().chain(&terminal_tail))
             .map(|&(_, take)| take)
             .sum();
+        let in_stream = vec![None; sessions.len()];
         GroupLoad {
             sessions,
             lines,
             line_tail,
             terminal_tail,
+            stream_tail,
+            in_stream,
             phase: Mode::Line,
             next: 0,
             feeding: None,
@@ -463,12 +479,23 @@ impl App {
             };
             let times = session_times(session, start);
             let chunks = timed_ranges(start, raw.len(), &times);
-            if load.phase == Mode::Terminal {
+            let (mut line_from, mut rx_at) = (None, None);
+            if load.phase == Mode::Line {
+                // the line part pushes the bytes both modes read; line mode gets its own end
+                load.in_stream[index] = Some((self.rx_bytes.end(), start));
+                line_from = (load.line_tail.iter())
+                    .find(|&&(line, _)| line == index)
+                    .map(|&(_, line_take)| (tail_start(start, &raw, line_take) - start) as usize);
+            } else {
                 if let Some(size) = session.meta.as_ref().and_then(|meta| meta.terminal) {
                     self.terminal_mode.set_vt100_size(size.rows, size.cols);
                 }
                 // its markers come back with its bytes (MAX-253)
                 self.sync_unhandled();
+                // the line part pushed them: terminal mode's end is in what it read
+                rx_at = load.in_stream[index]
+                    .filter(|&(_, raw_start)| start >= raw_start)
+                    .map(|(rx_start, raw_start)| rx_start + (start - raw_start));
             }
             load.feeding = Some(Feeding {
                 session: index,
@@ -478,7 +505,8 @@ impl App {
                 chunks,
                 chunk: 0,
                 at: 0,
-                after_cr: false,
+                line_from,
+                rx_at,
             });
             return true;
         }
@@ -498,17 +526,33 @@ impl App {
             };
             let settings = &self.settings;
             let (add_cr, add_lf, encoding) = (settings.add_cr, settings.add_lf, settings.encoding);
+            let time = chunk.time.unwrap_or_else(Timestamp::now);
             if load.phase == Mode::Terminal {
-                // add CR / add LF as live, through all the chunks (MAX-181)
-                let shown = add_newlines(chunk.bytes, add_cr, add_lf, &mut feeding.after_cr);
-                let chunk = TimedChunk {
-                    bytes: &shown,
-                    ..chunk
+                // in the stream already, unless its line part couldn't be read
+                let offset = match feeding.rx_at {
+                    Some(rx_at) => rx_at + from as u64,
+                    None => self.rx_bytes.push_at(chunk.bytes, time),
                 };
-                let trace = settings.terminal_mode.byte_trace;
-                (self.terminal_mode).feed_restored(&mut self.rx_bytes, encoding, &chunk, trace);
+                // the trace of bytes the stream dropped already (a group bigger than it)
+                // would point at nothing
+                let trace = settings.terminal_mode.byte_trace && offset >= self.rx_bytes.start();
+                let at = (&self.rx_bytes, offset);
+                // add CR / add LF as live, through all the chunks (MAX-181)
+                (self.terminal_mode).feed_restored(at, encoding, &chunk, (add_cr, add_lf), trace);
             } else {
-                self.line_mode.feed_restored_rx(add_lf, encoding, &chunk);
+                let offset = self.rx_bytes.push_at(chunk.bytes, time);
+                // line mode's part of the piece, when it has one: the end of the bytes read
+                if let Some(skip) = (feeding.line_from)
+                    .filter(|&line_from| line_from < to)
+                    .map(|line_from| line_from.saturating_sub(from))
+                {
+                    let line_chunk = TimedChunk {
+                        bytes: &chunk.bytes[skip..],
+                        ..chunk
+                    };
+                    let line_offset = offset + skip as u64;
+                    (self.line_mode).feed_restored_rx(add_lf, encoding, &line_chunk, line_offset);
+                }
             }
             feeding.at = to;
             if to == range.end {
@@ -525,7 +569,7 @@ impl App {
         load.done = feeding.done_before + feeding.take;
         if load.phase == Mode::Terminal {
             self.terminal_mode.end_restore(&group_separator(session));
-        } else {
+        } else if feeding.line_from.is_some() {
             self.line_mode.end_restored_rx(self.settings.encoding);
             let separator = LogEntry::restored(group_separator(session), None);
             self.line_mode.restore_entries([separator]);
@@ -733,6 +777,17 @@ fn group_tail(sessions: &[Session], lines: usize, bytes: u64) -> Vec<(usize, u64
     tail
 }
 
+/// Both tails' sessions in order, each with the most either reads: tails of the same group, so
+/// one holds the other's bytes (MAX-304)
+fn widest_tail(one: &[(usize, u64)], other: &[(usize, u64)]) -> Vec<(usize, u64)> {
+    let mut widest: std::collections::BTreeMap<usize, u64> = one.iter().copied().collect();
+    for &(index, take) in other {
+        let most = widest.entry(index).or_default();
+        *most = (*most).max(take);
+    }
+    widest.into_iter().collect()
+}
+
 /// Whether `tail` leaves out a session of `sessions`, or the start of its oldest
 fn tail_is_cut(sessions: &[Session], tail: &[(usize, u64)]) -> bool {
     let whole_oldest = tail
@@ -742,13 +797,22 @@ fn tail_is_cut(sessions: &[Session], tail: &[(usize, u64)]) -> bool {
 }
 
 /// A group replay being loaded (MAX-272): line mode's part of the group, then terminal mode's,
-/// a session at a time, each fed a piece at a time so the loop draws between slices
+/// a session at a time, each fed a piece at a time so the loop draws between slices. The line
+/// part also puts in the RX stream what terminal mode reads (MAX-304), so it reads the sessions
+/// of both parts
 pub struct GroupLoad {
     sessions: Vec<Session>,
     lines: usize,
     /// Each mode's end of the group: session index, bytes to read
     line_tail: Vec<(usize, u64)>,
     terminal_tail: Vec<(usize, u64)>,
+    /// What the line part reads: both tails' sessions, each with the most either reads. It
+    /// puts those bytes in the RX stream once for both modes, line mode fed its own end of
+    /// them (MAX-304)
+    stream_tail: Vec<(usize, u64)>,
+    /// Where each session's bytes start in the RX stream, and that byte's offset in its
+    /// `.raw`, once the line part pushed them; by session index
+    in_stream: Vec<Option<(u64, u64)>>,
     /// The mode whose part is being fed: line mode's, then terminal mode's
     phase: Mode,
     /// The next entry of the tail being loaded
@@ -776,7 +840,7 @@ impl GroupLoad {
     /// The part being fed
     fn tail(&self) -> &[(usize, u64)] {
         match self.phase {
-            Mode::Line => &self.line_tail,
+            Mode::Line => &self.stream_tail,
             Mode::Terminal => &self.terminal_tail,
         }
     }
@@ -795,7 +859,7 @@ impl GroupLoad {
     /// The work done and the whole, bytes weighed by what they cost: terminal mode's part,
     /// loaded after line mode's, costs `TERMINAL_WEIGHT` times more per byte
     fn work(&self) -> (u64, u64) {
-        let line_total = self.line_tail.iter().map(|&(_, take)| take).sum::<u64>();
+        let line_total = self.stream_tail.iter().map(|&(_, take)| take).sum::<u64>();
         let weigh =
             |bytes: u64| bytes.min(line_total) + bytes.saturating_sub(line_total) * TERMINAL_WEIGHT;
         (weigh(self.done), weigh(self.total))
@@ -835,8 +899,11 @@ struct Feeding {
     chunk: usize,
     /// The next byte to feed
     at: usize,
-    /// The last byte fed was a CR, for add LF (MAX-181)
-    after_cr: bool,
+    /// In the line part, where line mode's end starts in `raw`; none for a session only
+    /// terminal mode reads (MAX-304)
+    line_from: Option<usize>,
+    /// In the terminal part, where `raw` starts in the RX stream, when the line part pushed it
+    rx_at: Option<u64>,
 }
 
 /// When a session's chunks from raw offset `start` on were received, none when it isn't known

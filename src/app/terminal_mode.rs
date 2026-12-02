@@ -2775,17 +2775,22 @@ impl TerminalMode {
     /// screen, application cursor keys, mouse reports, bracketed paste, a scroll region, a
     /// hidden cursor, colors) so the keys and the mouse work. Then, like a `clear`, the screen
     /// goes up into the scrollback and `separator` is written dimmed on the top row, the cursor
-    /// under it (MAX-176). With `trace`, which cells the chunks drew is recorded (MAX-256)
+    /// under it (MAX-176). With `trace`, which cells the chunks drew is recorded (MAX-256).
+    /// `newlines` is add CR / add LF, applied as live (MAX-181). The chunks are in the RX stream
+    /// already, one after the other from the offset `at` gives (MAX-304)
     pub fn restore(
         &mut self,
-        rx: &mut RxStream,
+        (rx, first): (&RxStream, u64),
         encoding: TextEncoding,
         chunks: &[TimedChunk],
         separator: &str,
+        newlines: (bool, bool),
         trace: bool,
     ) {
+        let mut offset = first;
         for chunk in chunks {
-            self.feed_restored(rx, encoding, chunk, trace);
+            self.feed_restored((rx, offset), encoding, chunk, newlines, trace);
+            offset += chunk.bytes.len() as u64;
         }
         self.end_restore(separator);
     }
@@ -2794,20 +2799,21 @@ impl TerminalMode {
     /// the bytes received in `rx` (MAX-290)
     /// An erase of the scrollback (`ESC[3J`, the end of a shell's `clear`) is skipped: one
     /// session's clear doesn't wipe the sessions before it, the screen's erase stays (MAX-272)
+    /// The chunk is in the stream at `offset` as it was received, add CR / add LF applied on the
+    /// way to the emulator only, as live: the stream holds the session's `.raw` bytes (MAX-304)
     pub fn feed_restored(
         &mut self,
-        rx: &mut RxStream,
+        (rx, offset): (&RxStream, u64),
         encoding: TextEncoding,
         chunk: &TimedChunk,
+        (add_cr, add_lf): (bool, bool),
         trace: bool,
     ) {
-        let offset = rx.push(chunk.bytes);
         self.dump.trim(rx.start());
-        let rx = &*rx;
         let feed = Feed::Device {
             trace: trace.then_some((rx, offset)),
-            add_cr: false,
-            add_lf: false,
+            add_cr,
+            add_lf,
         };
         self.restoring = true;
         self.process_rx_at(encoding, chunk.bytes, chunk.time, feed);
@@ -3157,7 +3163,7 @@ pub fn keep_scrollback<'a>(held: &mut Vec<u8>, bytes: &'a [u8]) -> Cow<'a, [u8]>
 /// device's own CR LF left as one line break: its LF is dropped when add LF already put one.
 /// `after_cr` carries the last byte's CR across chunks. CR and LF are the same byte in every
 /// encoding the app reads (MAX-181)
-pub fn add_newlines<'a>(
+fn add_newlines<'a>(
     bytes: &'a [u8],
     add_cr: bool,
     add_lf: bool,

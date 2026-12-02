@@ -183,44 +183,33 @@ impl LineMode {
     /// The received bytes cut into lines, a lone CR ending one with `add_lf` (MAX-181).
     /// `offset` is the first byte's in the RX stream (`RxStream::push`, MAX-297)
     pub fn feed_rx(&mut self, add_lf: bool, encoding: TextEncoding, offset: u64, bytes: &[u8]) {
-        self.feed_rx_at(
-            add_lf,
-            encoding,
-            bytes,
-            Some(Timestamp::now()),
-            Some(offset),
-        );
+        self.feed_rx_at(add_lf, encoding, bytes, Some(Timestamp::now()), offset);
     }
 
-    /// `feed_rx` for bytes received at `time`, none when it isn't known (MAX-175), from
-    /// `offset` in the RX stream, none for bytes not in it (a restore): their lines hold no
-    /// offset
+    /// `feed_rx` for bytes received at `time`, none when it isn't known (MAX-175). Every byte
+    /// fed is in the RX stream, a restore's too (MAX-304)
     fn feed_rx_at(
         &mut self,
         add_lf: bool,
         encoding: TextEncoding,
         bytes: &[u8],
         time: Option<Timestamp>,
-        offset: Option<u64>,
+        offset: u64,
     ) {
-        if let Some(offset) = offset.filter(|&offset| offset > self.rx_end) {
+        if offset > self.rx_end {
             self.rx_gaps.push_back(self.rx_end..offset);
         }
         for (idx, &b) in bytes.iter().enumerate() {
-            // this byte's offset, the last line's end for bytes not in the stream
-            let at = offset.map_or(self.committed_end, |offset| offset + idx as u64);
+            let at = offset + idx as u64;
             if self.partial_line.ends_at_cr(b, add_lf) {
                 // the line ended at the CR, before this byte
                 self.commit_partial_line(encoding, at);
             }
             if self.partial_line.push_at(b, time) {
-                let end = offset.map_or(self.committed_end, |_| at + 1);
-                self.commit_partial_line(encoding, end);
+                self.commit_partial_line(encoding, at + 1);
             }
         }
-        if let Some(offset) = offset {
-            self.rx_end = offset + bytes.len() as u64;
-        }
+        self.rx_end = offset + bytes.len() as u64;
 
         self.rebase_line_refs();
     }
@@ -258,7 +247,7 @@ impl LineMode {
 
     /// The RX offset of line `line`'s last byte, by its number (`first_line`, MAX-290), the
     /// partial line's at the number it gets once ended (MAX-297): where a comment on that line
-    /// goes. None for a line not kept, not started, or holding no byte (sent, restored)
+    /// goes. None for a line not kept, not started, or holding no byte (sent)
     pub fn last_rx_byte(&self, line: u64) -> Option<u64> {
         let idx = usize::try_from(line.checked_sub(self.first_line())?).ok()?;
         let history = &self.local_history;
@@ -284,23 +273,39 @@ impl LineMode {
     /// A past session's received chunks cut into lines as they were live, before any live line
     /// (MAX-175): line mode shows what it showed then, the lines sent aside (they aren't
     /// received), each line at its first byte's time when known. A last line not ended is one
-    /// too, so the next one starts on its own
-    pub fn restore_rx(&mut self, add_lf: bool, encoding: TextEncoding, chunks: &[TimedChunk]) {
+    /// too, so the next one starts on its own. The chunks follow each other in the RX stream
+    /// from offset `first` (MAX-304): the lines hold their offsets, as live ones
+    pub fn restore_rx(
+        &mut self,
+        add_lf: bool,
+        encoding: TextEncoding,
+        first: u64,
+        chunks: &[TimedChunk],
+    ) {
+        let mut offset = first;
         for chunk in chunks {
-            self.feed_restored_rx(add_lf, encoding, chunk);
+            self.feed_restored_rx(add_lf, encoding, chunk, offset);
+            offset += chunk.bytes.len() as u64;
         }
         self.end_restored_rx(encoding);
     }
 
-    /// A piece of `restore_rx`, for a session fed across loop turns (MAX-272)
-    pub fn feed_restored_rx(&mut self, add_lf: bool, encoding: TextEncoding, chunk: &TimedChunk) {
-        self.feed_rx_at(add_lf, encoding, chunk.bytes, chunk.time, None);
+    /// A piece of `restore_rx`, for a session fed across loop turns (MAX-272), from `offset` in
+    /// the RX stream
+    pub fn feed_restored_rx(
+        &mut self,
+        add_lf: bool,
+        encoding: TextEncoding,
+        chunk: &TimedChunk,
+        offset: u64,
+    ) {
+        self.feed_rx_at(add_lf, encoding, chunk.bytes, chunk.time, offset);
     }
 
-    /// The end of `restore_rx`: its last line, even not ended
+    /// The end of `restore_rx`: its last line, even not ended, ending where the bytes fed end
     pub fn end_restored_rx(&mut self, encoding: TextEncoding) {
         if !self.partial_line.line().is_empty() {
-            self.commit_partial_line(encoding, self.committed_end);
+            self.commit_partial_line(encoding, self.rx_end);
             self.rebase_line_refs();
         }
     }

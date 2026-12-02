@@ -11,6 +11,7 @@
 use std::collections::VecDeque;
 
 use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
 
 use crate::commands::Origin;
 
@@ -33,7 +34,9 @@ pub enum CommentSource {
     /// By input, the command line or a key: no name shown, the bar's color says it's theirs
     User,
     Trigger(String),
-    Profile(&'static str),
+    /// A profile hook (`on_open`, `on_load`), by its name: a name read back from a session's
+    /// file (MAX-304) is shown as it is, a hook gone since included
+    Profile(String),
     /// An API client, with the name its `hello` gave
     Client(Option<String>),
 }
@@ -43,8 +46,31 @@ impl CommentSource {
         match origin {
             Origin::Input | Origin::CommandLine | Origin::KeyBinding => Self::User,
             Origin::Trigger(name) => Self::Trigger(name.clone()),
-            Origin::Profile(hook) => Self::Profile(hook),
+            Origin::Profile(hook) => Self::Profile(hook.to_string()),
             Origin::Client { name, .. } => Self::Client(name.clone()),
+        }
+    }
+
+    /// Its kind (`user`, `trigger`, `profile`, `client`) and its name, as a session's file
+    /// keeps them (MAX-304)
+    fn parts(&self) -> (&'static str, Option<&str>) {
+        match self {
+            Self::User => ("user", None),
+            Self::Trigger(name) => ("trigger", Some(name)),
+            Self::Profile(hook) => ("profile", Some(hook)),
+            Self::Client(name) => ("client", name.as_deref()),
+        }
+    }
+
+    /// Back from `parts`; none for a kind it doesn't know, or a trigger or a profile without
+    /// its name
+    fn from_parts(from: &str, name: Option<String>) -> Option<Self> {
+        match from {
+            "user" => Some(Self::User),
+            "trigger" => name.map(Self::Trigger),
+            "profile" => name.map(Self::Profile),
+            "client" => Some(Self::Client(name)),
+            _ => None,
         }
     }
 }
@@ -239,6 +265,56 @@ impl Comments {
     pub fn len(&self) -> usize {
         self.list.len()
     }
+}
+
+/// A comment as its session's `.comments` file keeps it (MAX-304), a JSON line each: its byte
+/// by its offset in the session's `.raw` (not the run's RX stream, which counts from another
+/// start each run), who put it there, when, its text and whether it was collapsed
+#[derive(Debug, Serialize, Deserialize)]
+struct Saved {
+    anchor: u64,
+    from: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    /// RFC 3339, as people read it
+    time: String,
+    text: String,
+    #[serde(default)]
+    collapsed: bool,
+}
+
+/// `comment`'s line in its session's file, on `.raw` offset `anchor`, without its line end
+pub fn saved_line(comment: &Comment, anchor: u64) -> String {
+    let (from, name) = comment.source.parts();
+    let saved = Saved {
+        anchor,
+        from: from.to_string(),
+        name: name.map(str::to_string),
+        time: comment.time.to_string(),
+        text: comment.text.clone(),
+        collapsed: comment.collapsed,
+    };
+    serde_json::to_string(&saved).unwrap_or_default()
+}
+
+/// A comment read back from a line of its session's file, on the `.raw` offset it was saved
+/// with, for the caller to map to the stream. Its text is cleaned again, as a command's (the
+/// file can be edited by hand); none for a line that isn't one, or a text a command refuses
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "MAX-304 C4 reads the file back")
+)]
+pub fn read_saved(line: &str) -> Option<Comment> {
+    let saved: Saved = serde_json::from_str(line).ok()?;
+    let source = CommentSource::from_parts(&saved.from, saved.name)?;
+    let time = saved.time.parse().ok()?;
+    let text = clean(&saved.text);
+    if text.trim().is_empty() || text.len() > MAX_TEXT {
+        return None;
+    }
+    let mut comment = Comment::new(saved.anchor, source, text, time);
+    comment.collapsed = saved.collapsed;
+    Some(comment)
 }
 
 /// A comment's text as it is kept and drawn: `\r\n` and lone `\r` as line breaks, tabs as

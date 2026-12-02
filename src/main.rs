@@ -22,6 +22,7 @@ use crate::{
         types::SidePanel,
     },
     args::{ParseOutcome, parse_args, print_help, print_version},
+    capture::CommentsSave,
     commands::{
         jobs::Caller,
         report::{Note, Report},
@@ -454,6 +455,8 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
     } else {
         run_tui(&mut app, &mut runtime)?;
     }
+    // the last changes, under a flush apart (MAX-304)
+    app.save_comments(CommentsSave::Last);
     Ok(ExitCode::SUCCESS)
 }
 

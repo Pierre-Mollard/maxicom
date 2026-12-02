@@ -763,11 +763,11 @@ fn dropped_and_cleared_lines_hold_no_offset() {
     assert_eq!(lm.line_of_offset(6), Some(0));
 }
 
-/// MAX-297: restored lines aren't in the RX stream: they hold no offset, the live lines after
-/// them count from the stream's start.
-/// How: two restored chunks (the last line not ended), then "live\n".
+/// MAX-304: restored lines are in the RX stream (C1b): they hold their offsets as live ones,
+/// the last one not ended included, and the live lines after them follow on.
+/// How: two restored chunks from offset 0 (the last line not ended), then "live\n" at 15.
 #[test]
-fn restored_lines_hold_no_offset() {
+fn restored_lines_hold_their_offsets() {
     let mut lm = line_mode(10);
     let chunks = [
         TimedChunk {
@@ -779,14 +779,20 @@ fn restored_lines_hold_no_offset() {
             time: None,
         },
     ];
-    lm.restore_rx(false, TextEncoding::Utf8, &chunks);
-    feed(&mut lm, false, TextEncoding::Utf8, b"live\n");
+    lm.restore_rx(false, TextEncoding::Utf8, 0, &chunks);
+    lm.feed_rx(false, TextEncoding::Utf8, 15, b"live\n");
     assert_eq!(texts(&lm), ["old one\n", "old two", "live\n"]);
-    assert_eq!(ends(&lm), [0, 0, 5]);
-    assert_eq!(
-        lines_of(&lm, 0..6),
-        [Some(2); 5].into_iter().chain([None]).collect::<Vec<_>>()
-    );
+    assert_eq!(ends(&lm), [8, 15, 20]);
+    let expected: Vec<_> = (0..21)
+        .map(|offset| match offset {
+            0..8 => Some(0),
+            8..15 => Some(1),
+            15..20 => Some(2),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lines_of(&lm, 0..21), expected);
+    assert_eq!(lm.last_rx_byte(1), Some(14));
 }
 
 /// MAX-297: bytes line mode wasn't fed (another mode active alone) have no line, not the

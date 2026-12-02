@@ -26,7 +26,8 @@ use crate::{
         wait_for::TextWatch,
     },
     capture::{
-        CaptureDevice, CaptureLine, Recorder, RecordingWriter, ScreenshotFormat, Session, Stream,
+        CaptureDevice, CaptureLine, CommentsSave, Recorder, RecordingWriter, ScreenshotFormat,
+        Session, Stream,
     },
     commands::{
         Access, Origin,
@@ -690,6 +691,8 @@ impl App {
         self.stop_transfer("a replay took the link's place");
         self.stop_mash("a replay took the link's place");
         self.fail_text_watches("a replay took the link's place");
+        // the session is set aside with the screen: its file gets the comments first (MAX-304)
+        self.save_comments(CommentsSave::Now);
         let (rx_bytes, comments, line_mode, terminal_mode, stats) = self.clear_screen();
         // a replay replacing a replay keeps the live link the first one set aside
         let replaced = match self.replay.take().and_then(|run| run.replaced) {
@@ -1593,8 +1596,9 @@ impl App {
             .capture
             .timestamp
             .then_some(settings.timestamp_format.as_str());
+        let rx = (self.rx_bytes.end(), chunk);
         self.recorder
-            .record_rx(settings.add_lf, settings.encoding, timestamp_format, chunk);
+            .record_rx(settings.add_lf, settings.encoding, timestamp_format, rx);
 
         // kept whatever the modes fed (MAX-290)
         let offset = self.rx_bytes.push(chunk);
@@ -1779,6 +1783,7 @@ impl App {
     pub fn tick(&mut self) -> bool {
         self.follow_device();
         self.recorder.flush_if_due();
+        self.save_comments(CommentsSave::Due);
 
         let toasts_expired = self.notifications.tick();
         let now = Instant::now();
