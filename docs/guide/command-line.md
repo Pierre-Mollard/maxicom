@@ -539,6 +539,7 @@ See [Marks](marks.md).
 | --- | --- |
 | `comment <text>` | Puts a comment under the last line received: `comment "reset here"` |
 | `comment-at <line> <text>` | Puts a comment under a line, by its number |
+| `comment-row <row> <text>` | Puts a comment under a terminal row, by the number `rows` gives it |
 | `comments show\|hide\|collapse\|expand\|toggle\|clear` | Shows, hides, collapses, expands or removes every comment |
 
 `\n` starts a new line in a comment. See [Comments](comments.md).

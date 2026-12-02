@@ -1313,6 +1313,23 @@ pub static COMMANDS: &[CommandSpec] = {
         )
         .repeating(),
         CommandSpec::build(
+            "comment-row",
+            &[
+                arg(
+                    "row",
+                    ArgKind::Int {
+                        min: 0,
+                        max: i64::MAX,
+                        suggestions: &[],
+                    },
+                ),
+                arg("text", ArgKind::String),
+            ],
+            build::comment_row,
+            "Comment under a terminal row, by its number: comment-row 1200 \"reset here\"",
+        )
+        .repeating(),
+        CommandSpec::build(
             "comments",
             &[arg("state", ArgKind::Enum(build::COMMENTS_STATES))],
             build::comments,

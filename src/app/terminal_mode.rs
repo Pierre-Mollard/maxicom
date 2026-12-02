@@ -1207,6 +1207,52 @@ impl TerminalMode {
         ids
     }
 
+    /// The numbers of the main screen's rows kept (MAX-304): the scrolled ones (`rows_kept`),
+    /// then the screen's, numbered on from them
+    pub fn rows_shown(&self) -> Range<u64> {
+        let kept = self.rows_kept();
+        kept.start..kept.end + u64::from(self.get_vt100_size().0)
+    }
+
+    /// The last byte that drew on row `row`, numbered as `rows_shown` (MAX-304): what a
+    /// comment on that row is anchored on. None for a row the trace doesn't have
+    pub fn last_byte_on_row(&self, rx: &RxStream, encoding: TextEncoding, row: u64) -> Option<u64> {
+        self.dump.last_byte_on_row(rx, row, encoding)
+    }
+
+    /// The row a comment shows under in terminal mode, numbered as `rows_shown` (MAX-304); none
+    /// when terminal mode can't place it or its row is gone
+    pub fn comment_row(
+        &mut self,
+        rx: &RxStream,
+        encoding: TextEncoding,
+        comment: &Comment,
+    ) -> Option<u64> {
+        let cell = self.term_comments.cell(&self.dump, rx, encoding, comment)?;
+        (!cell.alternate && cell.row >= self.first_row()).then_some(cell.row)
+    }
+
+    /// The world line of each comment terminal mode can place (MAX-304), in the order of their
+    /// bytes: the scrollbar's ticks. Main screen cells only, as the comment rows
+    pub fn comment_lines<'c>(
+        &mut self,
+        rx: &RxStream,
+        encoding: TextEncoding,
+        comments: &'c Comments,
+    ) -> Vec<(usize, &'c Comment)> {
+        let mut lines = Vec::new();
+        for comment in comments.iter() {
+            let cell = self.term_comments.cell(&self.dump, rx, encoding, comment);
+            if let Some((line, _)) = cell
+                .filter(|cell| !cell.alternate)
+                .and_then(|cell| self.line_of(cell))
+            {
+                lines.push((line, comment));
+            }
+        }
+        lines
+    }
+
     /// The comment rows under world line `line`, each with its comment's id (MAX-297)
     pub fn comment_rows_at(&self, line: usize) -> &[(Line<'static>, u64)] {
         self.term_comments.rows_at(self.first_row() + line as u64)

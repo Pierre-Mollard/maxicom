@@ -151,6 +151,22 @@ impl Dump {
             .map(|write| write.cell)
     }
 
+    /// The last byte that drew on absolute row `row` of the main screen (MAX-304): where a
+    /// comment on that row goes. Runs never share a byte, so the newest run that drew on the
+    /// row holds it. None when nothing kept in the trace drew there
+    pub fn last_byte_on_row(&self, rx: &RxStream, row: u64, encoding: TextEncoding) -> Option<u64> {
+        for run in self.writes.newest_first() {
+            if run.alternate || run.row > row || run.row + self.rows_reached(run) < row {
+                continue;
+            }
+            let mut writes = self.writes_of(rx, run, encoding).into_iter();
+            if let Some(write) = writes.rfind(|write| write.cell.row == row) {
+                return Some(write.bytes.end - 1);
+            }
+        }
+        None
+    }
+
     /// The writes to `cell`, newest first, `max` at most
     pub fn writes_to(
         &self,

@@ -23,8 +23,8 @@ use crate::{
     ui::{
         comments::{COMMENT_BAR_IN_BORDER, comment_look, line_comments_rows, source_color},
         common::{
-            draw_scrollbar_marks, flash_style, ghost_over, keyword_matches, mark_style,
-            render_search_bar, scrollbar,
+            draw_scrollbar_comments, draw_scrollbar_marks, flash_style, ghost_over,
+            keyword_matches, mark_style, render_search_bar, scrollbar,
         },
         layout::{TermLayout, TermRow},
         raw_side,
@@ -512,9 +512,19 @@ fn draw_scrollbar(
         .viewport_content_length(view)
         .position(position);
     frame.render_stateful_widget(scrollbar(theme), area, &mut state);
+    let total = app.terminal_mode.total_timeline_len();
+    // the comments' ticks under the marks' letters (MAX-304)
+    let comments = &app.settings().comments;
+    if comments.show && comments.scrollbar {
+        let encoding = app.settings().encoding;
+        let lines = (app.terminal_mode).comment_lines(&app.rx_bytes, encoding, &app.comments);
+        let ticks: Vec<_> = (lines.into_iter())
+            .map(|(line, comment)| (line, source_color(&comment.source, theme)))
+            .collect();
+        draw_scrollbar_comments(frame.buffer_mut(), area, &ticks, total, theme);
+    }
     if app.settings().ui.marks.scrollbar {
         let marks = app.terminal_mode.marks();
-        let total = app.terminal_mode.total_timeline_len();
         draw_scrollbar_marks(
             frame.buffer_mut(),
             area,

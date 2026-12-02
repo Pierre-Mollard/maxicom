@@ -1,6 +1,6 @@
 use ratatui::{
     Frame,
-    buffer::Buffer,
+    buffer::{Buffer, Cell},
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
@@ -23,7 +23,7 @@ use crate::{
         ThemeConfig,
     },
     glyphs::drawn_text,
-    ui::popups::hint_spans,
+    ui::{comments::COMMENT_BAR_IN_BORDER, popups::hint_spans},
 };
 
 /// A copy cursor's ghost drawn on a selected cell (MAX-262): its style with both backgrounds
@@ -716,26 +716,56 @@ pub fn draw_scrollbar_marks(
     total: usize,
     theme: &ThemeConfig,
 ) {
-    let track = area.height.saturating_sub(2) as usize;
-    if track == 0 || total == 0 {
-        return;
-    }
-    let thumb = theme.ui.scrollbar_thumb.fg;
     for &(letter, row) in marks {
-        let at = (row * track / total).min(track - 1);
-        let cell = &mut buf[(area.x, area.y + 1 + at as u16)];
+        let Some(at) = track_cell(area, row, total) else {
+            return;
+        };
         let mut style = *theme.ui.scrollbar_mark;
         if let MarkOwner::Client(_) = owners.owner(letter) {
             style = style.fg(theme.palette.api);
         }
-        if cell.symbol() == THUMB
-            && let Some(thumb) = thumb
-        {
-            style = style.bg(thumb);
-        }
-        cell.set_symbol(letter.encode_utf8(&mut [0; 4]))
-            .set_style(style);
+        put_on_track(&mut buf[at], letter.encode_utf8(&mut [0; 4]), style, theme);
     }
+}
+
+/// The comments' ticks on the scrollbar's track (MAX-304): their bar, each where its line's
+/// row is in the whole history (`rows` of `total`), in the color of who wrote it. Drawn before
+/// the marks' letters, which win a cell they share
+pub fn draw_scrollbar_comments(
+    buf: &mut Buffer,
+    area: Rect,
+    rows: &[(usize, Color)],
+    total: usize,
+    theme: &ThemeConfig,
+) {
+    for &(row, color) in rows {
+        let Some(at) = track_cell(area, row, total) else {
+            return;
+        };
+        let style = Style::default().fg(color);
+        put_on_track(&mut buf[at], COMMENT_BAR_IN_BORDER, style, theme);
+    }
+}
+
+/// The track's cell for row `row` of `total`: between the arrows, the last row on the last
+/// cell. None without a track
+fn track_cell(area: Rect, row: usize, total: usize) -> Option<(u16, u16)> {
+    let track = area.height.saturating_sub(2) as usize;
+    if track == 0 || total == 0 {
+        return None;
+    }
+    let at = (row * track / total).min(track - 1);
+    Some((area.x, area.y + 1 + at as u16))
+}
+
+/// `symbol` in `style` on a track cell; on the thumb, with the thumb's color as its background
+fn put_on_track(cell: &mut Cell, symbol: &str, mut style: Style, theme: &ThemeConfig) {
+    if cell.symbol() == THUMB
+        && let Some(thumb) = theme.ui.scrollbar_thumb.fg
+    {
+        style = style.bg(thumb);
+    }
+    cell.set_symbol(symbol).set_style(style);
 }
 
 /// The history's and the dump's scrollbar

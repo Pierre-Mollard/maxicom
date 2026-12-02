@@ -13610,3 +13610,66 @@ fn terminal_copy_mode_keys_fold_comments() {
     key_do(&mut h, KeyCode::Char('Z'), KeyModifiers::SHIFT);
     assert_eq!(collapsed(&h), [true, true]);
 }
+
+// ---- MAX-304: comments on the scrollbar ----
+
+/// The comment ticks on the history's scrollbar, top down: their row in the track and their
+/// color (MAX-304)
+fn scrollbar_ticks(h: &mut Harness) -> Vec<(usize, Option<ratatui::style::Color>)> {
+    h.draw();
+    let area = h.app.frame_map().scrollbar.expect("a scrollbar").area;
+    let buf = h.terminal.backend().buffer();
+    (1..area.height - 1)
+        .filter_map(|row| {
+            let cell = &buf[(area.x, area.y + row)];
+            (cell.symbol() == "┃").then(|| (usize::from(row - 1), cell.style().fg))
+        })
+        .collect()
+}
+
+/// MAX-304: each comment shows on the scrollbar as a bar where its line is in the whole
+/// history, in its writer's color, in both modes; a mark's letter wins a cell they share;
+/// hidden comments show none, and `[comments] scrollbar = false` none while they show.
+/// How: `marked_lines` (a on line 19, b on 39) with a comment of the user's on line 19 and
+/// one of claude's on line 55: only claude's shows, below b, on the thumb; then hidden; then
+/// shown with the ticks off. Then
+/// `terminal_commented`: the user's comment on line 25 of the terminal's lines.
+#[test]
+fn scrollbar_shows_the_comments() {
+    let palette = ThemeConfig::default().palette;
+    let (mut h, _) = marked_lines();
+    // "line NN\r\n": line n's LF is byte 9 n + 8
+    add_comment(&mut h, &Origin::CommandLine, 19 * 9 + 8, "on a");
+    add_comment(&mut h, &claude(), 55 * 9 + 8, "on 55");
+    let ticks = scrollbar_ticks(&mut h);
+    assert_eq!(ticks.len(), 1, "{ticks:?}");
+    assert_eq!(ticks[0].1, Some(palette.api));
+    let letters = scrollbar_letters(&mut h);
+    assert_eq!(letters.iter().map(|&(_, c)| c).collect::<String>(), "ab");
+    assert!(letters[1].0 < ticks[0].0, "{letters:?} {ticks:?}");
+    // on the thumb (the live view's), in the thumb's color behind it
+    let area = h.app.frame_map().scrollbar.unwrap().area;
+    let (first, length) = h.app.frame_map().scrollbar.unwrap().thumb();
+    assert!(
+        (first..first + length).contains(&ticks[0].0),
+        "{first} {length}"
+    );
+    let cell = &h.terminal.backend().buffer()[(area.x, area.y + 1 + ticks[0].0 as u16)];
+    assert_eq!(
+        cell.style().bg,
+        ThemeConfig::default().ui.scrollbar_thumb.fg
+    );
+
+    h.app.settings_mut().comments.show = false;
+    assert_eq!(scrollbar_ticks(&mut h), []);
+    let comments = &mut h.app.settings_mut().comments;
+    (comments.show, comments.scrollbar) = (true, false);
+    assert_eq!(scrollbar_ticks(&mut h), []);
+    assert!(view_rows(&mut h).iter().any(|row| row.contains("on 55")));
+
+    let mut h = terminal_commented(60);
+    let ticks = scrollbar_ticks(&mut h);
+    let track = h.app.frame_map().scrollbar.unwrap().track();
+    let total = h.app.terminal_mode.total_timeline_len();
+    assert_eq!(ticks, [(25 * track / total, Some(palette.main))]);
+}

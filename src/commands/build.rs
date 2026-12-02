@@ -726,6 +726,30 @@ pub fn comment_at(app: &App, args: &[ArgValue]) -> Result<Action, String> {
     add_comment(anchor, words)
 }
 
+/// `comment-row <row> <text>...` (MAX-304): a comment under the terminal's row `row`, by the
+/// numbers `rows` / `rows-since` give, the live screen's rows numbered on from them: for a
+/// setup without line mode, whose line numbers `comment-at` takes
+pub fn comment_row(app: &App, args: &[ArgValue]) -> Result<Action, String> {
+    let [ArgValue::Int(row), words @ ..] = args else {
+        unreachable!("comment-row takes a row, then words");
+    };
+    query::fed(app, Mode::Terminal)?;
+    let terminal_mode = &app.terminal_mode;
+    let row = u64::try_from(*row).map_err(|_| format!("no row {row}"))?;
+    let shown = terminal_mode.rows_shown();
+    if !shown.contains(&row) {
+        return Err(format!(
+            "row {row} isn't there: oldest {}, newest {}",
+            shown.start,
+            shown.end.saturating_sub(1)
+        ));
+    }
+    let encoding = app.settings().encoding;
+    let anchor = (terminal_mode.last_byte_on_row(&app.rx_bytes, encoding, row))
+        .ok_or_else(|| format!("row {row} shows nothing traced (byte_trace off, or blank)"))?;
+    add_comment(anchor, words)
+}
+
 /// `comments`' states (MAX-297)
 pub const COMMENTS_STATES: &[&str] = &["show", "hide", "collapse", "expand", "toggle", "clear"];
 

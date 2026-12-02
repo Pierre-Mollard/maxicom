@@ -148,8 +148,9 @@ The tools that act, which your `[api]` levels hold:
 
 With `run`, the agent can also leave [comments](comments.md) under the lines
 it talks about, in both modes: `comment-at 42 "the sensor stopped answering
-here"`. They show in its color with its name, and `query` `comment-list`
-reads them back.
+here"`, or `comment-row` with the terminal's row numbers when line mode is
+off. They show in its color with its name, and `query` `comment-list` reads
+them back.
 
 The agent learns maxicom's commands from maxicom itself: `query` with
 `commands` lists them all, yours in `[commands]` and the profiles' too, and

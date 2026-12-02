@@ -3762,6 +3762,10 @@ fn every_command_shows_what_it_did() {
             "comment-at 0 hi",
             "error comment-at: line 0 holds no byte received (sent, a separator or not started)",
         ),
+        (
+            "comment-row 0 hi",
+            "error comment-row: row 0 shows nothing traced (byte_trace off, or blank)",
+        ),
         ("comments collapse", "info [comments] No comment"),
         ("comment-list", "popup Query"),
         ("status", "popup Query"),
@@ -4069,8 +4073,66 @@ fn comments_shown_hidden_and_cleared() {
     assert_eq!(run_line(&mut app, "comments clear"), ["No comment"]);
 }
 
+/// MAX-304: `comment-row` comments a terminal row by the number `rows` / `rows-since` give,
+/// the live screen's rows numbered on from them, for a setup without line mode (where
+/// `comment-at` is refused): the comment is on the row's last byte, shows under that row
+/// and `comment-list` gives the row back; a row not there or blank is refused.
+/// How: line mode disabled, a 24-row screen, 40 lines received (rows 0-16 scrolled, the
+/// screen 17-40); a comment on scrolled row 5 ("line 05") and one on screen row 30.
+#[test]
+fn comment_row_by_terminal_rows() {
+    let mut app = app();
+    app.settings.disabled_mode = DisabledMode::Line;
+    app.settings.mode = Mode::Terminal;
+    app.terminal_mode.set_vt100_size(24, 80);
+    let lines: String = (0..40).map(|i| format!("line {i:02}\r\n")).collect();
+    app.feed_rx(lines.as_bytes());
+    assert_eq!(app.terminal_mode.rows_shown(), 0..41);
+
+    assert!(run_line(&mut app, "comment-row 5 on five; comment-row 30 on thirty").is_empty());
+    let anchors: Vec<_> = app.comments.iter().map(|comment| comment.anchor).collect();
+    // "line NN\r\n": row n's last char, its second digit, is byte 9 n + 6
+    assert_eq!(anchors, [5 * 9 + 6, 30 * 9 + 6]);
+    let listed = query::comment_list(&mut app, &[]).unwrap();
+    let Value::List(comments) = &listed else {
+        panic!("{listed:?}");
+    };
+    let rows: Vec<_> = (comments.iter())
+        .map(|comment| {
+            comment
+                .lines()
+                .into_iter()
+                .find(|line| line.starts_with("row: "))
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [Some("row: 5".to_string()), Some("row: 30".to_string())]
+    );
+    let encoding = app.settings.encoding;
+    let tm = &mut app.terminal_mode;
+    assert_eq!(
+        tm.comments_on_line(&app.rx_bytes, encoding, &app.comments, 5),
+        [0]
+    );
+
+    assert_eq!(
+        run_line(&mut app, "comment-row 41 x"),
+        ["comment-row: row 41 isn't there: oldest 0, newest 40"]
+    );
+    assert_eq!(
+        run_line(&mut app, "comment-row 40 x"),
+        ["comment-row: row 40 shows nothing traced (byte_trace off, or blank)"]
+    );
+    assert_eq!(
+        run_line(&mut app, "comment-at 1 x"),
+        ["comment-at: line mode is disabled (disabled_mode)"]
+    );
+}
+
 /// MAX-297: `comment-list` gives every comment for a client: id, offset, the line holding
-/// it (none once that line is cleared), who put it there, collapsed, text.
+/// it (none once that line is cleared), the terminal row it shows under (MAX-304), who put
+/// it there, collapsed, text.
 /// How: a user's comment on line 0 (its last byte, the LF at 5), a client's on the partial
 /// line; the history cleared.
 #[test]
@@ -4104,17 +4166,19 @@ fn comment_list_for_clients() {
             "id: 0",
             "offset: 5",
             "line: 0",
+            "row: 0",
             "from: user",
             "collapsed: false",
             "text: board up",
         ]
     );
     assert_eq!(
-        fields(&comments[1])[..6],
+        fields(&comments[1])[..7],
         [
             "id: 1",
             "offset: 13",
             "line: 1",
+            "row: 1",
             "from: client",
             "name: claude",
             "collapsed: false",

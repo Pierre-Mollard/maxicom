@@ -340,6 +340,7 @@ How the [comments](comments.md#settings) show.
 | `show` | `true` | Show the comments |
 | `padding` | `true` | A row above, between and below a line's comments |
 | `bar` | `"inset"` | Where a comment's bar goes: `inset`, `border` |
+| `scrollbar` | `true` | A tick on the scrollbar for each comment |
 
 ### `[link]`
 

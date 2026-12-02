@@ -73,6 +73,12 @@ A comment sits under its line, on rows of its own:
 A long comment wraps to the view, its rows after the first lined up after the
 name. When the view changes width, comments wrap again like the lines do.
 
+On the scrollbar, each comment shows as a `┃` where its line is in the whole
+history, in the color of who wrote it, in both modes. A
+[mark](marks.md)'s letter covers it when they share a cell. Hidden comments
+show nothing there, and `scrollbar = false` in [`[comments]`](#settings)
+turns these ticks off alone.
+
 ### What sees comments
 
 Only the view. A comment isn't a line of the history: line numbers, marks,
@@ -112,7 +118,8 @@ under the line's last row when the line wrapped. Under a blank line, it goes
 under the row above.
 
 In terminal mode, `comment` puts a comment under the last row received;
-`comment-at` takes line mode's line numbers.
+`comment-at` takes line mode's line numbers, and `comment-row` the terminal's
+row numbers (see [For programs and agents](#for-programs-and-agents)).
 
 ### Where terminal mode can't show one
 
@@ -203,6 +210,7 @@ In `[comments]` of [`config.toml`](settings.md#comments):
 | `show` | `true` | Shows the comments; hidden, they are kept |
 | `padding` | `true` | A row above, between and below the comments of a line |
 | `bar` | `"inset"` | Where the bar goes: `inset` next to the history's left border, `border` in the border's cell, the text then starting at the first column |
+| `scrollbar` | `true` | Each comment's `┃` on the scrollbar |
 
 The text and the background are the theme's
 [`ui.comment`](theme.md#ui); the bar and the name take the
@@ -217,6 +225,7 @@ palette colors above.
 | `id` | The comment's number |
 | `offset` | The offset of its byte, as [`raw-since`](command-line.md#bytes-lines-and-rows) counts them |
 | `line` | The number of the line holding it, missing when that line is gone |
+| `row` | The number of the terminal row it shows under, missing when terminal mode can't place it |
 | `from` | `user`, `trigger`, `profile` or `client` |
 | `name` | The trigger's, the hook's or the program's name |
 | `time` | When it was written |
@@ -227,12 +236,26 @@ An agent writes comments with the [MCP](mcp.md) tool `run`
 (`comment-at 42 "the sensor stopped answering here"`) and reads them back
 with `query` `comment-list`.
 
+### By terminal row
+
+`comment-row <row> <text>` comments a terminal row by its number, as
+[`rows` and `rows-since`](command-line.md#bytes-lines-and-rows) give it. The
+live screen's rows are numbered on from the newest one that scrolled: its top
+row is the number after it. That's the way to comment an older row when line
+mode is turned off (`disabled_mode = "line"`), since `comment-at` takes line
+mode's numbers.
+
+The comment goes on the last byte that drew on the row, so it shows under
+that row. A row the [byte trace](raw-side-panel.md#the-byte-trace) doesn't
+have, or a blank one, is refused.
+
 ## Commands
 
 | Command | Does |
 | --- | --- |
 | `comment <text>` | Comments the last line received |
 | `comment-at <line> <text>` | Comments a line by its number |
+| `comment-row <row> <text>` | Comments a terminal row by its number |
 | `comments show\|hide` | Shows or hides every comment |
 | `comments collapse\|expand\|toggle` | Collapses or expands every comment |
 | `comments clear` | Removes every comment |

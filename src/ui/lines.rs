@@ -33,10 +33,11 @@ use crate::{
     glyphs::drawn_rows,
     ui::{
         PostRenderEffect,
-        comments::{comment_look, line_comments_rows},
+        comments::{comment_look, line_comments_rows, source_color},
         common::{
-            THUMB, apply_selection_to_spans, border_style_for, draw_scrollbar_marks, flash_style,
-            ghost_over, highlight_spans, mark_style, prompt_view, render_search_bar,
+            THUMB, apply_selection_to_spans, border_style_for, draw_scrollbar_comments,
+            draw_scrollbar_marks, flash_style, ghost_over, highlight_spans, mark_style,
+            prompt_view, render_search_bar,
         },
         data_display::format_entry_content,
         layout::{
@@ -782,12 +783,11 @@ pub fn render_monitor(
     // title's `SCROLL +n` all read this. An entry not counted yet counts one row until it is
     // (MAX-272)
     app.line_mode.set_counting(left, started);
-    let rows_of = |height: u32| (height as usize).max(1);
     let rows_before_window: usize = row_heights
         .range(..start_idx)
-        .map(|&height| rows_of(height))
+        .map(|&height| height_rows(height))
         .sum();
-    let total_rows: usize = row_heights.iter().map(|&height| rows_of(height)).sum();
+    let total_rows: usize = row_heights.iter().map(|&height| height_rows(height)).sum();
     let max_scroll = total_rows.saturating_sub(content_height);
     let view_top = rows_before_window + paragraph_y_offset;
     let offset_from_bottom = total_rows
@@ -799,17 +799,26 @@ pub fn render_monitor(
     };
     app.line_mode.set_scroll_status(scroll_status);
     // each mark's first row in the whole history, for its tick on the scrollbar (MAX-164)
-    let mut mark_rows = app.line_mode.marks().sorted();
-    let mut rows_above = 0;
-    let mut heights = row_heights.iter();
-    let mut line = 0;
-    for (_, mark_line) in &mut mark_rows {
-        while line < *mark_line {
-            rows_above += heights.next().map_or(0, |&height| rows_of(height));
-            line += 1;
-        }
-        *mark_line = rows_above;
-    }
+    let marks = app.line_mode.marks().sorted();
+    let mark_lines = marks.iter().map(|&(_, line)| line);
+    let mark_rows: Vec<_> = (marks.iter().map(|&(letter, _)| letter))
+        .zip(first_rows(&row_heights, mark_lines))
+        .collect();
+    // each comment's line's first row too, in its writer's color (MAX-304): comments are in
+    // the order of their bytes, so of their lines
+    let comments = &app.settings().comments;
+    let comment_rows: Vec<_> = if comments.show && comments.scrollbar {
+        let line_mode = &app.line_mode;
+        let placed: Vec<_> = (app.comments.iter())
+            .filter_map(|comment| Some((line_mode.line_of_offset(comment.anchor)?, comment)))
+            .collect();
+        let rows = first_rows(&row_heights, placed.iter().map(|&(line, _)| line));
+        (rows.into_iter().zip(&placed))
+            .map(|(row, (_, comment))| (row, source_color(&comment.source, theme)))
+            .collect()
+    } else {
+        Vec::new()
+    };
     app.line_mode.put_row_heights(row_heights);
 
     let line_x_offset = match wrap_mode {
@@ -1100,8 +1109,9 @@ pub fn render_monitor(
                 .end_style(*theme.ui.scrollbar_thumb);
 
             frame.render_stateful_widget(scrollbar, sb_area, &mut scrollbar_state);
+            let buf = frame.buffer_mut();
+            draw_scrollbar_comments(buf, sb_area, &comment_rows, total_rows, theme);
             if app.settings().ui.marks.scrollbar {
-                let buf = frame.buffer_mut();
                 let owners = app.line_mode.marks();
                 draw_scrollbar_marks(buf, sb_area, &mark_rows, owners, total_rows, theme);
             }
@@ -1448,6 +1458,28 @@ fn map_text_rows(
         });
         map.text_rows.push(row);
     }
+}
+
+/// The rows an entry of `height` takes in the scroll: one at least, as one not counted yet
+/// (MAX-272)
+fn height_rows(height: u32) -> usize {
+    (height as usize).max(1)
+}
+
+/// The first row in the whole history of each of `lines`, given in order, from the entries'
+/// heights: where a mark's or a comment's tick goes on the scrollbar (MAX-164, MAX-304)
+fn first_rows(row_heights: &VecDeque<u32>, lines: impl IntoIterator<Item = usize>) -> Vec<usize> {
+    let (mut rows_above, mut line) = (0, 0);
+    let mut heights = row_heights.iter();
+    (lines.into_iter())
+        .map(|target| {
+            while line < target {
+                rows_above += heights.next().map_or(0, |&height| height_rows(height));
+                line += 1;
+            }
+            rows_above
+        })
+        .collect()
 }
 
 #[cfg(test)]

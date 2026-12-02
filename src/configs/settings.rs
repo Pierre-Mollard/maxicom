@@ -886,6 +886,8 @@ pub struct CommentsConfig {
     pub padding: bool,
     /// Where a comment's bar goes: before its text, or in the history's left border
     pub bar: CommentBar,
+    /// Each comment's tick on the scrollbar, where its line is in the history (MAX-304)
+    pub scrollbar: bool,
 }
 
 impl Default for CommentsConfig {
@@ -894,6 +896,7 @@ impl Default for CommentsConfig {
             show: true,
             padding: true,
             bar: CommentBar::default(),
+            scrollbar: true,
         }
     }
 }

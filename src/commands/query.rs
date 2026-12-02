@@ -364,10 +364,13 @@ fn mark(row: MarkRow) -> (String, Value) {
 
 /// `comment-list` (MAX-297): every comment, in the order of the bytes they are on: its id,
 /// the RX offset of its byte, the number of the line mode line holding it when there is one
-/// (the partial line's is the number it gets), who put it there, its time, whether it is
-/// collapsed, its text
+/// (the partial line's is the number it gets), the number of the terminal row it shows under
+/// when terminal mode places it (MAX-304, numbered as `rows`), who put it there, its time,
+/// whether it is collapsed, its text
 pub fn comment_list(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
-    let line_mode = &app.line_mode;
+    let encoding = app.settings().encoding;
+    let (line_mode, terminal_mode) = (&app.line_mode, &mut app.terminal_mode);
+    let rx = &app.rx_bytes;
     let comments = app.comments.iter().map(|comment| {
         let mut entries = vec![
             ("id".to_string(), int(comment.id)),
@@ -378,6 +381,9 @@ pub fn comment_list(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> 
                 "line".to_string(),
                 int(line_mode.first_line() + line as u64),
             ));
+        }
+        if let Some(row) = terminal_mode.comment_row(rx, encoding, comment) {
+            entries.push(("row".to_string(), int(row)));
         }
         let (from, name) = match &comment.source {
             CommentSource::User => ("user", None),
