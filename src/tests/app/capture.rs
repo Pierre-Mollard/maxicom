@@ -405,13 +405,8 @@ fn session_rx_map_follows_the_stream() {
     // taken out flushed, then given back
     let session = app.recorder.take_session();
     app.recorder.set_session(session);
-    let file = std::fs::read(&raw_path).unwrap();
-    assert_eq!(file, b"abXYcdef");
     let map = app.recorder.session_rx_map().unwrap();
-    for rx in 5..11 {
-        let raw = map.raw_of(rx).unwrap() as usize;
-        assert_eq!(app.rx_bytes.bytes(rx..rx + 1), [file[raw]], "byte {rx}");
-    }
+    assert_eq!((0..12).map(|rx| map.raw_of(rx)).collect::<Vec<_>>(), raw);
 
     // new line settings start a new session mid-stream: its `.raw` starts at the next byte
     std::thread::sleep(Duration::from_millis(2));
@@ -422,6 +417,15 @@ fn session_rx_map_follows_the_stream() {
     assert_ne!(app.recorder.session_raw().unwrap(), raw_path);
     let map = app.recorder.session_rx_map().unwrap();
     assert_eq!((map.raw_of(10), map.raw_of(11)), (None, Some(0)));
+
+    // read once the old session ended: its lock on the `.raw` is mandatory on Windows, where
+    // another handle can't read the file while the session runs
+    let file = std::fs::read(&raw_path).unwrap();
+    assert_eq!(file, b"abXYcdef");
+    for rx in 5..11 {
+        let offset = raw[rx as usize].unwrap() as usize;
+        assert_eq!(app.rx_bytes.bytes(rx..rx + 1), [file[offset]], "byte {rx}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
