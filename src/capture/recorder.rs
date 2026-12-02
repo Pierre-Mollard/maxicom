@@ -120,7 +120,8 @@ pub struct RecordingWriter {
 /// are in the `.raw` and not in the stream (MAX-162), a restore's bytes are in the stream and
 /// not in the `.raw` (MAX-148), and a session started mid-stream (a device change) has none
 /// of the stream's bytes before it. A comment saved with its session is anchored on its byte's
-/// `.raw` offset, found here, and found back in the stream from it
+/// `.raw` offset, found here. Read back, it goes where the part of the `.raw` read is pushed,
+/// which a restore or a replay knows: no need to go the other way
 #[derive(Debug, Default)]
 pub struct RxMap {
     runs: Vec<(u64, u64, u64)>,
@@ -153,18 +154,6 @@ impl RxMap {
         let run = self.runs.partition_point(|&(start, _, _)| start <= rx);
         let (start, raw, len) = *self.runs.get(run.checked_sub(1)?)?;
         (rx < start + len).then(|| raw + (rx - start))
-    }
-
-    /// The stream offset of the byte at `.raw` offset `raw`; none for a byte not from the
-    /// stream (a transfer's answer) or one received before the map started over
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "MAX-304 C4 reads comments back with it")
-    )]
-    pub fn rx_of(&self, raw: u64) -> Option<u64> {
-        let run = self.runs.partition_point(|&(_, start, _)| start <= raw);
-        let (rx, start, len) = *self.runs.get(run.checked_sub(1)?)?;
-        (raw < start + len).then(|| rx + (raw - start))
     }
 }
 

@@ -8,7 +8,7 @@
 //! never see it. Comments go with the bytes received: dropped with the bytes they are on,
 //! cleared with the screen
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, fs, path::Path};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -143,6 +143,9 @@ pub struct Comments {
     /// The oldest version the log can still answer from: a bookmark before it missed changes
     /// the log no longer has (dropped past `MAX_CHANGES`, or all of them on a clear)
     log_from: u64,
+    /// Comments on bytes not received yet, in the order of their bytes: a replay's, loaded at
+    /// its start (MAX-304). Neither mode sees them until `arrive` adds them
+    waiting: VecDeque<Comment>,
 }
 
 /// What changed since a reader's bookmark (`Comments::changes_since`): nothing, the bytes whose
@@ -171,6 +174,26 @@ impl Comments {
             && let Some(dropped) = self.list.pop_front()
         {
             self.record(dropped.anchor);
+        }
+    }
+
+    /// Keeps `comment` until its byte is received (`arrive`): a comment loaded before its
+    /// byte, as a replay's are, isn't shown on the last byte received meanwhile (MAX-304)
+    pub fn wait(&mut self, comment: Comment) {
+        let at = (self.waiting).partition_point(|old| old.anchor <= comment.anchor);
+        self.waiting.insert(at, comment);
+    }
+
+    /// Adds the comments waiting on bytes before RX offset `end`: their bytes came
+    pub fn arrive(&mut self, end: u64) {
+        while self
+            .waiting
+            .front()
+            .is_some_and(|comment| comment.anchor < end)
+        {
+            if let Some(comment) = self.waiting.pop_front() {
+                self.add(comment);
+            }
         }
     }
 
@@ -209,9 +232,10 @@ impl Comments {
         count
     }
 
-    /// Drops them all; returns how many there were
+    /// Drops them all, the waiting ones too; returns how many there were
     pub fn clear(&mut self) -> usize {
-        let count = self.list.len();
+        let count = self.list.len() + self.waiting.len();
+        self.waiting.clear();
         if count > 0 {
             self.list.clear();
             // one change for them all: the log can't name every byte, so it starts over and
@@ -297,13 +321,16 @@ pub fn saved_line(comment: &Comment, anchor: u64) -> String {
     serde_json::to_string(&saved).unwrap_or_default()
 }
 
+/// The comments of a session's `.comments` file, in its order, each on the `.raw` offset it was
+/// saved with (MAX-304). A line that isn't one is passed; a file that can't be read gives none
+pub fn read_file(path: &Path) -> Vec<Comment> {
+    let text = fs::read_to_string(path).unwrap_or_default();
+    text.lines().filter_map(read_saved).collect()
+}
+
 /// A comment read back from a line of its session's file, on the `.raw` offset it was saved
 /// with, for the caller to map to the stream. Its text is cleaned again, as a command's (the
 /// file can be edited by hand); none for a line that isn't one, or a text a command refuses
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "MAX-304 C4 reads the file back")
-)]
 pub fn read_saved(line: &str) -> Option<Comment> {
     let saved: Saved = serde_json::from_str(line).ok()?;
     let source = CommentSource::from_parts(&saved.from, saved.name)?;

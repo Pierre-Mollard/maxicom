@@ -169,8 +169,30 @@ but is still listed by `comment-list`.
 
 Switching to another device or starting a replay starts a new screen with no
 comments; stopping the replay brings back the device's screen with its
-comments. Comments last as long as maxicom runs: they aren't saved in the
-session backup.
+comments.
+
+### Kept with the session
+
+The [session backup](capture.md#the-files-of-a-session) keeps the comments
+on its bytes in its `.comments` file, so they outlive maxicom. The file is
+written when the comments change, at most four times a second, and once more
+when the session ends: when you quit, switch devices, or a new session
+starts. When no comment is left, the file goes.
+
+Only the comments on the session's own bytes are kept. A comment on a line
+restored from an earlier session shows while maxicom runs, but no session
+keeps it.
+
+### Restored and replayed
+
+A [restore](capture.md#restore) brings back the comments of the part of the
+session it restores, as they were: the text, who wrote it, and whether it was
+collapsed.
+
+A [replay](capture.md#replay) shows each comment when its byte is played, so
+the comments come in with the output they are on. Replaying a group of
+sessions brings back each session's comments, and `replay-restart` brings
+them back again from the start.
 
 ## Settings
 

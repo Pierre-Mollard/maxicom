@@ -27,10 +27,12 @@ A session, or a full recording, is a folder `<name>/` holding:
 | `<name>.meta` | What they were received on: the device, the line settings, the encoding, the terminal's size, the link's profiles |
 | `<name>.log` | The text, for you to read |
 | `<name>.notices` | A session only: what the [notifications](notifications.md#in-the-sessions-folder) said, once there was one |
+| `<name>.comments` | A session only: the [comments](comments.md#kept-with-the-session) on its bytes, once there was one |
 
 The `.raw`, `.times` and `.meta` together let a session replay and restore
-as it was: both modes are rebuilt from the `.raw`. The `.log` and the
-`.notices` are never read back.
+as it was: both modes are rebuilt from the `.raw`, and the `.comments` put
+the comments back on their bytes. The `.log` and the `.notices` are never
+read back.
 
 A text recording is only the `.log`: decoded, split into lines, with times
 and marks added. That's why it can't be replayed.
@@ -168,6 +170,9 @@ A separator line follows, before the live data:
 
 The terminal replays the session at the size it ended with, so wide lines
 come back whole. Then `dimension_mode` sizes it to the view.
+
+The [comments](comments.md#restored-and-replayed) on the part restored come
+back with it.
 
 ### Turning it on or off
 
@@ -329,7 +334,8 @@ A replay plays a recording as if a device sent it. It takes:
 - a recording's folder, its `.raw` or its `.meta`;
 - any `.raw` file, even another tool's capture, played without a meta.
 
-A `.log` is refused: its text isn't what was received.
+A `.log` is refused: its text isn't what was received. A session's
+[comments](comments.md#restored-and-replayed) show as their bytes are played.
 
 ### Starting one
 

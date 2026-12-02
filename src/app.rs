@@ -1602,6 +1602,8 @@ impl App {
 
         // kept whatever the modes fed (MAX-290)
         let offset = self.rx_bytes.push(chunk);
+        // a replay's comments come with their bytes (MAX-304)
+        self.comments.arrive(self.rx_bytes.end());
         self.comments.drop_before(self.rx_bytes.start());
         let (feed_line, feed_terminal) = self.fed_modes();
         if feed_terminal {

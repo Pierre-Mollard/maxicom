@@ -394,6 +394,11 @@ impl Session {
         self.file("times")
     }
 
+    /// The comments put on its bytes, when it got any (MAX-304)
+    pub fn comments_path(&self) -> Option<&Path> {
+        self.file("comments")
+    }
+
     fn file(&self, extension: &str) -> Option<&Path> {
         self.files
             .iter()

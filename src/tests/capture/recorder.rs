@@ -498,7 +498,7 @@ fn end_line_writes_the_cut_line() {
 
 /// MAX-304: the RX map keeps runs of bytes counted alike in the stream and the `.raw`: chunks
 /// that follow in both grow a run, a jump in either starts one, a stream counting from before
-/// the last run starts the map over; a byte outside the runs has no offset in the other.
+/// the last run starts the map over; a byte outside the runs has no `.raw` offset.
 /// How: 0..5 in two chunks, a transfer's 2 bytes in the `.raw` only (raw 5..7), 5..8, 3
 /// restored bytes in the stream only (8..11), 11..13; then a fresh stream from 0.
 #[test]
@@ -518,15 +518,8 @@ fn rx_map_runs() {
         none, none, none, Some(10), Some(11), none,
     ];
     assert_eq!(raw, expected);
-    let rx: Vec<_> = (0..13).map(|raw| map.rx_of(raw)).collect();
-    #[rustfmt::skip]
-    let expected = [
-        Some(0), Some(1), Some(2), Some(3), Some(4), none, none, Some(5), Some(6), Some(7),
-        Some(11), Some(12), none,
-    ];
-    assert_eq!(rx, expected);
 
     map.note(0, 12, 4);
     assert_eq!(map.runs, [(0, 12, 4)]);
-    assert_eq!((map.raw_of(1), map.rx_of(0)), (Some(13), None));
+    assert_eq!((map.raw_of(1), map.raw_of(5)), (Some(13), None));
 }

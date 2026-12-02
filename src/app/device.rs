@@ -1063,6 +1063,7 @@ impl App {
         let meta = RecordingMeta::read(&RecordingMeta::path_of(&path));
         let session = session.or(meta.as_ref().map(|meta| &meta.device));
         self.start_replay(path.clone(), session);
+        self.load_replay_comments(&path);
         let profiles = meta.map(|meta| meta.profiles).unwrap_or_default();
         let mut notes: Vec<Note> = self.replay_profiles(profiles, extra).into_iter().collect();
         notes.push(Note::info(format!("Replaying {}", path.display())));
@@ -1303,6 +1304,11 @@ impl App {
             ReplayControl::Restart => match replay.restart() {
                 Ok(()) => {
                     self.restart_replay_screen();
+                    // its file played again from its start (a group has no controls)
+                    if let Address::Replay(path) = &self.link.config().address {
+                        let path = path.clone();
+                        self.load_replay_comments(&path);
+                    }
                     "Replay restarted".to_string()
                 }
                 Err(e) => return Report::failed(format!("replay-restart: {e}")),

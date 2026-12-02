@@ -5,7 +5,7 @@ use super::*;
 use crate::{
     app::tests::{app, record_full_meta, run_line, set_line, texts, toasts},
     capture::RecordingMeta,
-    comments::{Comment, Fold, FoldTarget, read_saved},
+    comments::{Comment, CommentSource, Fold, FoldTarget, read_saved, saved_line},
     configs::DualBufferMode,
     inputs::{Action, AppAction, DialogAction},
     link::LinkConfig,
@@ -401,10 +401,6 @@ fn session_rx_map_follows_the_stream() {
         .chain([None])
         .collect();
     assert_eq!(raw, expected);
-    assert_eq!(
-        (map.rx_of(2), map.rx_of(3), map.rx_of(4)),
-        (None, None, Some(7))
-    );
     let raw_path = app.recorder.session_raw().unwrap().to_path_buf();
     // taken out flushed, then given back
     let session = app.recorder.take_session();
@@ -503,6 +499,251 @@ fn comments_saved_with_the_session() {
         "again",
         "the switch's empty screen didn't touch it"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MAX-304: a restore brings back the comments its session saved, on the same bytes: each
+/// `.raw` offset of the part read back moved to where that part sits in the stream, shown in
+/// both modes as they were (text, source, folded), with new ids. A line that isn't a comment
+/// and one on a byte not read back are passed; the new session doesn't write them.
+/// How: a session of "one\r\ntwo\r\n" with comments on each LF (raw 4, 9), a broken line
+/// and one past its end; restored after "x\r\n" was received (the part starts at stream 3);
+/// then loaded again with only raw 5..10 read, at stream 1.
+#[test]
+fn restore_brings_back_the_comments() {
+    let dir = crate::capture::tests::temp_dir("restore_comments");
+    let mut session = crate::capture::tests::write_test_session(
+        &dir.join("old"),
+        "/dev/ttyUSB1",
+        &CaptureFormat::default(),
+        b"one\r\ntwo\r\n",
+        b"",
+    );
+    let time = jiff::Timestamp::from_second(1_764_700_000).unwrap();
+    let client = CommentSource::Client(Some("claude".to_string()));
+    let mut folded = Comment::new(0, client, "on two".to_string(), time);
+    folded.collapsed = true;
+    let on_one = Comment::new(0, CommentSource::User, "on one".to_string(), time);
+    let past = Comment::new(0, CommentSource::User, "past".to_string(), time);
+    let lines = [
+        saved_line(&on_one, 4),
+        saved_line(&folded, 9),
+        "not a comment".to_string(),
+        saved_line(&past, 50),
+    ];
+    let path = session.raw_path().unwrap().with_extension("comments");
+    std::fs::write(&path, lines.join("\n")).unwrap();
+    session.files.push(path);
+
+    let mut app = app();
+    app.settings.mode = Mode::Line;
+    app.start_session(Some(dir.join("new")));
+    app.feed_rx(b"x\r\n");
+    app.restore_session(&session).unwrap();
+    let restored: Vec<_> = app.comments.iter().cloned().collect();
+    assert_eq!(restored.len(), 2);
+    assert_eq!(
+        (restored[0].anchor, restored[0].text.as_str()),
+        (7, "on one")
+    );
+    assert_eq!(
+        restored[1],
+        Comment {
+            id: 1,
+            anchor: 12,
+            ..folded.clone()
+        }
+    );
+    // "x" is line 0, "one" 1, "two" 2
+    assert_eq!(app.line_mode.line_of_offset(7), Some(1));
+    assert_eq!(app.line_mode.line_of_offset(12), Some(2));
+    let world = (app.terminal_mode.all_text_lines().iter())
+        .position(|row| row == "two")
+        .unwrap();
+    let encoding = app.settings.encoding;
+    let tm = &mut app.terminal_mode;
+    assert_eq!(
+        tm.comments_on_line(&app.rx_bytes, encoding, &app.comments, world),
+        [1]
+    );
+
+    app.save_comments(CommentsSave::Now);
+    let new_path = app
+        .recorder
+        .session_raw()
+        .unwrap()
+        .with_extension("comments");
+    assert!(
+        !new_path.exists(),
+        "the restored bytes aren't the new session's"
+    );
+
+    // raw 5..10 put at stream 1: "on two" (raw 9) on byte 5, received already
+    app.load_comments(session.comments_path(), 5..10, 1);
+    let anchors: Vec<_> = app.comments.iter().map(|comment| comment.anchor).collect();
+    assert_eq!(anchors, [5, 7, 12]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MAX-304: a replay of a session shows its comments as its bytes come: the `.raw` played
+/// from its start counts as the stream, so each comment waits for its byte, unseen, then
+/// shows in both modes; a replay restart brings them back the same way.
+/// How: a session of "one\r\ntwo\r\n" with comments on each LF (4, 9), replayed and fed
+/// "on", "e\r\n", "two\r\n"; then restarted.
+#[test]
+fn replay_shows_the_comments_as_their_bytes_come() {
+    let dir = crate::capture::tests::temp_dir("replay_comments");
+    let session = crate::capture::tests::write_test_session(
+        &dir,
+        "/dev/ttyUSB1",
+        &CaptureFormat::default(),
+        b"one\r\ntwo\r\n",
+        b"",
+    );
+    let time = jiff::Timestamp::from_second(1_764_700_000).unwrap();
+    let saved = |anchor, text: &str| {
+        let comment = Comment::new(0, CommentSource::User, text.to_string(), time);
+        saved_line(&comment, anchor)
+    };
+    let raw = session.raw_path().unwrap().to_path_buf();
+    let lines = [saved(4, "on one"), saved(9, "on two")].join("\n");
+    std::fs::write(raw.with_extension("comments"), lines).unwrap();
+
+    let mut app = app();
+    app.open_replay(raw.clone(), Duration::ZERO, None, &[])
+        .unwrap();
+    let shown = |app: &App| -> Vec<String> {
+        app.comments
+            .iter()
+            .map(|comment| comment.text.clone())
+            .collect()
+    };
+    app.feed_rx(b"on");
+    assert!(shown(&app).is_empty(), "its byte isn't there yet");
+    app.feed_rx(b"e\r\n");
+    assert_eq!(shown(&app), ["on one"]);
+    let world = (app.terminal_mode.all_text_lines().iter())
+        .position(|row| row == "one")
+        .unwrap();
+    let encoding = app.settings.encoding;
+    let tm = &mut app.terminal_mode;
+    assert_eq!(
+        tm.comments_on_line(&app.rx_bytes, encoding, &app.comments, world),
+        [0]
+    );
+    app.feed_rx(b"two\r\n");
+    assert_eq!(shown(&app), ["on one", "on two"]);
+    assert_eq!(app.line_mode.line_of_offset(9), Some(1));
+
+    run_line(&mut app, "replay-restart");
+    assert!(shown(&app).is_empty());
+    app.feed_rx(b"one\r\n");
+    assert_eq!(shown(&app), ["on one"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MAX-304: a group replay brings back each session's comments, each on its byte where that
+/// session's bytes sit in the stream: shown in terminal mode for every session, in line mode
+/// for the sessions it holds.
+/// How: two sessions of two lines with a comment each ("a1"'s LF, raw 3; "b2"'s, raw 7); a
+/// line history of 3 (the newest session alone), terminal mode reading both: stream 3 and 15.
+#[test]
+fn group_replay_brings_back_each_sessions_comments() {
+    let dir = crate::capture::tests::temp_dir("group_comments");
+    let time = jiff::Timestamp::from_second(1_764_700_000).unwrap();
+    let sessions: Vec<_> = [(b"a1\r\na2\r\n", 3, "on a1"), (b"b1\r\nb2\r\n", 7, "on b2")]
+        .iter()
+        .enumerate()
+        .map(|(i, (raw, anchor, text))| {
+            let dir = dir.join(i.to_string());
+            let text_format = CaptureFormat::default();
+            let mut session =
+                crate::capture::tests::write_test_session(&dir, "/dev/a", &text_format, *raw, b"");
+            let comment = Comment::new(0, CommentSource::User, text.to_string(), time);
+            let path = session.raw_path().unwrap().with_extension("comments");
+            std::fs::write(&path, saved_line(&comment, *anchor)).unwrap();
+            session.files.push(path);
+            session
+        })
+        .collect();
+    let mut app = app();
+    app.load_group(&sessions, 3);
+
+    let anchors: Vec<_> = (app.comments.iter())
+        .map(|comment| (comment.anchor, comment.text.as_str()))
+        .collect();
+    assert_eq!(anchors, [(3, "on a1"), (15, "on b2")]);
+    assert_eq!(
+        app.line_mode.line_of_offset(3),
+        None,
+        "line mode holds b alone"
+    );
+    assert_eq!(app.line_mode.line_of_offset(15), Some(1));
+    let rows = app.terminal_mode.all_text_lines();
+    let world = |text: &str| rows.iter().position(|row| row == text).unwrap();
+    let (a1, b2) = (world("a1"), world("b2"));
+    let encoding = app.settings.encoding;
+    let tm = &mut app.terminal_mode;
+    assert_eq!(
+        tm.comments_on_line(&app.rx_bytes, encoding, &app.comments, a1),
+        [0]
+    );
+    assert_eq!(
+        tm.comments_on_line(&app.rx_bytes, encoding, &app.comments, b2),
+        [1]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MAX-304: stopping a replay brings back the device's comments, its own stream's, as they
+/// were; the replay's go with it, and the device's session file never gets them: the
+/// session is set aside with its comments during the replay, written before it.
+/// How: a live comment on "live" with a session backup, a replay of a session with a comment
+/// fed whole and a comment added on it, the replay stopped, a save.
+#[test]
+fn stopping_a_replay_brings_back_the_devices_comments() {
+    let dir = crate::capture::tests::temp_dir("replay_stop_comments");
+    let replayed = crate::capture::tests::write_test_session(
+        &dir.join("old"),
+        "/dev/ttyUSB1",
+        &CaptureFormat::default(),
+        b"old\r\n",
+        b"",
+    );
+    let time = jiff::Timestamp::from_second(1_764_700_000).unwrap();
+    let comment = Comment::new(0, CommentSource::User, "on old".to_string(), time);
+    let raw = replayed.raw_path().unwrap().to_path_buf();
+    std::fs::write(raw.with_extension("comments"), saved_line(&comment, 4)).unwrap();
+
+    let mut app = app();
+    app.settings.mode = Mode::Line;
+    app.start_session(Some(dir.join("new")));
+    app.feed_rx(b"live\r\n");
+    run_line(&mut app, "comment-at 0 on live");
+    let texts = |app: &App| -> Vec<String> {
+        app.comments
+            .iter()
+            .map(|comment| comment.text.clone())
+            .collect()
+    };
+
+    app.open_replay(raw, Duration::ZERO, None, &[]).unwrap();
+    app.feed_rx(b"old\r\n");
+    run_line(&mut app, "comment added in the replay");
+    assert_eq!(texts(&app), ["on old", "added in the replay"]);
+
+    assert!(app.stop_replay());
+    assert_eq!(texts(&app), ["on live"]);
+    assert_eq!(app.comments.iter().next().unwrap().anchor, 5);
+    app.save_comments(CommentsSave::Now);
+    let path = app
+        .recorder
+        .session_raw()
+        .unwrap()
+        .with_extension("comments");
+    let written = std::fs::read_to_string(path).unwrap();
+    assert_eq!(written.lines().count(), 1);
+    assert!(written.contains("on live"), "{written}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

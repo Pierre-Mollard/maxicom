@@ -19,6 +19,7 @@ use crate::{
         session_name_notice, tail_lines_len, tail_start, timed_chunks, timed_ranges,
     },
     commands::report::{Note, Report},
+    comments,
     configs::{Mode, settings::RestoreMode},
     event::Event,
     notification::ToastLevel,
@@ -337,7 +338,36 @@ impl App {
         let separator_line = LogEntry::restored(separator.clone(), None);
         self.line_mode.restore_entries([separator_line]);
         self.restore_terminal(meta.terminal, (first, &chunks), &separator);
+        let read = start..start + raw.len() as u64;
+        self.load_comments(session.comments_path(), read, first);
         Ok(())
+    }
+
+    /// The comments a session saved in its file at `path` on the part of its `.raw` read back,
+    /// `raw` (MAX-304), on the same bytes in the stream, where that part starts at `rx_start`:
+    /// they show as they did, with new ids, each once its byte is received (a replay's come
+    /// with their bytes). The new session doesn't write them: those bytes aren't its own
+    fn load_comments(&mut self, path: Option<&Path>, raw: Range<u64>, rx_start: u64) {
+        let Some(path) = path else {
+            return;
+        };
+        for mut comment in comments::read_file(path) {
+            if raw.contains(&comment.anchor) {
+                comment.anchor = rx_start + (comment.anchor - raw.start);
+                self.comments.wait(comment);
+            }
+        }
+        self.comments.arrive(self.rx_bytes.end());
+        self.comments.drop_before(self.rx_bytes.start());
+    }
+
+    /// The comments of the session a replay plays (MAX-304), from its `.raw`'s side file: it
+    /// plays the `.raw` from its start on a fresh stream, so the two count alike. A recording
+    /// that isn't a session has none
+    pub fn load_replay_comments(&mut self, raw_path: &Path) {
+        let path = raw_path.with_extension("comments");
+        let path = Some(path.as_path()).filter(|path| path.is_file());
+        self.load_comments(path, 0..u64::MAX, self.rx_bytes.start());
     }
 
     /// A restore's chunks into the RX stream once, for both modes (MAX-304), each at its time
@@ -479,10 +509,14 @@ impl App {
             };
             let times = session_times(session, start);
             let chunks = timed_ranges(start, raw.len(), &times);
+            let comments = session.comments_path().map(Path::to_path_buf);
+            let read = start..start + raw.len() as u64;
             let (mut line_from, mut rx_at) = (None, None);
             if load.phase == Mode::Line {
                 // the line part pushes the bytes both modes read; line mode gets its own end
                 load.in_stream[index] = Some((self.rx_bytes.end(), start));
+                // its comments come with those bytes (MAX-304)
+                self.load_comments(comments.as_deref(), read, self.rx_bytes.end());
                 line_from = (load.line_tail.iter())
                     .find(|&&(line, _)| line == index)
                     .map(|&(_, line_take)| (tail_start(start, &raw, line_take) - start) as usize);
@@ -496,6 +530,10 @@ impl App {
                 rx_at = load.in_stream[index]
                     .filter(|&(_, raw_start)| start >= raw_start)
                     .map(|(rx_start, raw_start)| rx_start + (start - raw_start));
+                // else this part pushes them, its comments with them
+                if rx_at.is_none() {
+                    self.load_comments(comments.as_deref(), read, self.rx_bytes.end());
+                }
             }
             load.feeding = Some(Feeding {
                 session: index,
@@ -554,6 +592,9 @@ impl App {
                     (self.line_mode).feed_restored_rx(add_lf, encoding, &line_chunk, line_offset);
                 }
             }
+            // the comments of the bytes pushed, as `feed` does (MAX-304)
+            self.comments.arrive(self.rx_bytes.end());
+            self.comments.drop_before(self.rx_bytes.start());
             feeding.at = to;
             if to == range.end {
                 feeding.chunk += 1;

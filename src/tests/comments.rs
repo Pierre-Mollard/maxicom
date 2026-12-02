@@ -251,3 +251,29 @@ fn saved_lines_are_checked() {
         assert_eq!(read_saved(line), None, "{line}");
     }
 }
+
+/// MAX-304: a comment on a byte not received yet waits, unseen, and is added when its byte
+/// comes, in the order of the bytes, with the next id; a clear drops the waiting ones too.
+/// How: comments waiting on 9, 2, 5; bytes up to 3, then up to 10; then one waiting cleared.
+#[test]
+fn comments_wait_for_their_bytes() {
+    let mut comments = Comments::default();
+    for anchor in [9, 2, 5] {
+        comments.wait(comment(anchor, &anchor.to_string()));
+    }
+    assert_eq!(comments.len(), 0);
+    comments.arrive(3);
+    assert_eq!(texts(&comments), ["2"]);
+    let version = comments.version();
+    comments.arrive(3);
+    assert_eq!(comments.version(), version, "nothing new came");
+    comments.arrive(10);
+    assert_eq!(texts(&comments), ["2", "5", "9"]);
+    let ids: Vec<_> = comments.iter().map(|comment| comment.id).collect();
+    assert_eq!(ids, [0, 1, 2]);
+
+    comments.wait(comment(20, "later"));
+    assert_eq!(comments.clear(), 4);
+    comments.arrive(30);
+    assert_eq!(comments.len(), 0);
+}
