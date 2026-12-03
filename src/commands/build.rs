@@ -3,6 +3,7 @@
 use std::{
     fs::File,
     io::BufReader,
+    ops::Range,
     path::{Path, PathBuf},
     time::{Duration, Instant, UNIX_EPOCH},
 };
@@ -10,8 +11,8 @@ use std::{
 use jiff::Timestamp;
 
 use crate::{
-    app::{App, mash::Mash, triggers::Trigger, wait_for::TextWatch},
-    capture::Stream,
+    app::{App, mash::Mash, session_search::SearchRequest, triggers::Trigger, wait_for::TextWatch},
+    capture::{Direction, SessionFilter, Stream},
     clock,
     commands::{
         ArgKind, ArgValue, query,
@@ -889,6 +890,87 @@ pub fn wait_for_since(app: &App, args: &[ArgValue]) -> Result<Action, String> {
     };
     let watch = watch.starting_at(*offset as u64);
     Ok(Action::App(AppAction::WaitFor(Box::new(watch))))
+}
+
+/// `search-sessions <text>...` (MAX-221): the lines of the session archive holding the text,
+/// the oldest session first, the first hits
+pub fn search_sessions(_app: &App, args: &[ArgValue]) -> Result<Action, String> {
+    let command = ran("search-sessions", args);
+    let window = 0..query::DEFAULT_COUNT;
+    search_request("search-sessions", command, Direction::Forward, window, args)
+}
+
+/// `search-sessions-back <text>...` (MAX-221): `search-sessions`, the newest session first,
+/// each from its end
+pub fn search_sessions_back(_app: &App, args: &[ArgValue]) -> Result<Action, String> {
+    let command = ran("search-sessions-back", args);
+    let window = 0..query::DEFAULT_COUNT;
+    search_request(
+        "search-sessions-back",
+        command,
+        Direction::Backward,
+        window,
+        args,
+    )
+}
+
+/// `search-sessions-page <forward|backward> <from> <count> <text>...` (MAX-221): the hits
+/// numbered `from` on in that order, `count` of them, for a client going through them
+pub fn search_sessions_page(_app: &App, args: &[ArgValue]) -> Result<Action, String> {
+    let [
+        ArgValue::Enum(direction),
+        ArgValue::Int(from),
+        ArgValue::Int(count),
+        words @ ..,
+    ] = args
+    else {
+        unreachable!("search-sessions-page takes a direction, a start, a count, then words");
+    };
+    let direction = match *direction {
+        "backward" => Direction::Backward,
+        _ => Direction::Forward,
+    };
+    let command = ran("search-sessions-page", args);
+    let (from, count) = (*from as usize, *count as usize);
+    search_request(
+        "search-sessions-page",
+        command,
+        direction,
+        from..from + count,
+        words,
+    )
+}
+
+/// A search for the words of `words`: the filters they start with (`device:ttyUSB0`,
+/// `since:`, `until:`, `in:`), then the text, the rest joined by spaces; the hits numbered
+/// `window` given. Refused for a filter that isn't one, and for no text
+fn search_request(
+    query: &'static str,
+    command: String,
+    direction: Direction,
+    window: Range<usize>,
+    words: &[ArgValue],
+) -> Result<Action, String> {
+    let words: Vec<&str> = (words.iter())
+        .map(|word| match word {
+            ArgValue::String(word) => word.as_str(),
+            _ => unreachable!("a search's words are strings"),
+        })
+        .collect();
+    let (filter, taken) = SessionFilter::from_words(&words)?;
+    let text = words[taken..].join(" ");
+    if text.trim().is_empty() {
+        return Err("nothing to search for".to_string());
+    }
+    let request = SearchRequest {
+        query,
+        command,
+        text,
+        filter,
+        direction,
+        window,
+    };
+    Ok(Action::App(AppAction::SearchSessions(Box::new(request))))
 }
 
 /// Command `name` with `args` as it ran, as a query's answer gives it (MAX-285)

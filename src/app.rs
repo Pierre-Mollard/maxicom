@@ -19,6 +19,7 @@ use crate::{
             SearchView, word_at,
         },
         selection::{ClickCounter, CopySide, LogicalPosition, MouseUnit, Selected},
+        session_search::SessionSearch,
         term_answers::answer_bytes,
         terminal_mode::ShellSignal,
         triggers::{Trigger, TriggerSource},
@@ -93,6 +94,7 @@ pub mod plots;
 pub mod scroller;
 pub mod search;
 pub mod selection;
+pub mod session_search;
 pub mod term_answers;
 pub mod terminal_mode;
 pub mod triggers;
@@ -291,6 +293,10 @@ pub struct App {
     plot_started: Instant,
     /// Where the session backups are, for the session browser (MAX-148)
     sessions_dir: Option<PathBuf>,
+    /// The searches through the sessions the jobs wait for (MAX-221), and the next one's
+    /// number
+    session_searches: Vec<SessionSearch>,
+    next_search: u64,
     /// The session the history was filled from, for the session browser's mark (MAX-202)
     restored_session: Option<String>,
     pub is_window_focused: bool,
@@ -476,6 +482,8 @@ impl App {
             plot: None,
             plot_started: Instant::now(),
             sessions_dir: None,
+            session_searches: Vec::new(),
+            next_search: 0,
             restored_session: None,
             is_window_focused: true,
             focused_at: None,
@@ -1793,6 +1801,7 @@ impl App {
             self.drag_scroll(now) || self.scrollbar_repeat(now) || self.click_repeat(now);
         let tested = self.poll_link_test();
         let loaded = self.load_group_slice(now);
+        let searched = self.poll_session_searches();
         // the line heights counted a slice a frame, the busy indicator turning (MAX-272)
         let busy = self.busy().is_some();
         // a flash is redrawn until it's over, the last frame without it
@@ -1809,6 +1818,7 @@ impl App {
             || drag_scrolled
             || tested
             || loaded
+            || searched
             || busy
             || clients
             || animating
@@ -2199,6 +2209,10 @@ impl App {
                     until: watch.until,
                 });
                 self.text_watches.push(*watch);
+                UpdateEffect::None
+            }
+            AppAction::SearchSessions(request) => {
+                report.extend(self.start_session_search(origin, *request));
                 UpdateEffect::None
             }
             AppAction::StartTransfer(transfer) => {

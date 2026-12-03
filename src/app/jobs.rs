@@ -91,6 +91,7 @@ impl App {
         }
         self.sync_asks(now);
         self.sync_text_watches(now);
+        self.sync_session_searches();
         self.settle_runs();
         let (caller, invocation) = self.jobs.next(now)?;
         // a popup or a key to wait for would take the user's keys: theirs to run (MAX-165);
@@ -491,6 +492,10 @@ impl App {
         let mut stopped = Vec::new();
         if (user || cancelled.mash) && self.mash.take().is_some() {
             stopped.push("Stopped mashing".to_string());
+        }
+        // the user's searches wait in no job (MAX-221)
+        if user && self.stop_user_searches() {
+            stopped.push("Stopped the session search".to_string());
         }
         match cancelled.commands {
             0 => {}

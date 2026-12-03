@@ -402,6 +402,9 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
         let sessions_dir = AppConfig::default_sessions_dir();
         app.restore_last_session(sessions_dir.as_deref(), restore);
         app.start_session(sessions_dir);
+    } else {
+        // no backup on a replay, but the browser and `search-sessions` read the folder (MAX-221)
+        app.set_sessions_dir(AppConfig::default_sessions_dir());
     }
 
     // before the UI, so a file that doesn't open is said on the shell

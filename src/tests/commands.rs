@@ -850,10 +850,17 @@ fn commands_that_reach_the_device() {
             "upload",
         ]
     );
-    // the queries and popups read; `work` and `narrate` too (MAX-298): only what is shown
+    // the queries and popups read; `work` and `narrate` too (MAX-298): only what is shown;
+    // the session searches (MAX-221) read files
     for spec in COMMANDS {
+        let searches = [
+            "search-sessions",
+            "search-sessions-back",
+            "search-sessions-page",
+        ];
         let reads = matches!(spec.target, Target::Query(_) | Target::Popup { .. })
-            || matches!(spec.name, "work" | "narrate");
+            || matches!(spec.name, "work" | "narrate")
+            || searches.contains(&spec.name);
         assert_eq!(spec.access == Access::Read, reads, "{}", spec.name);
     }
     let access = |line: &str| parse(line).unwrap()[0].access();

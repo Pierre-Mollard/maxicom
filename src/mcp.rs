@@ -4,7 +4,7 @@
 //! the maxicoms', their API sockets (`maxicoms`). Each request of the agent runs on its own call
 //! thread, so a long call doesn't hold the others; stdin closing ends the server
 mod maxicoms;
-mod output;
+pub mod output;
 mod protocol;
 mod tools;
 

@@ -1,10 +1,12 @@
 //! What is captured of the serial data (MAX-152): the recordings and the session backup
 //! (`recorder`), the session store (`session`), reading a session back (`restore`), the
-//! terminal screenshots (`screenshot`), the session browser's tree (`tree`)
+//! terminal screenshots (`screenshot`), the session browser's tree (`tree`), the search
+//! through the sessions (`search`, MAX-221)
 
 mod recorder;
 mod restore;
 mod screenshot;
+mod search;
 mod session;
 mod tree;
 
@@ -15,6 +17,7 @@ pub use restore::{
     restore_separator, tail_lines_len, tail_start, timed_chunks, timed_ranges,
 };
 pub use screenshot::{Screenshot, ScreenshotFormat};
+pub use search::{Direction, SearchReport, SessionFilter, search_sessions};
 pub use session::{
     CaptureDevice, CaptureFormat, CaptureLine, CaptureSource, PruneReport, RecordingMeta, Session,
     SessionLimits, TerminalSize, clean_session_name, delete_sessions, find_last_session, hostname,

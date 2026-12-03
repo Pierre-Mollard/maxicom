@@ -87,6 +87,12 @@ impl App {
         let _ = self.recorder.save_session_comments(&self.comments, when);
     }
 
+    /// The session folder, for a link that keeps no backup of its own (a replay): the browser
+    /// and `search-sessions` read it (MAX-221)
+    pub fn set_sessions_dir(&mut self, dir: Option<PathBuf>) {
+        self.sessions_dir = dir;
+    }
+
     /// A new session backup: for the device switched to, after its restore (MAX-12, MAX-187),
     /// and for new line settings on the same port (MAX-173)
     pub fn restart_session(&mut self) {

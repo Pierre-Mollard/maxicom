@@ -3801,6 +3801,18 @@ fn every_command_shows_what_it_did() {
         ("wait-for OK ERROR", "info Waiting for 'OK' or 'ERROR'"),
         ("wait-for-ms 100 OK", "info Waiting for 'OK'"),
         ("wait-for-since 0 100 OK", "info Waiting for 'OK'"),
+        (
+            "search-sessions brownout",
+            "error search-sessions: no session folder",
+        ),
+        (
+            "search-sessions-back brownout",
+            "error search-sessions-back: no session folder",
+        ),
+        (
+            "search-sessions-page backward 10 5 brownout",
+            "error search-sessions-page: no session folder",
+        ),
         ("trigger on", "error trigger: triggers.toml has no trigger"),
         (
             "trigger add a x 'notify info hi'",

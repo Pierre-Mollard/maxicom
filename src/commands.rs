@@ -1458,6 +1458,50 @@ pub static COMMANDS: &[CommandSpec] = {
         )
         .repeating(),
         CommandSpec::build(
+            "search-sessions",
+            &[arg("text", ArgKind::String)],
+            build::search_sessions,
+            "Search the session backups for a text, the oldest first: \
+             search-sessions device:ttyUSB0 since:2026-11 brownout",
+        )
+        .repeating()
+        .reading(),
+        CommandSpec::build(
+            "search-sessions-back",
+            &[arg("text", ArgKind::String)],
+            build::search_sessions_back,
+            "Search the session backups for a text, the newest first",
+        )
+        .repeating()
+        .reading(),
+        CommandSpec::build(
+            "search-sessions-page",
+            &[
+                arg("direction", ArgKind::Enum(&["forward", "backward"])),
+                arg(
+                    "from",
+                    ArgKind::Int {
+                        min: 0,
+                        max: i64::MAX,
+                        suggestions: &[],
+                    },
+                ),
+                arg(
+                    "count",
+                    ArgKind::Int {
+                        min: 1,
+                        max: query::MAX_COUNT,
+                        suggestions: &[],
+                    },
+                ),
+                arg("text", ArgKind::String),
+            ],
+            build::search_sessions_page,
+            "Search the session backups for a text, the hits from <from> on, <count> of them",
+        )
+        .repeating()
+        .reading(),
+        CommandSpec::build(
             "trigger",
             &[
                 arg(

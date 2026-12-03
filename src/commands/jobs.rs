@@ -46,6 +46,8 @@ pub enum Wait {
     /// The user's answer to a client's command the `[api]` levels ask about (MAX-287); refused
     /// at `until`
     Asked { until: Instant },
+    /// The app's search `search` through the session archive ending (MAX-221)
+    Search { search: u64 },
 }
 
 /// How a job ended (MAX-284), for a client waiting for its `run`'s reply

@@ -126,6 +126,7 @@ pub fn wait_word(wait: Option<Wait>) -> &'static str {
         Some(Wait::Text { .. }) => "text",
         Some(Wait::Transfer) => "transfer",
         Some(Wait::Asked { .. }) => "user",
+        Some(Wait::Search { .. }) => "search",
     }
 }
 
@@ -474,7 +475,7 @@ pub fn utc(at: jiff::Timestamp) -> String {
 
 /// How many lines a getter gives at most, and by default (MAX-283)
 pub const MAX_COUNT: i64 = 500;
-const DEFAULT_COUNT: usize = 50;
+pub const DEFAULT_COUNT: usize = 50;
 
 /// The lines `[from] [count]` picks out of `len`, `from` counted back from the newest: the
 /// range, oldest first, and whether older ones are left out
