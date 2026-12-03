@@ -495,6 +495,19 @@ pub fn replay(_app: &App, args: &[ArgValue]) -> Result<Action, String> {
     }))
 }
 
+/// `replay-at <session> <offset>` (MAX-221): a session of the session folder, by its name in
+/// the folder (a search hit's `session`), loaded up to the end of the line at `offset` in its
+/// `.raw` (a hit's `offset`), in place of the link
+pub fn replay_at(_app: &App, args: &[ArgValue]) -> Result<Action, String> {
+    let [ArgValue::String(session), ArgValue::Int(offset)] = args else {
+        unreachable!("replay-at takes a session and an offset");
+    };
+    Ok(Action::App(AppAction::ReplayAt {
+        session: session.clone(),
+        offset: *offset as u64,
+    }))
+}
+
 /// `replay-stop`: the replay ends, back to the link it replaced if any (MAX-166)
 pub fn replay_stop(app: &App, _args: &[ArgValue]) -> Result<Action, String> {
     if app.link_kind() != LinkKind::Replay {

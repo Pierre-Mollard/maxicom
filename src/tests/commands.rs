@@ -838,6 +838,7 @@ fn commands_that_reach_the_device() {
             "open",
             "profile",
             "replay",
+            "replay-at",
             "replay-stop",
             "rts",
             "send",

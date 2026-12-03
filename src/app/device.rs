@@ -14,7 +14,7 @@ use ratatui::style::Color;
 
 use super::{App, UpdateEffect, triggers::Trigger};
 use crate::{
-    capture::{CaptureDevice, RecordingMeta, Session, recording_raw},
+    capture::{CaptureDevice, RecordingMeta, Session, hit_separator, recording_raw},
     commands::{
         Origin,
         jobs::{Caller, Wait},
@@ -676,7 +676,8 @@ impl App {
                 delay,
                 session,
             } => self.replay_file(origin, path, delay, session),
-            UpdateEffect::ReplayGroup(sessions) => self.open_group_replay(origin, sessions),
+            UpdateEffect::ReplayGroup(sessions) => self.open_group_replay(origin, sessions, None),
+            UpdateEffect::ReplayHit { session, end } => self.open_hit_replay(origin, *session, end),
             UpdateEffect::StopReplay => self.stop_replay_link(origin),
             UpdateEffect::ToggleAttach => self.toggle_attach(origin),
             UpdateEffect::SetAttached(attach) => self.set_attached(origin, attach),
@@ -1092,11 +1093,26 @@ impl App {
         }
     }
 
+    /// A search hit in place of the link (MAX-221): its session alone, loaded as a group is,
+    /// from its start to the end of the hit's line, nothing after (`raw_len` cut there), its
+    /// line last in view above a separator saying so
+    fn open_hit_replay(&mut self, origin: &Origin, mut session: Session, end: u64) -> Report {
+        session.raw_len = session.raw_len.min(end);
+        let separator = hit_separator(&session);
+        self.open_group_replay(origin, vec![session], Some(separator))
+    }
+
     /// A group of sessions in place of the link (MAX-202): loaded, so its replay starts
     /// finished, on the newest session's file, device and profiles, in terminal mode as a
     /// replay does. Line mode holds it on a history of its own, which goes with the replay.
-    /// The loading popup shows while it loads, a slice a loop turn (MAX-272)
-    fn open_group_replay(&mut self, origin: &Origin, sessions: Vec<Session>) -> Report {
+    /// The loading popup shows while it loads, a slice a loop turn (MAX-272). The last
+    /// session ends with `last_separator` when given, a search hit's (MAX-221)
+    fn open_group_replay(
+        &mut self,
+        origin: &Origin,
+        sessions: Vec<Session>,
+        last_separator: Option<String>,
+    ) -> Report {
         let Some(newest) = sessions.last() else {
             return Report::default();
         };
@@ -1120,7 +1136,10 @@ impl App {
         let count = sessions.len();
         self.close_link_popups();
         let lines = GROUP_REPLAY_LINES.max(self.settings.line_mode.history_size);
-        let load = self.start_group_load(sessions, lines);
+        let mut load = self.start_group_load(sessions, lines);
+        if let Some(separator) = last_separator {
+            load = load.ending_with(separator);
+        }
         if let Some(run) = &mut self.replay {
             run.ended = true;
             run.group = Some(count);

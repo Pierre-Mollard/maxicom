@@ -2630,9 +2630,9 @@ fn command_line_completion_list() {
 /// MAX-190: every candidate is one row, its help cut with `…`; under a rule, the selected
 /// command's usage and its whole help wrapped. A click on a row takes its candidate. A
 /// list longer than 8 rows keeps the selected one in view, and the wheel scrolls it.
-/// How: `replay-` typed on a 60-column screen, `replay-restart` (the longest help) selected,
-/// a click on `replay-stop`; then every command listed, cycled to `replay-restart`, the
-/// wheel down and up.
+/// How: `replay-re` typed on a 60-column screen, `replay-restart` (the longest help)
+/// selected, a click on `replay-resume`; then every command listed, cycled to
+/// `replay-restart`, the wheel down and up.
 #[test]
 fn command_line_selected_help_below_the_list() {
     let mut h = Harness::line_mode(LineDisplayMode::Pretty, 60, 24);
@@ -2652,7 +2652,7 @@ fn command_line_selected_help_below_the_list() {
             ))));
         h.draw()
     };
-    let rows = open(&mut h, "replay-", "replay-restart");
+    let rows = open(&mut h, "replay-re", "replay-restart");
     let (_, y) = cell_of(&rows, "replay-restart  Play the replay again");
     assert!(rows[usize::from(y)].contains("…"), "{rows:#?}");
     let (_, rule) = cell_of(&rows, "├");
@@ -2673,8 +2673,8 @@ fn command_line_selected_help_below_the_list() {
         "Play the replay again from the start, on a clean screen"
     );
 
-    click(&mut h, cell_of(&rows, "replay-stop "));
-    assert!(has(&h.draw(), ":replay-stop "));
+    click(&mut h, cell_of(&rows, "replay-resume "));
+    assert!(has(&h.draw(), ":replay-resume "));
 
     // every command listed: 8 rows, the selected one the last shown
     h.app.close_overlay();
@@ -5718,6 +5718,53 @@ fn session_browser_buttons_fit_80_columns() {
     click(&mut h, cell_of(&rows, "Reload"));
     let rows = h.draw();
     assert!(has(&rows, "Reloaded: 1 session"), "{rows:#?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MAX-221: the browser's search, from its button: its field at the bottom naming what it
+/// searches, then its hits instead of the sessions: what it found on the first line, a row per
+/// hit with its device and line, the text found in the search match's colors.
+/// How: two sessions holding `boot`, a click on Search, `BOOT` pasted, Tab for every session
+/// (the browser opens on its own running session), Enter, the loop turned until the hits came.
+#[test]
+fn session_browser_search_shows_its_hits() {
+    let dir = std::env::temp_dir().join(format!(
+        "maxicom_test_{}_browser_search",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let text = crate::capture::CaptureFormat::default();
+    crate::capture::tests::write_test_session(&dir, "/dev/a", &text, b"rst: boot a\r\n", b"");
+    crate::capture::tests::write_test_session(&dir, "/dev/b", &text, b"rst: boot b\r\n", b"");
+    let mut h = Harness::line_mode(LineDisplayMode::Pretty, 100, 30);
+    h.app.start_session(Some(dir.clone()));
+    h.app.update(Action::App(AppAction::OpenSessions));
+    let rows = h.draw();
+    click(&mut h, cell_of(&rows, "Search"));
+    h.app
+        .update(Action::Overlay(DialogAction::Paste("BOOT".into())));
+    let tab = crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Tab,
+        crossterm::event::KeyModifiers::NONE,
+    );
+    h.app.update(Action::Overlay(DialogAction::HandleKey(tab)));
+    let rows = h.draw();
+    assert!(
+        has(&rows, "Search every session, oldest first: BOOT"),
+        "{rows:#?}"
+    );
+    h.app.update(Action::Overlay(DialogAction::Confirm));
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let mut rows = h.draw();
+    while !has(&rows, "hits for") && std::time::Instant::now() < until {
+        h.app.tick();
+        rows = h.draw();
+    }
+    assert!(has(&rows, "2 hits for 'BOOT'"), "{rows:#?}");
+    let (x, y) = cell_of(&rows, "rst: boot b");
+    assert!(rows[usize::from(y)].contains("b  "), "{rows:#?}");
+    let found = (x + 5, y);
+    assert_eq!(bg_at(&h, found), Some(ratatui::style::Color::Yellow));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

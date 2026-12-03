@@ -3831,6 +3831,10 @@ fn every_command_shows_what_it_did() {
         (format!("upload xmodem {file}"), String::new()),
         (format!("replay {raw}"), format!("info Replaying {raw}")),
         (
+            "replay-at 20261201_100000000_ttyUSB0 0".to_string(),
+            "error replay-at: no session folder".to_string(),
+        ),
+        (
             format!("screenshot {shot}"),
             format!("success Screenshot saved to {shot}.txt"),
         ),

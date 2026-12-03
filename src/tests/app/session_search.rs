@@ -272,3 +272,49 @@ fn a_filtered_search_says_its_filters() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// MAX-221: `replay-at` loads its session alone in place of the link, from its start to the
+/// end of the line at the offset, nothing after: that line last, above a separator saying the
+/// rest wasn't loaded. An unknown session, or an offset past its end, refuses it.
+/// How: `replay-at` on a session of three lines at an offset inside the second, from the
+/// command line, the load run to its end; then two refused.
+#[test]
+fn replay_at_loads_up_to_the_hit() {
+    let dir = temp_dir("app_replay_at");
+    let folder = dir.join(OLD);
+    fs::create_dir_all(&folder).unwrap();
+    let raw = "one\r\nhit two\r\nthree\r\n";
+    fs::write(folder.join(format!("{OLD}.raw")), raw).unwrap();
+    let mut app = app();
+    app.sessions_dir = Some(dir.clone());
+    let run = |app: &mut App, line: &str| {
+        queue(app, line);
+        while let Some((caller, action)) = app.next_command_action(Instant::now()) {
+            app.dispatch_from(&caller, action);
+        }
+        while app.load_group_slice(Instant::now()) {}
+    };
+    run(&mut app, &format!("replay-at {OLD} 7"));
+    assert_eq!(app.link_kind(), crate::link::LinkKind::Replay);
+    let lines: Vec<_> = (app.line_mode.history().iter())
+        .map(|entry| entry.text.trim_end().to_string())
+        .collect();
+    assert_eq!(lines[..2], ["one", "hit two"], "{lines:?}");
+    assert!(
+        lines[2].starts_with("── search hit above, the rest not loaded: ttyUSB0, "),
+        "{lines:?}"
+    );
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    let terminal = app.terminal_mode.all_text_lines();
+    assert!(terminal.iter().any(|row| row == "hit two"), "{terminal:?}");
+    assert!(!terminal.iter().any(|row| row == "three"), "{terminal:?}");
+
+    run(&mut app, "replay-at nope 0");
+    assert_eq!(toasts(&app).last().unwrap(), "replay-at: no session nope");
+    run(&mut app, &format!("replay-at {OLD} 99"));
+    assert_eq!(
+        toasts(&app).last().unwrap(),
+        "replay-at: the session has 21 bytes"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

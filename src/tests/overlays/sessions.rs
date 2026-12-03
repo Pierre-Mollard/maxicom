@@ -942,3 +942,102 @@ fn a_session_takes_its_link_color() {
     drop(running);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Each char of `text` typed as a key
+fn type_text(browser: &mut SessionBrowser, text: &str) {
+    for c in text.chars() {
+        browser.handle_action(key(c));
+    }
+}
+
+/// The browser's search polled until its hits came, 2 s at most
+fn wait_for_hits(browser: &mut SessionBrowser) -> &SearchHits {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while matches!(browser.search, Some(BrowserSearch::Running(_)))
+        && std::time::Instant::now() < until
+    {
+        browser.poll_search();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    match &browser.search {
+        Some(BrowserSearch::Hits(hits)) => hits,
+        _ => panic!("no hits"),
+    }
+}
+
+/// MAX-221: `/` opens the search's field, which takes the keys typed; Tab switches from the
+/// selected row to every session; Enter runs it on its thread, then its hits come, the oldest
+/// session first; Down and Enter replay the second hit's session up to its line; Esc goes back
+/// to the sessions.
+/// How: two sessions with a line each and a running one, `/`, `LINE`, Tab, Enter.
+#[test]
+fn search_every_session_and_replay_a_hit() {
+    let (dir, _running) = folder("browser_search");
+    let mut browser = list_view(&dir);
+    select(&mut browser, "a");
+    browser.handle_action(key('/'));
+    assert!(browser.typing_search());
+    type_text(&mut browser, "LINE");
+    browser.handle_action(DialogAction::HandleKey(KeyEvent::new(
+        KeyCode::Tab,
+        KeyModifiers::NONE,
+    )));
+    browser.handle_action(DialogAction::Confirm);
+    assert!(matches!(browser.search, Some(BrowserSearch::Running(_))));
+    let hits = wait_for_hits(&mut browser);
+    assert_eq!((hits.report.total, hits.report.sessions), (2, 3));
+    assert_eq!(hits.scope, "every session");
+    let lines: Vec<_> = hits
+        .report
+        .hits
+        .iter()
+        .map(|hit| hit.text.as_str())
+        .collect();
+    assert_eq!(lines, ["line of a", "line of b"]);
+
+    browser.handle_action(DialogAction::Down);
+    let OverlayResponse::ReplayHit { session, end } = browser.handle_action(DialogAction::Confirm)
+    else {
+        panic!("no replay");
+    };
+    assert_eq!((session.port_tag(), end), ("b", 9));
+    browser.handle_action(DialogAction::Close);
+    assert!(browser.search.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MAX-221: `?` searches the selected row only, the newest first, its field naming it; Esc
+/// while it runs stops its thread and goes back to the sessions.
+/// How: session a selected, `?`, `line`, Enter; then another search left with Esc at once.
+#[test]
+fn search_the_selected_row_and_stop_it() {
+    let (dir, _running) = folder("browser_search_row");
+    let mut browser = list_view(&dir);
+    select(&mut browser, "a");
+    browser.handle_action(key('?'));
+    let Some(BrowserSearch::Typing(prompt)) = &browser.search else {
+        panic!("no field");
+    };
+    assert_eq!(
+        (prompt.direction, prompt.all, prompt.scope.as_str()),
+        (Direction::Backward, false, "this session")
+    );
+    type_text(&mut browser, "line");
+    browser.handle_action(DialogAction::Confirm);
+    let hits = wait_for_hits(&mut browser);
+    assert_eq!((hits.report.total, hits.report.sessions), (1, 1));
+    assert_eq!(hits.report.hits[0].port, "a");
+
+    browser.handle_action(DialogAction::Close);
+    browser.handle_action(key('/'));
+    type_text(&mut browser, "line");
+    browser.handle_action(DialogAction::Confirm);
+    let Some(BrowserSearch::Running(running)) = &browser.search else {
+        panic!("not running");
+    };
+    let stop = Arc::clone(&running.stop);
+    browser.handle_action(DialogAction::Close);
+    assert!(browser.search.is_none());
+    assert!(stop.load(Ordering::Relaxed));
+    let _ = std::fs::remove_dir_all(&dir);
+}

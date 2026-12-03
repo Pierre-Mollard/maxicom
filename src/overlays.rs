@@ -121,6 +121,10 @@ pub enum PopupTarget {
     SessionCopyLog,
     SessionCopyFolder,
     SessionReload,
+    /// The browser's search: its button, its scope switch, a hit's row (MAX-221)
+    SessionSearch,
+    SessionSearchScope,
+    SessionHit(usize),
     SessionConfirm,
     SessionCancel,
     Completion(usize),
@@ -200,6 +204,11 @@ pub enum OverlayResponse {
         device: Option<CaptureDevice>,
     },
     ReplayGroup(Vec<Session>),
+    /// A session replayed up to `end` in its `.raw`, a search hit's line end (MAX-221)
+    ReplayHit {
+        session: Box<Session>,
+        end: u64,
+    },
     StopReplay,
     NameRunningSession(String),
     HandledNotify {
@@ -254,6 +263,7 @@ impl Overlay {
                 | Overlay::CommandLine(_)
                 | Overlay::LinkForm(_)
         ) || matches!(self, Overlay::Sessions(browser) if browser.naming.is_some())
+            || matches!(self, Overlay::Sessions(browser) if browser.typing_search())
             || matches!(self, Overlay::Help(help) if help.typing)
     }
 

@@ -328,7 +328,7 @@ impl App {
         let (Some(raw_path), Some(meta)) = (session.raw_path(), &session.meta) else {
             return Err(std::io::Error::other("not a complete session"));
         };
-        let (start, raw) = read_tail_bytes(raw_path, RESTORE_RAW_TAIL)?;
+        let (start, raw) = read_tail_bytes(raw_path, u64::MAX, RESTORE_RAW_TAIL)?;
         // without its times (a session before MAX-175, a crash), the lines have none
         let times = (session.times_path())
             .and_then(|path| read_times(path, start).ok())
@@ -477,6 +477,7 @@ impl App {
             done: 0,
             total,
             started: Instant::now(),
+            last_separator: None,
         }
     }
 
@@ -508,7 +509,8 @@ impl App {
             };
             load.next += 1;
             let session = &load.sessions[index];
-            let read = (session.raw_path()).and_then(|path| read_tail_bytes(path, take).ok());
+            let end = session.raw_len;
+            let read = (session.raw_path()).and_then(|path| read_tail_bytes(path, end, take).ok());
             let Some((start, raw)) = read else {
                 load.done += take;
                 continue;
@@ -612,13 +614,14 @@ impl App {
         }
 
         // the session's end
-        let session = &load.sessions[feeding.session];
+        let (index, line_fed) = (feeding.session, feeding.line_from.is_some());
         load.done = feeding.done_before + feeding.take;
+        let separator = load.separator(index);
         if load.phase == Mode::Terminal {
-            self.terminal_mode.end_restore(&group_separator(session));
-        } else if feeding.line_from.is_some() {
+            self.terminal_mode.end_restore(&separator);
+        } else if line_fed {
             self.line_mode.end_restored_rx(self.settings.encoding);
-            let separator = LogEntry::restored(group_separator(session), None);
+            let separator = LogEntry::restored(separator, None);
             self.line_mode.restore_entries([separator]);
             (load.ends).push(self.line_mode.history().len() + self.line_mode.dropped_lines());
         }
@@ -814,7 +817,7 @@ fn group_tail(sessions: &[Session], lines: usize, bytes: u64) -> Vec<(usize, u64
         let max = session.raw_len.min(bytes_left);
         // one that can't be read is said unreadable when it's loaded
         let (take, seen) = (session.raw_path())
-            .and_then(|path| tail_lines_len(path, lines_left, max).ok())
+            .and_then(|path| tail_lines_len(path, session.raw_len, lines_left, max).ok())
             .unwrap_or((max, 0));
         bytes_left -= take;
         lines_left = lines_left.saturating_sub(seen);
@@ -870,9 +873,28 @@ pub struct GroupLoad {
     done: u64,
     total: u64,
     started: Instant,
+    /// The line under the last session, in place of its end of session: a search hit's
+    /// (MAX-221)
+    last_separator: Option<String>,
 }
 
 impl GroupLoad {
+    /// The load whose last session ends with `separator` (MAX-221)
+    pub fn ending_with(self, separator: String) -> Self {
+        Self {
+            last_separator: Some(separator),
+            ..self
+        }
+    }
+
+    /// The line under the session `index`
+    fn separator(&self, index: usize) -> String {
+        match &self.last_separator {
+            Some(separator) if index + 1 == self.sessions.len() => separator.clone(),
+            _ => group_separator(&self.sessions[index]),
+        }
+    }
+
     pub fn sessions(&self) -> usize {
         self.sessions.len()
     }

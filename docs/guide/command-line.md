@@ -160,9 +160,61 @@ like `open`; when it can't, the rest of the line doesn't run.
 | `replay-pause` / `replay-resume` | Pauses / resumes |
 | `replay-speed <delay-ms>` | Changes the delay |
 | `replay-restart` | Plays it again from the top |
+| `replay-at <session> <offset>` | Loads a session of the [session folder](capture.md#session-backup) up to the line at `offset` in its `.raw`, nothing after: a [search hit](#searching-the-sessions)'s `session` and `offset` |
 
 See [Replay](capture.md#replay). A [group replay](capture.md#replaying-a-group)
-is loaded at once, so only `replay-stop` applies to it.
+is loaded at once, so only `replay-stop` applies to it, and so is
+[a replay up to a hit](capture.md#replaying-up-to-a-search-hit).
+
+### Searching the sessions
+
+```text
+search-sessions [filters] <text>...
+search-sessions-back [filters] <text>...
+search-sessions-page <forward|backward> <from> <count> [filters] <text>...
+```
+
+These search every session backup for the lines holding a text, as the
+[session browser's search](capture.md#searching-the-sessions) does: the
+bytes received, escape sequences taken out, case ignored. `search-sessions`
+goes from the oldest session, from its start; `search-sessions-back` from the
+newest, from its end. Both give the first 50 hits. `search-sessions-page`
+gives `count` hits (500 at most) from the hit numbered `from`, for a program
+going through many.
+
+The words before the text narrow the sessions read:
+
+| Filter | Keeps |
+| --- | --- |
+| `device:<port>` | The sessions of a device, by the name the hits give it: `ttyUSB0`, `COM3`, `192.168.1.20_2217`. Case is ignored |
+| `since:<period>` | The sessions started from the first day of the period on |
+| `until:<period>` | The sessions started up to the last day of the period |
+| `in:<period>` | Both at once: the sessions started in the period |
+
+A period is a day, `2026-11-19`, an ISO week, `2026-W47` (Monday to Sunday),
+or a month, `2026-11`, in your local time. The text starts at the first word
+that isn't a filter, so `brownout:` or `http://x` are searched as they are.
+
+```text
+search-sessions brownout
+search-sessions device:ttyUSB0 since:2026-11 Guru Meditation
+search-sessions-back in:2026-W48 rst:
+```
+
+Typed by you, the search reads the files while you go on: the rest of the
+line runs at once, and the answer opens in a popup when it's done. A popup
+already open keeps its place, and a toast says how many hits there are
+instead. A new search of yours replaces one still running, and `cancel`
+stops it.
+
+From a [program](api.md) or a trigger, the line waits for the answer:
+`text`, the filters given (`device`, `since`, `until`), `direction`, `from`,
+`total` (the hits in all), `cut` (more hits after the ones given),
+`sessions` (how many were read), and `hits`. Each hit has its `session` (the
+session's folder name), its `name` when it has one, its `device`, `offset`
+and `end` (where the line is in the session's `.raw`), its `time` (when it
+came in, UTC, when known) and its `line`. `replay-at` with a hit's `session`
+and `offset` shows it.
 
 ### Saved links
 

@@ -931,6 +931,23 @@ pub static COMMANDS: &[CommandSpec] = {
         )
         .reaching_device(),
         CommandSpec::build(
+            "replay-at",
+            &[
+                arg("session", ArgKind::String),
+                arg(
+                    "offset",
+                    ArgKind::Int {
+                        min: 0,
+                        max: i64::MAX,
+                        suggestions: &[],
+                    },
+                ),
+            ],
+            build::replay_at,
+            "Replay a session up to a search hit: its line at <offset> last, nothing after",
+        )
+        .reaching_device(),
+        CommandSpec::build(
             "replay-stop",
             &[],
             build::replay_stop,

@@ -372,6 +372,11 @@ pub enum UpdateEffect {
     },
     /// The sessions of a group to load at once, oldest first (MAX-202)
     ReplayGroup(Vec<Session>),
+    /// A session loaded up to `end` in its `.raw`, a search hit's line end (MAX-221)
+    ReplayHit {
+        session: Box<Session>,
+        end: u64,
+    },
     StopReplay,
     CopyToClipboard(String),
     CopyToClipboardAs {
@@ -1239,6 +1244,9 @@ impl App {
                         OverlayResponse::ReplayGroup(sessions) => {
                             UpdateEffect::ReplayGroup(sessions)
                         }
+                        OverlayResponse::ReplayHit { session, end } => {
+                            UpdateEffect::ReplayHit { session, end }
+                        }
                         OverlayResponse::StopReplay => UpdateEffect::StopReplay,
                         // the directory stays until the port opens, or says why it doesn't
                         OverlayResponse::Open(address) => {
@@ -1802,6 +1810,11 @@ impl App {
         let tested = self.poll_link_test();
         let loaded = self.load_group_slice(now);
         let searched = self.poll_session_searches();
+        // the browser's own search, its wheel turning (MAX-221)
+        let browsing = match &mut self.overlay {
+            Some(Overlay::Sessions(browser)) => browser.poll_search(),
+            _ => false,
+        };
         // the line heights counted a slice a frame, the busy indicator turning (MAX-272)
         let busy = self.busy().is_some();
         // a flash is redrawn until it's over, the last frame without it
@@ -1819,6 +1832,7 @@ impl App {
             || tested
             || loaded
             || searched
+            || browsing
             || busy
             || clients
             || animating
@@ -2300,6 +2314,16 @@ impl App {
                 path,
                 delay,
                 session: None,
+            },
+            AppAction::ReplayAt { session, offset } => match self.session_hit(&session, offset) {
+                Ok((session, end)) => UpdateEffect::ReplayHit {
+                    session: Box::new(session),
+                    end,
+                },
+                Err(failed) => {
+                    report.fail(format!("replay-at: {failed}"));
+                    UpdateEffect::None
+                }
             },
             AppAction::StopReplay => UpdateEffect::StopReplay,
             AppAction::ControlReplay(control) => {

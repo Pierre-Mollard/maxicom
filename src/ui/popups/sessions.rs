@@ -11,21 +11,22 @@ use std::time::Duration;
 use unicode_width::UnicodeWidthStr;
 
 use crate::{
-    capture::{NodeKind, Session, SessionNode},
+    app::search::find_case_insensitive_iter,
+    capture::{Direction, NodeKind, Session, SessionNode},
     clock,
     configs::{
         KeyPattern, KeyResolver, LineDisplayMode, ThemeConfig, keybindings::KeyBindingDialogAction,
     },
     overlays::{
         PopupTarget, SessionBrowser,
-        sessions::{BrowserRow, BrowserView, sessions, size},
+        sessions::{BrowserRow, BrowserSearch, BrowserView, SearchHits, sessions, size},
     },
     ui::{
         common::popup_area,
         data_display::format_line_content,
         popups::{
-            Hints, cut_middle, filepath::field_view, hint_spans, popup_block, render_scrollbar,
-            section,
+            Hints, alert::spinner, cut_middle, filepath::field_view, hint_spans, popup_block,
+            render_scrollbar, section,
         },
     },
 };
@@ -68,7 +69,48 @@ pub fn render_sessions_popup(
         .next();
     // a key the field doesn't take for itself
     let typed = |action| (resolver.dialog_keys(action).into_iter()).find(KeyPattern::is_modal);
-    let buttons = if browser.confirm_delete.is_some() {
+    let search_buttons = match &browser.search {
+        Some(BrowserSearch::Typing(prompt)) => Some(vec![
+            (
+                typed(KeyBindingDialogAction::Confirm),
+                PopupTarget::SessionConfirm,
+                "Search",
+            ),
+            (
+                Some(KeyPattern {
+                    code: KeyCode::Tab,
+                    modifiers: KeyModifiers::NONE,
+                }),
+                PopupTarget::SessionSearchScope,
+                if prompt.all {
+                    "Selected row"
+                } else {
+                    "Every session"
+                },
+            ),
+            (
+                typed(KeyBindingDialogAction::Close),
+                PopupTarget::SessionCancel,
+                "Cancel",
+            ),
+        ]),
+        Some(BrowserSearch::Running(_)) => Some(vec![(close, PopupTarget::SessionCancel, "Stop")]),
+        Some(BrowserSearch::Hits(_)) => Some(vec![
+            (
+                resolver
+                    .dialog_keys(KeyBindingDialogAction::Confirm)
+                    .into_iter()
+                    .next(),
+                PopupTarget::SessionConfirm,
+                "Replay up to the hit",
+            ),
+            (close, PopupTarget::SessionCancel, "Back"),
+        ]),
+        None => None,
+    };
+    let buttons = if let Some(buttons) = search_buttons {
+        buttons
+    } else if browser.confirm_delete.is_some() {
         vec![
             (key('y'), PopupTarget::SessionConfirm, "Delete"),
             (key('n'), PopupTarget::SessionCancel, "Cancel"),
@@ -139,11 +181,12 @@ pub fn render_sessions_popup(
         Span::styled(browser.dir.display().to_string(), muted),
     ]);
     frame.render_widget(Paragraph::new(folder), Rect { height: 1, ..inner });
-    if browser.confirm_delete.is_none() && browser.naming.is_none() {
+    if browser.confirm_delete.is_none() && browser.naming.is_none() && browser.search.is_none() {
         let (line, spots) = as_hints(vec![
             (key('c'), PopupTarget::SessionCopyLog, "Copy path"),
             (key('C'), PopupTarget::SessionCopyFolder, "Copy folder"),
             (key('r'), PopupTarget::SessionReload, "Reload"),
+            (key('/'), PopupTarget::SessionSearch, "Search"),
         ]);
         let at = Rect::new(inner.x, inner.y + 1, inner.width, 1).intersection(inner);
         // how full the folder is, on the right when it fits next to the buttons (MAX-202)
@@ -194,6 +237,48 @@ pub fn render_sessions_popup(
         frame.render_widget(Paragraph::new(line), at);
         frame.set_cursor_position((at.x + label.len() as u16 + cursor, at.y));
         inner.height = inner.height.saturating_sub(2);
+    }
+
+    match &browser.search {
+        Some(BrowserSearch::Typing(prompt)) => {
+            let at = Rect::new(inner.x, inner.bottom().saturating_sub(1), inner.width, 1);
+            let way = match prompt.direction {
+                Direction::Forward => "oldest first",
+                Direction::Backward => "newest first",
+            };
+            let scope = if prompt.all {
+                "every session"
+            } else {
+                &prompt.scope
+            };
+            let label = format!("Search {scope}, {way}: ");
+            let room = usize::from(at.width).saturating_sub(label.width());
+            let (shown, cursor) = field_view(&prompt.input, room);
+            let line = Line::from(vec![
+                Span::styled(label.clone(), Style::default().fg(theme.palette.ternary)),
+                Span::styled(shown, Style::default().fg(theme.palette.text)),
+            ]);
+            frame.render_widget(Paragraph::new(line), at);
+            frame.set_cursor_position((at.x + label.width() as u16 + cursor, at.y));
+            inner.height = inner.height.saturating_sub(2);
+        }
+        Some(BrowserSearch::Running(running)) => {
+            let wheel = spinner(running.started.elapsed());
+            let text = format!(
+                "{wheel} Searching '{}' in {} ({})",
+                running.text,
+                running.scope,
+                sessions(running.sessions)
+            );
+            let accent = Style::default().fg(theme.palette.ternary);
+            frame.render_widget(Paragraph::new(Span::styled(text, accent)), inner);
+            return area;
+        }
+        Some(BrowserSearch::Hits(hits)) => {
+            render_hits(hits, inner, frame, theme, targets);
+            return area;
+        }
+        None => {}
     }
 
     if browser.sessions.is_empty() {
@@ -259,6 +344,105 @@ fn render_list(
         };
         render_scrollbar(frame, bar, (first, max_scroll, height), theme);
     }
+}
+
+/// A search's hits (MAX-221): what it found on the first line, then a row per hit, its time,
+/// its session (its name, else its device) and its line, the text found highlighted; the
+/// selected one kept in view, a scrollbar when they don't all fit
+fn render_hits(
+    hits: &SearchHits,
+    area: Rect,
+    frame: &mut Frame,
+    theme: &ThemeConfig,
+    targets: &mut Vec<(Rect, PopupTarget)>,
+) {
+    let report = &hits.report;
+    let way = match hits.direction {
+        Direction::Forward => "oldest first",
+        Direction::Backward => "newest first",
+    };
+    let found = match report.total {
+        0 => "No hit".to_string(),
+        1 => "1 hit".to_string(),
+        n => format!("{n} hits"),
+    };
+    let shown = if report.hits.len() < report.total {
+        format!(", the first {} shown", report.hits.len())
+    } else {
+        String::new()
+    };
+    let title = format!(
+        "{found} for '{}' in {} ({}), {way}{shown}",
+        hits.text,
+        hits.scope,
+        sessions(report.sessions)
+    );
+    let accent = Style::default().fg(theme.palette.ternary);
+    frame.render_widget(
+        Paragraph::new(Span::styled(title, accent)),
+        Rect { height: 1, ..area },
+    );
+    let list = Rect {
+        y: area.y + 2,
+        height: area.height.saturating_sub(2),
+        ..area
+    };
+    let height = usize::from(list.height);
+    let first = (hits.selected + 1).saturating_sub(height);
+    let muted = Style::default().fg(theme.palette.text_muted);
+    let text = Style::default().fg(theme.palette.text);
+    let lines: Vec<Line> = (report.hits.iter().enumerate().skip(first).take(height))
+        .map(|(idx, hit)| {
+            let row = Rect::new(list.x, list.y + (idx - first) as u16, list.width, 1);
+            targets.push((row, PopupTarget::SessionHit(idx)));
+            let time = hit.time.map_or("?".to_string(), |time| {
+                clock::format(time, "%Y-%m-%d %H:%M:%S")
+            });
+            let who = hit.name.as_deref().unwrap_or(&hit.port);
+            let mut spans = vec![
+                Span::styled(format!("{time:<19}  "), muted),
+                Span::styled(format!("{}  ", cut_middle(who, 20)), muted),
+            ];
+            spans.extend(highlighted(&hit.text, &hits.text, text, theme));
+            let line = Line::from(spans);
+            if idx == hits.selected {
+                selected_bar(&line, list.width, theme)
+            } else {
+                line
+            }
+        })
+        .collect();
+    let text_area = Rect {
+        width: list.width.saturating_sub(1),
+        ..list
+    };
+    frame.render_widget(Paragraph::new(lines), text_area);
+    let max_scroll = report.hits.len().saturating_sub(height);
+    if max_scroll > 0 {
+        let bar = Rect {
+            x: list.right().saturating_sub(1),
+            width: 1,
+            ..list
+        };
+        render_scrollbar(frame, bar, (first, max_scroll, height), theme);
+    }
+}
+
+/// `line` in `style`, each place it holds `text` (case ignored, as the search) in the search
+/// match's style
+fn highlighted<'a>(line: &str, text: &str, style: Style, theme: &ThemeConfig) -> Vec<Span<'a>> {
+    let mut spans = Vec::new();
+    let mut at = 0;
+    for (start, end) in find_case_insensitive_iter(line, text) {
+        spans.push(Span::styled(line[at..start].to_string(), style));
+        spans.push(Span::styled(
+            line[start..end].to_string(),
+            *theme.search.search_match,
+        ));
+        at = end;
+    }
+    spans.push(Span::styled(line[at..].to_string(), style));
+    spans
 }
 
 /// The selected row as one bar as wide as the list, in one color as the other popups' lists:

@@ -276,7 +276,9 @@ is refused, or the ask popup shows it to you.
 
 Each entry of `values` has `query`, the getter's name (`"get"`), `command`,
 the getter as it ran (`"get local-echo"`), and `value`, its value. A
-`wait-for` is one of them: its value is the text that came in. A `select`
+`wait-for` is one of them: its value is the text that came in, and so is a
+`search-sessions`, with its hits
+([Searching the sessions](command-line.md#searching-the-sessions)). A `select`
 is one too: its value is the [selection](#the-selection) it made, its
 `command` the `select` of the ends it took, past-the-end columns cut.
 

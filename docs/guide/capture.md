@@ -304,6 +304,8 @@ On top of the [popup keys](popups.md):
 | `D` | Delete all but the running ones, after a question |
 | `s` | Switch between the tree and a list of all the sessions, newest first |
 | `n` | [Name](#naming-a-session) the selected session |
+| `/` | [Search](#searching-the-sessions) the selected session or group, the oldest first |
+| `?` | Search it the newest first |
 
 ### Naming a session
 
@@ -326,6 +328,39 @@ new session starts without a name, even on the same device.
 Only a session has a name: a group is a view of the folder, not something on
 disk. A session without a `.meta` can't have one, and a session running in
 another maxicom is named from that maxicom, which keeps its `.meta` up to date.
+
+### Searching the sessions
+
+"When did the brownout first show up?" is a question for every session at
+once. `/` searches the sessions of the selected row: a session, a day, a week,
+a month or a device. `?` does the same, the newest session first, each from
+its end. Tab in the field switches to every session in the folder and back.
+The Search button under the folder line opens the field too.
+
+The search reads the `.raw` of each session, as it was received, and finds
+the lines that hold the text you typed, case ignored. Escape sequences are
+taken out first, so a word printed in two colors is still found. Only what
+the device sent is searched, not what you typed.
+
+A wheel turns while it reads. Esc stops it and goes back to the sessions.
+When it's done, the hits take the place of the sessions:
+
+```text
+15 hits for 'brownout' in every session (399 sessions), oldest first
+
+2026-11-19 23:58:38  ttyUSB0  E (1532) power: Brownout detector was triggered
+2026-11-20 16:25:22  ttyUSB0  E (2210) power: Brownout detector was triggered
+```
+
+Each row shows when the line came in, the session's name (or its device when
+it has none) and the line, the text found highlighted. The first 500 hits
+are listed. Enter
+[replays the session up to the hit](#replaying-up-to-a-search-hit), and Esc
+goes back to the sessions.
+
+The same search runs from the command line and from a program, with filters
+by device and date: see
+[Searching the sessions](command-line.md#searching-the-sessions).
 
 ## Replay
 
@@ -424,6 +459,24 @@ it: the sessions before stay in terminal mode, as in line mode. A shell's
 `clear` also erases the terminal's scrollback (`ESC [ 3 J`), and a group
 replay skips that part. A [restore](#restore) does the same. Live, and in the
 replay of a single session, `clear` erases the scrollback as usual.
+
+### Replaying up to a search hit
+
+Enter on a [search](#searching-the-sessions) hit loads that session alone,
+from its start to the end of the line found, and nothing after it. The line
+found is the last one, with a separator under it:
+
+```text
+E (1532) power: Brownout detector was triggered
+── search hit above, the rest not loaded: ttyUSB0, 2026-11-19 23:57 → 23:59 ──
+```
+
+Like a group, it opens already loaded, in terminal mode. However long the
+session, the line found is always kept, as it's the last thing loaded. Scroll
+up for what came before it.
+
+From the command line, `replay-at <session> <offset>` does the same with a
+hit's `session` and `offset`, as a search's answer gives them.
 
 ### Back to the live link
 

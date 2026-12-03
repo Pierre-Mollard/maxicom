@@ -5,10 +5,12 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 use super::App;
-use crate::capture::{Direction, SearchReport, SessionFilter, list_sessions, search_sessions};
+use crate::capture::{
+    Direction, SearchReport, Session, SessionFilter, line_end, list_sessions, spawn_search,
+};
 use crate::commands::{
     Origin,
     jobs::{Caller, Wait},
@@ -55,7 +57,7 @@ impl App {
         let id = self.next_search;
         self.next_search += 1;
         let stop = Arc::new(AtomicBool::new(false));
-        let done = spawn_search(dir, &request, Arc::clone(&stop));
+        let done = spawn_request(dir, &request, Arc::clone(&stop));
         let note = format!("Searching the sessions for '{}'", request.text);
         self.session_searches.push(SessionSearch {
             id,
@@ -140,6 +142,21 @@ impl App {
         });
     }
 
+    /// The session `stem` of the session folder and where the line part at `offset` in its
+    /// `.raw` ends, for `replay-at` (MAX-221)
+    pub fn session_hit(&self, stem: &str, offset: u64) -> Result<(Session, u64), String> {
+        let dir = self.sessions_dir.as_deref().ok_or("no session folder")?;
+        let sessions = list_sessions(dir).map_err(|e| e.to_string())?;
+        let session = (sessions.into_iter())
+            .find(|session| session.stem == stem)
+            .ok_or_else(|| format!("no session {stem}"))?;
+        let raw = session
+            .raw_path()
+            .ok_or_else(|| format!("{stem} has no .raw"))?;
+        let end = line_end(raw, offset).map_err(|e| e.to_string())?;
+        Ok((session, end))
+    }
+
     /// The user's searches stopped and dropped: a new one replaces them, their `cancel` stops
     /// them. Whether one ran
     pub fn stop_user_searches(&mut self) -> bool {
@@ -175,23 +192,20 @@ fn found_text(request: &SearchRequest, report: &SearchReport) -> String {
     )
 }
 
-/// The thread searching the sessions of `dir` as `request` asks, its report sent when done
-fn spawn_search(
+/// The thread searching the sessions of `dir` as `request` asks, its filter kept
+fn spawn_request(
     dir: PathBuf,
     request: &SearchRequest,
     stop: Arc<AtomicBool>,
 ) -> Receiver<SearchReport> {
-    let (sender, done) = mpsc::channel();
-    let request = request.clone();
-    std::thread::spawn(move || {
+    let filter = request.filter.clone();
+    let sessions = move || {
         let mut sessions = list_sessions(&dir).unwrap_or_default();
-        sessions.retain(|session| request.filter.keeps(session));
-        let (text, window) = (&request.text, request.window.clone());
-        let report = search_sessions(&sessions, text, request.direction, window, &stop);
-        // none waiting any more: the search was stopped
-        let _ = sender.send(report);
-    });
-    done
+        sessions.retain(|session| filter.keeps(session));
+        sessions
+    };
+    let (text, window) = (request.text.clone(), request.window.clone());
+    spawn_search(sessions, text, request.direction, window, stop)
 }
 
 /// A search's answer: what it searched and in which sessions (the filters given), how many

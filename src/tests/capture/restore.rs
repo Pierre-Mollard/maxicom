@@ -68,7 +68,7 @@ fn raw_tail_starts_on_a_line() {
     let path = dir.join("x.raw");
     let raw = b"aaaa\r\nbb\x1b[31mcc\r\ndd";
     fs::write(&path, raw).unwrap();
-    let tail = |max| read_tail_bytes(&path, max).unwrap();
+    let tail = |max| read_tail_bytes(&path, u64::MAX, max).unwrap();
     assert_eq!(tail(100), (0, raw.to_vec()));
     // the cut falls inside "bb\x1b[31mcc": that line is dropped whole
     assert_eq!(tail(10), (17, b"dd".to_vec()));
@@ -89,9 +89,9 @@ fn tail_start_is_the_shorter_reads_start() {
     fs::write(&path, raw).unwrap();
     let len = raw.len() as u64;
     for longer in 0..=len + 2 {
-        let (start, tail) = read_tail_bytes(&path, longer).unwrap();
+        let (start, tail) = read_tail_bytes(&path, u64::MAX, longer).unwrap();
         for shorter in 0..=longer {
-            let expected = read_tail_bytes(&path, shorter).unwrap().0;
+            let expected = read_tail_bytes(&path, u64::MAX, shorter).unwrap().0;
             assert_eq!(
                 tail_start(start, &tail, shorter),
                 expected,
@@ -132,16 +132,40 @@ fn tail_length_by_lines() {
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join("x.raw");
     fs::write(&path, b"one\ntwo\nthree\nfour\n").unwrap();
-    let len = |lines, max| tail_lines_len_by(&path, lines, max, 3).unwrap();
+    let len = |lines, max| tail_lines_len_by(&path, u64::MAX, lines, max, 3).unwrap();
     assert_eq!(len(2, 100), (12, 2));
-    assert_eq!(read_tail_bytes(&path, 12).unwrap().1, b"three\nfour\n");
+    assert_eq!(
+        read_tail_bytes(&path, u64::MAX, 12).unwrap().1,
+        b"three\nfour\n"
+    );
     assert_eq!(len(3, 100), (16, 3));
     assert_eq!(len(4, 100), (19, 4));
     assert_eq!(len(9, 100), (19, 4));
     assert_eq!(len(9, 6), (6, 2));
     fs::write(&path, b"one\ntwo\nlast").unwrap();
     assert_eq!(len(1, 100), (9, 1));
-    assert_eq!(read_tail_bytes(&path, 9).unwrap().1, b"two\nlast");
+    assert_eq!(read_tail_bytes(&path, u64::MAX, 9).unwrap().1, b"two\nlast");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// MAX-221: both readers read the file as if it ended at the end given, a search hit's line
+/// end (a last line without its `\n` isn't counted as a line, as at a file's end); an end
+/// past the file is its length.
+/// How: `one\ntwo\nthree\nfour\n` read as if it ended after `two` and after `thr`.
+#[test]
+fn tails_read_up_to_an_end() {
+    let dir = temp_dir("tail_to_end");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("x.raw");
+    fs::write(&path, b"one\ntwo\nthree\nfour\n").unwrap();
+    assert_eq!(
+        read_tail_bytes(&path, 7, 100).unwrap(),
+        (0, b"one\ntwo".to_vec())
+    );
+    assert_eq!(read_tail_bytes(&path, 11, 5).unwrap(), (8, b"thr".to_vec()));
+    assert_eq!(tail_lines_len_by(&path, 11, 1, 100, 3).unwrap(), (8, 1));
+    assert_eq!(tail_lines_len_by(&path, 7, 9, 100, 3).unwrap(), (7, 1));
+    assert_eq!(read_tail_bytes(&path, 99, 100).unwrap().1.len(), 19);
     let _ = fs::remove_dir_all(&dir);
 }
 

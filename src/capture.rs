@@ -13,11 +13,11 @@ mod tree;
 // Re-exports
 pub use recorder::{CommentsSave, Recorder, RecordingWriter, Stream};
 pub use restore::{
-    RESTORE_RAW_TAIL, TimedChunk, group_separator, read_tail_bytes, read_tail_lines, read_times,
-    restore_separator, tail_lines_len, tail_start, timed_chunks, timed_ranges,
+    RESTORE_RAW_TAIL, TimedChunk, group_separator, hit_separator, read_tail_bytes, read_tail_lines,
+    read_times, restore_separator, tail_lines_len, tail_start, timed_chunks, timed_ranges,
 };
 pub use screenshot::{Screenshot, ScreenshotFormat};
-pub use search::{Direction, SearchReport, SessionFilter, search_sessions};
+pub use search::{Direction, SearchReport, SessionFilter, line_end, spawn_search};
 pub use session::{
     CaptureDevice, CaptureFormat, CaptureLine, CaptureSource, PruneReport, RecordingMeta, Session,
     SessionLimits, TerminalSize, clean_session_name, delete_sessions, find_last_session, hostname,

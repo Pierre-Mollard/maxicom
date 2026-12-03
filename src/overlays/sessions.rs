@@ -1,6 +1,12 @@
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, TryRecvError},
+    },
+    time::Instant,
 };
 
 use crossterm::event::KeyCode;
@@ -9,11 +15,13 @@ use tui_input::Input;
 
 use crate::{
     capture::{
-        DEFAULT_GROUP_BY, GroupLevel, NodeKind, Session, SessionNode, clean_session_name,
-        delete_sessions, group_separator, hostname, list_sessions, name_finished_session,
-        read_tail_lines, session_list, session_name_notice, session_tree,
+        DEFAULT_GROUP_BY, Direction, GroupLevel, NodeKind, SearchReport, Session, SessionNode,
+        clean_session_name, delete_sessions, group_separator, hostname, list_sessions,
+        name_finished_session, read_tail_lines, session_list, session_name_notice, session_tree,
+        spawn_search,
     },
     clock,
+    commands::query::MAX_COUNT,
     configs::ThemeConfig,
     inputs::{DialogAction, dispatch_input_key, paste_into_input},
     link::Address,
@@ -26,6 +34,60 @@ use crate::{
 const PREVIEW_LINES: usize = 200;
 /// How far PageUp and PageDown move the selection
 const PAGE: usize = 10;
+/// How many hits the browser's search lists at most, the getters' cap (MAX-221)
+const SEARCH_HITS: usize = MAX_COUNT as usize;
+
+/// The browser's search through the sessions (MAX-221): its text being typed, then running on
+/// its thread, then its hits
+#[derive(Debug, Clone)]
+pub enum BrowserSearch {
+    Typing(SearchPrompt),
+    Running(RunningSearch),
+    Hits(SearchHits),
+}
+
+/// The search's field: its text, its direction (`/` forward, `?` backward), and whether it
+/// reads every session or the selected row's
+#[derive(Debug, Clone)]
+pub struct SearchPrompt {
+    pub input: Input,
+    pub direction: Direction,
+    pub all: bool,
+    pub scope: String,
+}
+
+/// A search running: what it searches, in how many sessions, since when; its thread stopped
+/// when the browser lets it go (Esc, the browser closed)
+#[derive(Debug, Clone)]
+pub struct RunningSearch {
+    pub text: String,
+    pub direction: Direction,
+    pub scope: String,
+    pub sessions: usize,
+    pub started: Instant,
+    stop: Arc<AtomicBool>,
+    done: Arc<Mutex<Receiver<SearchReport>>>,
+}
+
+impl Drop for RunningSearch {
+    /// The last copy of it gone (the browser closed or went back to its sessions): its thread
+    /// stops between two reads
+    fn drop(&mut self) {
+        if Arc::strong_count(&self.done) == 1 {
+            self.stop.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// A search's hits, one selected
+#[derive(Debug, Clone)]
+pub struct SearchHits {
+    pub text: String,
+    pub direction: Direction,
+    pub scope: String,
+    pub report: SearchReport,
+    pub selected: usize,
+}
 
 /// How the session browser shows the sessions: as the tree of groups, or newest first
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -100,6 +162,7 @@ pub struct SessionBrowser {
     pub confirm_delete: Option<ConfirmDelete>,
     pub naming: Option<Input>,
     pub preview: Vec<PreviewLine>,
+    pub search: Option<BrowserSearch>,
 }
 
 impl SessionBrowser {
@@ -123,6 +186,7 @@ impl SessionBrowser {
             confirm_delete: None,
             naming: None,
             preview: Vec::new(),
+            search: None,
         };
         browser.reload();
         // the newest device's months at once: most folders have one device
@@ -400,6 +464,9 @@ impl SessionBrowser {
         if self.naming.is_some() {
             return self.handle_naming(action);
         }
+        if self.search.is_some() {
+            return self.handle_search(action);
+        }
         let last = self.rows().len().saturating_sub(1);
         match action {
             DialogAction::Close => return OverlayResponse::Close,
@@ -432,7 +499,10 @@ impl SessionBrowser {
                 return copy_path(&self.dir, "folder");
             }
             DialogAction::Pick(PopupTarget::SessionReload) => return self.reload_folder(),
+            DialogAction::Pick(PopupTarget::SessionSearch) => self.ask_search(Direction::Forward),
             DialogAction::HandleKey(key) => match key.code {
+                KeyCode::Char('/') => self.ask_search(Direction::Forward),
+                KeyCode::Char('?') => self.ask_search(Direction::Backward),
                 KeyCode::Char('p') => return self.replay_selected(),
                 KeyCode::Char('L') => return self.back_to_live(),
                 KeyCode::Char('d') | KeyCode::Delete => return self.delete_selected(),
@@ -447,6 +517,176 @@ impl SessionBrowser {
             _ => {}
         }
         OverlayResponse::Handled
+    }
+
+    /// Whether the search's field takes the keys typed (MAX-221)
+    pub fn typing_search(&self) -> bool {
+        matches!(self.search, Some(BrowserSearch::Typing(_)))
+    }
+
+    /// The search's field, in `direction`, on the selected row's sessions (MAX-221)
+    fn ask_search(&mut self, direction: Direction) {
+        let scope =
+            (self.selected_row()).map_or("every session".to_string(), |row| match row.node.kind {
+                NodeKind::Session => "this session".to_string(),
+                _ => row.node.label.clone(),
+            });
+        self.search = Some(BrowserSearch::Typing(SearchPrompt {
+            input: Input::default(),
+            direction,
+            all: self.selected_row().is_none(),
+            scope,
+        }));
+    }
+
+    /// The search's keys (MAX-221). Typing: Enter starts it, Tab switches between the selected
+    /// row and every session, Esc closes the field. Running: Esc stops it. Its hits: the moves,
+    /// Enter replays the session up to the hit selected, Esc goes back to the sessions
+    fn handle_search(&mut self, action: DialogAction) -> OverlayResponse {
+        match &mut self.search {
+            Some(BrowserSearch::Typing(prompt)) => match action {
+                DialogAction::Confirm | DialogAction::Pick(PopupTarget::SessionConfirm) => {
+                    self.start_search();
+                }
+                DialogAction::Close | DialogAction::Pick(PopupTarget::SessionCancel) => {
+                    self.search = None;
+                }
+                DialogAction::CycleNext | DialogAction::Pick(PopupTarget::SessionSearchScope) => {
+                    prompt.all = !prompt.all;
+                }
+                DialogAction::HandleKey(key) if key.code == KeyCode::Tab => {
+                    prompt.all = !prompt.all
+                }
+                DialogAction::HandleKey(key) => {
+                    dispatch_input_key(&mut prompt.input, key);
+                }
+                DialogAction::Paste(text) => paste_into_input(&mut prompt.input, &text),
+                _ => {}
+            },
+            Some(BrowserSearch::Running(_)) => {
+                if let DialogAction::Close | DialogAction::Pick(PopupTarget::SessionCancel) = action
+                {
+                    self.search = None;
+                }
+            }
+            Some(BrowserSearch::Hits(hits)) => {
+                let last = hits.report.hits.len().saturating_sub(1);
+                let selected = &mut hits.selected;
+                match action {
+                    DialogAction::Close | DialogAction::Pick(PopupTarget::SessionCancel) => {
+                        self.search = None;
+                    }
+                    DialogAction::Up => *selected = selected.saturating_sub(1),
+                    DialogAction::Down => *selected = (*selected + 1).min(last),
+                    DialogAction::PageUp => *selected = selected.saturating_sub(PAGE),
+                    DialogAction::PageDown => *selected = (*selected + PAGE).min(last),
+                    DialogAction::Home => *selected = 0,
+                    DialogAction::End => *selected = last,
+                    DialogAction::Pick(PopupTarget::SessionHit(idx)) if idx == *selected => {
+                        return self.replay_hit();
+                    }
+                    DialogAction::Pick(PopupTarget::SessionHit(idx)) => *selected = idx.min(last),
+                    DialogAction::Confirm | DialogAction::Pick(PopupTarget::SessionConfirm) => {
+                        return self.replay_hit();
+                    }
+                    _ => {}
+                }
+            }
+            None => {}
+        }
+        OverlayResponse::Handled
+    }
+
+    /// The text typed searched on its thread, in the selected row's sessions or in all of them;
+    /// nothing typed closes the field
+    fn start_search(&mut self) {
+        let Some(BrowserSearch::Typing(prompt)) = self.search.take() else {
+            return;
+        };
+        let text = prompt.input.value().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        let sessions: Vec<Session> = match (prompt.all, self.selected_row()) {
+            (false, Some(row)) => (row.node.sessions.iter())
+                .map(|&index| self.sessions[index].clone())
+                .collect(),
+            _ => self.sessions.clone(),
+        };
+        let scope = match prompt.all {
+            true => "every session".to_string(),
+            false => prompt.scope,
+        };
+        let count = sessions.len();
+        let stop = Arc::new(AtomicBool::new(false));
+        let done = spawn_search(
+            move || sessions,
+            text.clone(),
+            prompt.direction,
+            0..SEARCH_HITS,
+            Arc::clone(&stop),
+        );
+        self.search = Some(BrowserSearch::Running(RunningSearch {
+            text,
+            direction: prompt.direction,
+            scope,
+            sessions: count,
+            started: Instant::now(),
+            stop,
+            done: Arc::new(Mutex::new(done)),
+        }));
+    }
+
+    /// The running search's hits taken once its thread sent them (MAX-221). Whether a search
+    /// runs or just ended: the wheel turns, the screen changes
+    pub fn poll_search(&mut self) -> bool {
+        let Some(BrowserSearch::Running(running)) = &self.search else {
+            return false;
+        };
+        let received = match running.done.lock() {
+            Ok(done) => done.try_recv(),
+            Err(_) => Err(TryRecvError::Disconnected),
+        };
+        let report = match received {
+            Ok(report) => report,
+            Err(TryRecvError::Empty) => return true,
+            // the thread gone without a report: nothing found
+            Err(TryRecvError::Disconnected) => SearchReport::default(),
+        };
+        let hits = SearchHits {
+            text: running.text.clone(),
+            direction: running.direction,
+            scope: running.scope.clone(),
+            report,
+            selected: 0,
+        };
+        self.search = Some(BrowserSearch::Hits(hits));
+        true
+    }
+
+    /// The hit selected, its session replayed up to its line (MAX-221). Not a session still
+    /// running, as a replay refuses it
+    fn replay_hit(&self) -> OverlayResponse {
+        let Some(BrowserSearch::Hits(hits)) = &self.search else {
+            return OverlayResponse::Handled;
+        };
+        let Some(hit) = hits.report.hits.get(hits.selected) else {
+            return OverlayResponse::Handled;
+        };
+        let Some(session) = self
+            .sessions
+            .iter()
+            .find(|session| session.stem == hit.stem)
+        else {
+            return notify("This session is gone: reload the folder".to_string(), true);
+        };
+        if session.running {
+            return notify("A running session can't be replayed".to_string(), true);
+        }
+        OverlayResponse::ReplayHit {
+            session: Box::new(session.clone()),
+            end: hit.end,
+        }
     }
 
     /// The question before deleting all: yes deletes, no or Esc only closes the question

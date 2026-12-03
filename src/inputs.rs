@@ -110,6 +110,10 @@ pub enum AppAction {
         path: PathBuf,
         delay: Duration,
     },
+    ReplayAt {
+        session: String,
+        offset: u64,
+    },
     StopReplay,
     ControlReplay(ReplayControl),
     SetEncoding(TextEncoding),

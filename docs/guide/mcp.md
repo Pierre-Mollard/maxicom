@@ -160,6 +160,14 @@ here"`, or `comment-row` with the terminal's row numbers when line mode is
 off. They show in its color with its name, and `query` `comment-list` reads
 them back.
 
+With `run`, the agent can search past sessions too: `search-sessions
+device:ttyUSB0 brownout` gives the lines that held `brownout` in every
+session of `ttyUSB0`, the oldest first, with when each came in. So "when did
+the brownout first show up?" is one call. `replay-at` with a hit's `session`
+and `offset` then shows that moment on your screen, which needs the `device`
+level as any replay does. See
+[Searching the sessions](command-line.md#searching-the-sessions).
+
 The agent learns maxicom's commands from maxicom itself: `query` with
 `commands` lists them all, yours in `[commands]` and the profiles' too, and
 `commands <name>` shows one's usage and the access it needs.

@@ -480,3 +480,21 @@ fn a_filter_keeps_its_sessions() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// MAX-221: the end of a search hit's line part: its next `\r` or `\n`, the file's end for a
+/// last line without one; an offset past the file is refused.
+/// How: offsets in `ab\r\ncd\ref\nlast`.
+#[test]
+fn a_hits_line_end() {
+    let dir = temp_dir("search_line_end");
+    let folder = session(&dir, OLD, b"ab\r\ncd\ref\nlast", None, &[]);
+    let raw = folder.join(format!("{OLD}.raw"));
+    assert_eq!(line_end(&raw, 0).unwrap(), 2);
+    assert_eq!(line_end(&raw, 4).unwrap(), 6);
+    assert_eq!(line_end(&raw, 7).unwrap(), 9);
+    assert_eq!(line_end(&raw, 10).unwrap(), 14);
+    assert_eq!(line_end(&raw, 14).unwrap(), 14);
+    let refused = line_end(&raw, 15).unwrap_err();
+    assert_eq!(refused.to_string(), "the session has 14 bytes");
+    let _ = fs::remove_dir_all(&dir);
+}

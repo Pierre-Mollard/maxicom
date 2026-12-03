@@ -17,7 +17,9 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 
 /// How many chars of a hit's line it keeps, around its first match
 pub const HIT_TEXT: usize = 500;
@@ -51,7 +53,7 @@ pub struct SessionHit {
 
 /// What a search found: the hits of `window` in the search's order, how many there are in
 /// all, how many sessions were read
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct SearchReport {
     pub hits: Vec<SessionHit>,
     pub total: usize,
@@ -217,6 +219,25 @@ pub fn search_sessions(
         }
     }
     report
+}
+
+/// `search_sessions` on a thread of its own (MAX-221): the sessions `sessions` gives, read
+/// there too as listing a folder takes time, its report sent once done. `stop` set ends it
+/// early
+pub fn spawn_search(
+    sessions: impl FnOnce() -> Vec<Session> + Send + 'static,
+    text: String,
+    direction: Direction,
+    window: Range<usize>,
+    stop: Arc<AtomicBool>,
+) -> Receiver<SearchReport> {
+    let (sender, done) = mpsc::channel();
+    std::thread::spawn(move || {
+        let report = search_sessions(&sessions(), &text, direction, window, &stop);
+        // none waiting any more: the search was stopped
+        let _ = sender.send(report);
+    });
+    done
 }
 
 /// Where the lines holding `text` are in the file at `raw`, in file order, read by chunks:
@@ -518,6 +539,22 @@ fn clean(bytes: &[u8], encoding: TextEncoding) -> String {
 
 fn has_match(line: &str, text: &str) -> bool {
     find_case_insensitive_iter(line, text).next().is_some()
+}
+
+/// Where the line part holding `offset` ends in the file at `raw` (MAX-221): its next `\r`
+/// or `\n`, the file's end, or `MAX_LINE` bytes on at most, as a search cuts its lines. A
+/// search hit's replay stops there. Refused past the file's end
+pub fn line_end(raw: &Path, offset: u64) -> io::Result<u64> {
+    let mut file = File::open(raw)?;
+    let len = file.metadata()?.len();
+    if offset > len {
+        return Err(io::Error::other(format!("the session has {len} bytes")));
+    }
+    file.seek(SeekFrom::Start(offset))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_LINE as u64).read_to_end(&mut bytes)?;
+    let part = memchr::memchr2(b'\r', b'\n', &bytes).unwrap_or(bytes.len());
+    Ok(offset + part as u64)
 }
 
 /// The text of the hit at `line` in the file at `raw`, read again: at most `HIT_TEXT` chars,

@@ -18,14 +18,15 @@ pub struct TimedChunk<'a> {
 
 /// The end of the file at `path`, at most `max` bytes, and where it starts in the file. When
 /// the file is longer, it starts after the first `\n` past the cut, so no line, escape sequence
-/// or UTF-8 char is cut
-pub fn read_tail_bytes(path: &Path, max: u64) -> io::Result<(u64, Vec<u8>)> {
+/// or UTF-8 char is cut. The file is read as if it ended at `end`, when it is that long: a
+/// search hit's replay stops there (MAX-221)
+pub fn read_tail_bytes(path: &Path, end: u64, max: u64) -> io::Result<(u64, Vec<u8>)> {
     let mut file = File::open(path)?;
-    let len = file.metadata()?.len();
+    let len = file.metadata()?.len().min(end);
     let mut start = len.saturating_sub(max);
     file.seek(SeekFrom::Start(start))?;
     let mut tail = Vec::new();
-    file.read_to_end(&mut tail)?;
+    file.take(len - start).read_to_end(&mut tail)?;
     if start > 0 {
         let first_line = memchr::memchr(b'\n', &tail).map_or(tail.len(), |i| i + 1);
         tail.drain(..first_line);
@@ -176,14 +177,21 @@ fn read_tail_lines_by(path: &Path, max: usize, chunk: u64) -> io::Result<Vec<u8>
 /// How much of the end of the file at `path`, at most `max` bytes, holds its last `lines`
 /// lines, read backwards by chunks without keeping them (MAX-272); and how many `\n` that is.
 /// The cut is just before a `\n`, which `read_tail_bytes` drops with the line it ends: what
-/// it gives back starts on a line. Less than `lines` in `max` bytes: all of them
-pub fn tail_lines_len(path: &Path, lines: usize, max: u64) -> io::Result<(u64, usize)> {
-    tail_lines_len_by(path, lines, max, TAIL_CHUNK)
+/// it gives back starts on a line. Less than `lines` in `max` bytes: all of them. The file is
+/// read as if it ended at `end`, as `read_tail_bytes` does
+pub fn tail_lines_len(path: &Path, end: u64, lines: usize, max: u64) -> io::Result<(u64, usize)> {
+    tail_lines_len_by(path, end, lines, max, TAIL_CHUNK)
 }
 
-fn tail_lines_len_by(path: &Path, lines: usize, max: u64, chunk: u64) -> io::Result<(u64, usize)> {
+fn tail_lines_len_by(
+    path: &Path,
+    end: u64,
+    lines: usize,
+    max: u64,
+    chunk: u64,
+) -> io::Result<(u64, usize)> {
     let mut file = File::open(path)?;
-    let len = file.metadata()?.len();
+    let len = file.metadata()?.len().min(end);
     let floor = len.saturating_sub(max);
     let mut block = vec![0; chunk as usize];
     let (mut end, mut seen) = (len, 0);
@@ -212,6 +220,14 @@ pub fn restore_separator(session: &Session) -> String {
 /// The line that ends a session in a group replay (MAX-202)
 pub fn group_separator(session: &Session) -> String {
     format!("── end of session: {} ──", separator_subject(session))
+}
+
+/// The line under a search hit's line, where its replay stops (MAX-221)
+pub fn hit_separator(session: &Session) -> String {
+    format!(
+        "── search hit above, the rest not loaded: {} ──",
+        separator_subject(session)
+    )
 }
 
 /// A session in a separator: its name when it has one (MAX-213), its port and its times

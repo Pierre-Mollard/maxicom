@@ -18,6 +18,16 @@ both.
 
 ### Added
 
+- Search past sessions: `/` (oldest first) or `?` (newest first) in the
+  session browser searches the selected session or group, Tab every session.
+  A wheel turns while the files are read, then the hits are listed with
+  their time, device and line. Enter loads that session up to the line found.
+- `search-sessions`, `search-sessions-back` and `search-sessions-page` search
+  the session backups from the command line, a trigger or a program, with
+  `device:`, `since:`, `until:` and `in:` filters. Their answer gives each
+  hit's session, place, time and line.
+- `replay-at <session> <offset>` loads a session up to a search hit's line,
+  nothing after it.
 - An API program can say it is at work: `work start` keeps the animations
   going between its calls, `work done [level] [outcome]` ends its work and
   leaves how it went in its notification box. maxicom ends it when the
@@ -41,6 +51,11 @@ both.
   side swinging from corner to corner in step with the sweep; the sweep
   slows at each end and never fades out of the `api` color. See
   [In the TUI](https://pierre-mollard.github.io/maxicom/api.html#in-the-tui).
+
+### Fixed
+
+- The session browser said "No session folder" in a maxicom started on a
+  replay (`--replay`): it lists the session backups there too.
 
 ## [0.1.6] - 2026-11-30
 
