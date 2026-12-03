@@ -1,7 +1,8 @@
 use super::restore::times_line;
 use super::session::{
     CaptureDevice, CaptureFormat, CaptureSource, PruneReport, RecordingMeta, STEM_TIME,
-    SessionLimits, TerminalSize, folder_file, prune_sessions, session_start, session_tag,
+    SessionLimits, TerminalSize, folder_file, lock_running, prune_sessions, session_start,
+    session_tag,
 };
 use crate::app::types::RxLineSplitter;
 use crate::clock;
@@ -307,9 +308,8 @@ impl Recorder {
         );
         let session = RecordingWriter::create(&dir.join(&stem), Some(device), text, now)?;
         // held while the session runs, so no pruning removes it, from this maxicom or another
-        // one (MAX-148). The OS drops it with the process, even killed. A file system without
-        // locks only loses that guard
-        let _ = session.raw.writer.get_ref().try_lock();
+        // one (MAX-148). The OS drops it with the process, even killed
+        lock_running(session.raw.writer.get_ref());
         self.session = Some(session);
         prune_sessions(dir, limits, &stem)
     }

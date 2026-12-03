@@ -540,10 +540,68 @@ pub fn delete_sessions(entries: &[Session]) -> DeleteReport {
 }
 
 /// Whether the session in `folder` is still running, here or in another maxicom: its session
-/// backup holds the lock on its `.raw`
+/// backup holds the lock on its `.raw` (`lock_running`)
 fn is_running(folder: &Path) -> bool {
-    File::open(folder_file(folder, "raw"))
-        .is_ok_and(|raw| matches!(raw.try_lock(), Err(fs::TryLockError::WouldBlock)))
+    File::open(folder_file(folder, "raw")).is_ok_and(|raw| running_lock_held(&raw))
+}
+
+/// Marks the session whose `.raw` is `raw` as running, until the file is closed. Unix: the
+/// whole file's lock, advisory so readers still read it. Windows locks are mandatory, a lock
+/// on the whole file would keep every other handle from reading it (the session search, a
+/// replay): there it locks a byte far past any data instead. A file system without locks
+/// only loses that guard
+pub fn lock_running(raw: &File) {
+    #[cfg(not(windows))]
+    let _ = raw.try_lock();
+    #[cfg(windows)]
+    let _ = windows_lock::try_lock(raw);
+}
+
+/// Whether another handle holds `lock_running`'s lock on `raw`
+fn running_lock_held(raw: &File) -> bool {
+    #[cfg(not(windows))]
+    return matches!(raw.try_lock(), Err(fs::TryLockError::WouldBlock));
+    #[cfg(windows)]
+    return windows_lock::try_lock(raw).is_err_and(|err| {
+        err.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_LOCK_VIOLATION as i32)
+    });
+}
+
+/// `lock_running` on Windows: one byte locked at `RUNNING_BYTE`, past any data read
+#[cfg(windows)]
+mod windows_lock {
+    use std::{fs::File, io, os::windows::io::AsRawHandle};
+    use windows_sys::Win32::{
+        Storage::FileSystem::{LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx},
+        System::IO::OVERLAPPED,
+    };
+
+    /// 2^62: no session gets that big, and locking past the end of a file is allowed
+    const RUNNING_BYTE: u64 = 1 << 62;
+
+    /// The exclusive lock on `RUNNING_BYTE`, failing at once when another handle holds it.
+    /// The lock goes with the handle
+    pub fn try_lock(file: &File) -> io::Result<()> {
+        // SAFETY: a zeroed OVERLAPPED is valid, its offset set below; the handle is open
+        // for as long as `file` lives, and the call is synchronous (no FILE_FLAG_OVERLAPPED)
+        let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+        overlapped.Anonymous.Anonymous.Offset = RUNNING_BYTE as u32;
+        overlapped.Anonymous.Anonymous.OffsetHigh = (RUNNING_BYTE >> 32) as u32;
+        let locked = unsafe {
+            LockFileEx(
+                file.as_raw_handle(),
+                LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+                0,
+                1,
+                0,
+                &mut overlapped,
+            )
+        };
+        if locked == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
 }
 
 /// The newest session in `dir` recorded on `device` that received something, isn't running
