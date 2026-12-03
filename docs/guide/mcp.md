@@ -146,6 +146,14 @@ The tools that act, which your `[api]` levels hold:
 | `reset` | Resets the board through `board-reset`, or starts its bootloader through `bootloader`, then waits for its texts when given some |
 | `run` | Runs a command line, as you type it on the [command line](command-line.md): `detach` before flashing with another tool, `attach` after, `set local-echo on`... |
 
+The tools that tell you what the agent does, which need only the `read`
+level:
+
+| Tool | Does |
+| --- | --- |
+| `work` | Says the agent starts its work (`working` true), so maxicom shows it at work between its calls, or that it's done (`working` false) with an `outcome` and its `level`, which stay in the agent's notification box |
+| `narrate` | Shows a line saying what the agent is doing in a box at the top of the view, until it narrates again or sends an empty text |
+
 With `run`, the agent can also leave [comments](comments.md) under the lines
 it talks about, in both modes: `comment-at 42 "the sensor stopped answering
 here"`, or `comment-row` with the terminal's row numbers when line mode is
@@ -184,6 +192,21 @@ gives the boot time; a `send` waiting for its answer gives the answer time.
 The time is the one of the read that brought the text: a few milliseconds
 early at most inside a long read. The [`raw-time`](command-line.md#reading-the-state)
 getter gives the same time for any byte kept.
+
+### Telling you what it does
+
+An agent driving your board for minutes should say so. With `work`, it
+starts its work before a run of steps, a test or a flash and boot, and the
+animations keep going until it says it's done, even while it thinks between
+two calls. With `narrate`, it shows the step it is on, "memory test 2/3",
+in a box at the top of the view. When it's done, the narration goes and
+the outcome it gives, "3/3 passed", stays in its notification box for you
+to read later.
+
+You can ask for it in your request ("say when you work and narrate while
+you test"), and the tools' descriptions suggest it. See
+[Working on the board](api.md#working-on-the-board) and
+[Narration](api.md#narration).
 
 ## What the agent can do
 

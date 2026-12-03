@@ -132,7 +132,7 @@ pub fn wait_word(wait: Option<Wait>) -> &'static str {
 /// `clients` (MAX-286), for a trigger, a profile or a client (the user gets the popup): each
 /// API client connected, by its connection's number: its name when its `hello` gave one, when
 /// it connected, its jobs running with what each waits for, its last command and when, what
-/// the user let it do always
+/// the user let it do always, whether it is at work, what it narrates (MAX-298)
 pub fn clients(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
     let rows = app.client_rows().into_iter().map(|row| {
         let mut entries = vec![("conn".to_string(), Value::Int(row.conn as i64))];
@@ -158,6 +158,10 @@ pub fn clients(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
             .into_iter()
             .map(|access| Value::text(access_word(access)));
         entries.push(("always".to_string(), Value::List(always.collect())));
+        entries.push(("working".to_string(), Value::Bool(row.working)));
+        if let Some(text) = row.narration {
+            entries.push(("narration".to_string(), Value::Text(text)));
+        }
         Value::Map(entries)
     });
     Ok(Value::List(rows.collect()))

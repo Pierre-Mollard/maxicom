@@ -16,8 +16,24 @@ written with 0.1.6 holds them in `left` and `right` of `[ui.status_bar]`:
 delete the two to get the new default, or write `client_active` in place of
 both.
 
+### Added
+
+- An API program can say it is at work: `work start` keeps the animations
+  going between its calls, `work done [level] [outcome]` ends its work and
+  leaves how it went in its notification box. maxicom ends it when the
+  program disconnects or makes no call for `work_idle` (`[api]`, 10 minutes
+  by default).
+- `narrate <text>` shows what a program is doing in a box at the top of the
+  view, under its name, until `narrate off`. `narration_banner = false` in
+  `[ui]` hides it.
+- MCP tools `work` and `narrate`, for an agent to say it is at work and what
+  it is doing. See
+  [Working on the board](https://pierre-mollard.github.io/maxicom/api.html#working-on-the-board).
+
 ### Changed
 
+- A program's `notify` goes in its own notification box, and stays there
+  when it disconnects.
 - An API program at work shows everything at once: the mode badge's sweep,
   the comets around the history's box and, in line mode, around the
   prompt's box too, whether it acts or reads. The boxes take the `api`

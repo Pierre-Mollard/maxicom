@@ -523,6 +523,21 @@ It sends nothing to the device, so a [trigger](triggers.md) or a
 [named command](keybindings.md#named-commands) can use it to tell you
 something, like a boot that failed.
 
+### API programs
+
+Two commands are for the [API](api.md)'s programs: you or a trigger running
+them get a warning.
+
+| Command | Does |
+| --- | --- |
+| `work start` | Keeps the program shown at work between its calls |
+| `work done [level] [outcome]` | Ends its work, with how it went in the program's notification box: `work done warn "2/3 panics recovered"` |
+| `narrate <text>` | Shows what the program is doing in a box at the top of the view: `narrate "memory test 2/3"` |
+| `narrate off` | Takes the box away |
+
+See [Working on the board](api.md#working-on-the-board) and
+[Narration](api.md#narration).
+
 ### Marks
 
 | Command | Does |

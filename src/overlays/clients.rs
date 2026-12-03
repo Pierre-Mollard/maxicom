@@ -12,7 +12,7 @@ const PAGE: usize = 10;
 
 /// An API client as the popup lists it (MAX-286): its connection, the name its `hello` gave,
 /// when it connected, its jobs running with what each waits for, its last command and when,
-/// what the user let it do always
+/// what the user let it do always, whether it is at work and what it narrates (MAX-298)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientRow {
     pub conn: u64,
@@ -21,6 +21,8 @@ pub struct ClientRow {
     pub jobs: Vec<(JobId, &'static str)>,
     pub last: Option<(String, Timestamp)>,
     pub always: Vec<Access>,
+    pub working: bool,
+    pub narration: Option<String>,
 }
 
 impl ClientRow {

@@ -1797,8 +1797,10 @@ impl App {
         let busy = self.busy().is_some();
         // a flash is redrawn until it's over, the last frame without it
         let flashing = self.terminal_mode.has_pending_flash() || self.mark_flash.is_some();
-        // a client come or gone, starting or ending to act or read (MAX-286)
-        let clients = self.client_signals_turned();
+        // a client's work left too long without a call ended (MAX-298), then a client come or
+        // gone, starting or ending its work (MAX-286)
+        let ended = self.end_idle_work(now);
+        let clients = self.client_signals_turned() || ended;
         // an animation shown, its next step due (MAX-286)
         let animating =
             (self.frame_map.animated).is_some_and(|drawn| drawn != self.animation_step());
@@ -2139,9 +2141,21 @@ impl App {
                 report.notes.extend(self.open_session_browser());
                 UpdateEffect::None
             }
-            // for the user whoever asks: a client's isn't sent back to it as a note (MAX-285)
+            // for the user whoever asks: a client's isn't sent back to it as a note (MAX-285),
+            // it goes in the client's own box (MAX-298)
             AppAction::Notify(level, text) => {
-                self.show_note(Note::new(level, text));
+                match origin {
+                    Origin::Client { conn, .. } => self.client_says(*conn, level, text),
+                    _ => self.show_note(Note::new(level, text)),
+                }
+                UpdateEffect::None
+            }
+            AppAction::Work { start, outcome } => {
+                report.notes.push(self.set_work(origin, start, outcome));
+                UpdateEffect::None
+            }
+            AppAction::Narrate(text) => {
+                report.notes.push(self.set_narration(origin, text));
                 UpdateEffect::None
             }
             AppAction::StartMash(mash) => {

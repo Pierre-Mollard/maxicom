@@ -9943,6 +9943,52 @@ fn active_client_runs_the_comets() {
     }
 }
 
+/// MAX-298 (step 3): a client's narration shows in a banner at the top of the view, centered,
+/// its name on the top border and its text under it, as dim as the border; the comets run on
+/// it, the frame asking for the next one; it opens no popup; three banners at most; with `[ui] narration_banner`
+/// off none shows.
+/// How: a 60x16 line-mode view with borders, client `agent` narrating; four more clients
+/// narrating; the setting off.
+#[test]
+fn narration_banner() {
+    let mut h = Harness::line_mode_with(LineDisplayMode::Pretty, 60, 16, |s| {
+        s.ui.show_borders = true;
+    });
+    let narrate = |h: &mut Harness, conn: u64, text: &str| {
+        let origin = Origin::Client { conn, name: None };
+        let _ = h.app.set_narration(&origin, Some(text.to_string()));
+    };
+    h.app.client_connected(1);
+    h.app.client_named(1, "agent");
+    narrate(&mut h, 1, "memory test 2/3");
+    h.app.notifications.dismiss_all();
+    let rows = h.draw();
+    let column = |row: &str, text: &str| row.find(text).map(|at| row[..at].chars().count());
+    // a box 19 wide from column 20: the text centered in its 17 columns
+    assert_eq!(column(&rows[1], " agent "), Some(21), "{rows:#?}");
+    assert_eq!(column(&rows[2], "memory test 2/3"), Some(22), "{rows:#?}");
+    assert_eq!(column(&rows[3], "└"), Some(20), "{rows:#?}");
+    assert!(h.app.frame_map().popup.is_none());
+    assert!(h.app.frame_map().animated.is_some());
+    // the text as dim as the border's cells no comet is on
+    let buf = h.terminal.backend().buffer().clone();
+    let text_fg = buf[(22, 2)].fg;
+    let border: Vec<_> = (20..39).map(|x| buf[(x, 3)].fg).collect();
+    assert!(border.contains(&text_fg), "{text_fg:?} {border:?}");
+
+    for conn in 2..=5 {
+        h.app.client_connected(conn);
+        narrate(&mut h, conn, &format!("step {conn}"));
+    }
+    h.app.notifications.dismiss_all();
+    let rows = h.draw();
+    assert!(has(&rows, "step 3") && !has(&rows, "step 4"), "{rows:#?}");
+
+    h.app.settings_mut().ui.narration_banner = false;
+    let rows = h.draw();
+    assert!(!has(&rows, "memory test"), "{rows:#?}");
+}
+
 /// MAX-286 (step 5): the clients popup shows the `[api]` levels, then a row per client: its
 /// label, when it connected, idle or its job, its last command; `d` asks under the list and
 /// `y` disconnects it: the effect for the loop, its row gone, a note; empty, it says so.

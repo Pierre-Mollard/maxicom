@@ -388,6 +388,7 @@ Where `download` puts what it receives. See
 | `transfer_row` | `true` | The progress row while a file is sent, see [The progress row](file-transfers.md#the-progress-row) |
 | `notify_copy` | `true` | A notification after each copy, see [Where the copy goes](copy-mode-and-mouse.md#where-the-copy-goes) |
 | `animations` | `true` | The animations showing an [API](api.md) client at work, together: the status bar's [sweep](status-bar.md#sweep), and the history's box (and the line-mode prompt's) in the `api` color, breathing, with a comet on each side swinging from corner to corner in step with the sweep, over its title and scrollbar (borders on); `false` for none |
+| `narration_banner` | `true` | A banner at the top of the view with what an [API](api.md) program says it is doing (`narrate`), under its name; `false` leaves only the status bar showing it at work |
 | `draw_zero_width` | `false` | Send invisible characters (emoji joiners and selectors, soft hyphens) to your terminal, see [Invisible characters](drawn-characters.md#invisible-characters) |
 | `draw_unsure_width` | `false` | Send the characters terminals disagree on the width of to your terminal, not as `▯`, see [Characters of uncertain width](drawn-characters.md#characters-of-uncertain-width) |
 | `hide_borders_below` | `[60, 16]` | See below |
@@ -486,6 +487,7 @@ already connected.
 | `control` | `"on"` | Changing maxicom itself: the view, marks, settings. `off`, `ask` or `on` |
 | `device` | `"off"` | Reaching the device: sending, DTR and RTS, line settings, opening a link, triggers and profiles. `off`, `ask` or `on` |
 | `ask_timeout` | `"30s"` | How long an `ask` waits for your answer before refusing |
+| `work_idle` | `"10m"` | How long a program at work (`work start`) may go without a call before maxicom ends its work, so a crashed agent doesn't stay shown at work |
 
 `off` refuses, `on` allows, and `ask` shows you what the program wants
 to run, for you to allow or refuse ([Popups](popups.md#questions)). A program can't change these levels:

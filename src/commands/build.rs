@@ -635,13 +635,78 @@ pub fn notify(_app: &App, args: &[ArgValue]) -> Result<Action, String> {
     if text.trim().is_empty() {
         return Err("nothing to say".to_string());
     }
-    let level = match *level {
+    Ok(Action::App(AppAction::Notify(
+        notify_level(level),
+        text.clone(),
+    )))
+}
+
+/// A word of `NOTIFY_LEVELS` as its level
+fn notify_level(word: &str) -> ToastLevel {
+    match word {
         "info" => ToastLevel::Info,
         "success" => ToastLevel::Success,
         "warn" => ToastLevel::Warn,
         _ => ToastLevel::Error,
+    }
+}
+
+/// `work start` / `work done [level] [outcome]...` (MAX-298): the client starts its work, or
+/// says it's done with how it ended, at `level` (a first word of `NOTIFY_LEVELS`, `info`
+/// without), on one line as a narration
+pub fn work(_app: &App, args: &[ArgValue]) -> Result<Action, String> {
+    let [ArgValue::Enum(state), words @ ..] = args else {
+        unreachable!("work takes start or done, then words");
     };
-    Ok(Action::App(AppAction::Notify(level, text.clone())))
+    let words = strings(words);
+    let start = *state == "start";
+    let outcome = match words.as_slice() {
+        [] => None,
+        _ if start => return Err("an outcome goes with `work done`".to_string()),
+        [level, text @ ..] if !text.is_empty() && NOTIFY_LEVELS.contains(level) => {
+            Some((notify_level(level), one_line(text)))
+        }
+        text => Some((ToastLevel::Info, one_line(text))),
+    };
+    let outcome = outcome.filter(|(_, text)| !text.is_empty());
+    Ok(Action::App(AppAction::Work { start, outcome }))
+}
+
+/// The words of a command taking every word left
+fn strings(words: &[ArgValue]) -> Vec<&str> {
+    (words.iter())
+        .map(|word| match word {
+            ArgValue::String(word) => word.as_str(),
+            _ => unreachable!("words are strings"),
+        })
+        .collect()
+}
+
+/// `words` on one line, as a narration or an outcome shows (MAX-298): control chars as spaces,
+/// spaces collapsed, `NARRATION_MAX` chars at most
+fn one_line(words: &[&str]) -> String {
+    let text: String = (words.join(" ").chars())
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(NARRATION_MAX)
+        .collect();
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// How many chars a narration shows at most
+pub const NARRATION_MAX: usize = 200;
+
+/// `narrate <text>...` (MAX-298): the client's narration, its words on one line, control
+/// chars as spaces, `NARRATION_MAX` chars at most; `narrate off` ends it
+pub fn narrate(_app: &App, args: &[ArgValue]) -> Result<Action, String> {
+    let words = strings(args);
+    if words == ["off"] {
+        return Ok(Action::App(AppAction::Narrate(None)));
+    }
+    let text = one_line(&words);
+    if text.is_empty() {
+        return Err("nothing to narrate".to_string());
+    }
+    Ok(Action::App(AppAction::Narrate(Some(text))))
 }
 
 /// `search <text>`: the search bar open on it, its matches shown

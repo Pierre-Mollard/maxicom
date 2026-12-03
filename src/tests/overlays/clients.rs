@@ -9,6 +9,8 @@ fn row(conn: u64, name: Option<&str>) -> ClientRow {
         jobs: Vec::new(),
         last: None,
         always: Vec::new(),
+        working: false,
+        narration: None,
     }
 }
 

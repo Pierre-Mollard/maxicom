@@ -186,6 +186,10 @@ pub struct ApiConfig {
     /// How long an `ask` waits for the user's answer, refused after
     #[serde(with = "super::duration")]
     pub ask_timeout: Duration,
+    /// How long a client at work (`work start`) may go without a call before its work is
+    /// ended (MAX-298): a crashed agent doesn't stay shown at work
+    #[serde(with = "super::duration")]
+    pub work_idle: Duration,
 }
 
 impl Default for ApiConfig {
@@ -196,6 +200,7 @@ impl Default for ApiConfig {
             control: Level::On,
             device: Level::Off,
             ask_timeout: Duration::from_secs(30),
+            work_idle: Duration::from_secs(10 * 60),
         }
     }
 }
@@ -1170,6 +1175,9 @@ pub struct UiConfig {
     /// sweep and the comets around the boxes, together; off, none moves and no frame is drawn
     /// for them
     pub animations: bool,
+    /// A banner at the top of the view with what an API client narrates (`narrate`, MAX-298);
+    /// off, only the status bar shows it at work
+    pub narration_banner: bool,
     /// Send the zero-width chars a cell holds (emoji joiners and selectors, soft hyphens) to
     /// the host terminal as received: only right when the host counts them as vt100 does,
     /// else the screen drawn drifts (MAX-270). Copy and search always have them
@@ -1223,6 +1231,7 @@ impl Default for UiConfig {
             transfer_row: true,
             notify_copy: true,
             animations: true,
+            narration_banner: true,
             draw_zero_width: false,
             draw_unsure_width: false,
             hide_borders_below: [60, 16],

@@ -3755,6 +3755,18 @@ fn every_command_shows_what_it_did() {
         ),
         ("notify info hi", "info hi"),
         (
+            "work start",
+            "warn work is for API clients: it shows one at work between its calls",
+        ),
+        (
+            "narrate hi",
+            "warn narrate is for API clients: it shows what one is doing",
+        ),
+        (
+            "narrate hi",
+            "warn narrate is for API clients: it shows what one is doing",
+        ),
+        (
             "comment hi",
             "error comment: nothing received to comment on",
         ),

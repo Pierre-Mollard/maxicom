@@ -287,6 +287,14 @@ impl CommandSpec {
         }
     }
 
+    /// The same command, only reading (`Access::Read`): it changes nothing but what is shown
+    const fn reading(self) -> Self {
+        Self {
+            access: Access::Read,
+            ..self
+        }
+    }
+
     /// The same command, its last argument taking every word left
     const fn repeating(self) -> Self {
         Self {
@@ -1279,6 +1287,29 @@ pub static COMMANDS: &[CommandSpec] = {
             query::commands,
             "List the commands, or show one's arguments and what it needs",
         ),
+        CommandSpec::build(
+            "work",
+            &[
+                arg("state", ArgKind::Enum(&["start", "done"])),
+                ArgSpec {
+                    name: "outcome",
+                    kind: ArgKind::String,
+                    optional: true,
+                },
+            ],
+            build::work,
+            "For an API client: shown at work until `work done`: work done warn \"2/3 passed\"",
+        )
+        .repeating()
+        .reading(),
+        CommandSpec::build(
+            "narrate",
+            &[arg("text", ArgKind::String)],
+            build::narrate,
+            "For an API client: what it is doing, in a banner over the view, until `narrate off`",
+        )
+        .repeating()
+        .reading(),
         CommandSpec::build(
             "notify",
             &[

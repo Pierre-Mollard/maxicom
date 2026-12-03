@@ -8,6 +8,7 @@ use jiff::Timestamp;
 use super::App;
 use crate::{
     commands::{Origin, query::wait_word, report::Note},
+    configs::duration,
     notification::{API_SLOT, ToastLevel},
     overlays::ClientRow,
 };
@@ -16,14 +17,18 @@ use crate::{
 const SHOWN_FOR: Duration = Duration::from_secs(1);
 
 /// A connection of the API server, from its opening to its end: the name its `hello` gave,
-/// when it opened, its last command and when, its last read; whether its coming was said
+/// when it opened, its last command and when, its last read, since when it is at work and what
+/// it narrates (MAX-298); whether its coming was said, what it last said in its box
 #[derive(Debug, Clone)]
 pub struct Client {
     pub name: Option<String>,
     pub since: Timestamp,
     pub last_command: Option<(String, Instant)>,
     pub last_read: Option<Instant>,
+    pub work: Option<Instant>,
+    pub narration: Option<String>,
     announced: bool,
+    said: Option<String>,
 }
 
 impl Client {
@@ -42,6 +47,15 @@ impl Client {
             None => "An API client".to_string(),
         }
     }
+
+    /// When it last called: its last command or read, else when it started its work
+    fn last_call(&self) -> Option<Instant> {
+        let command = self.last_command.as_ref().map(|(_, at)| *at);
+        [command, self.last_read, self.work]
+            .into_iter()
+            .flatten()
+            .max()
+    }
 }
 
 impl App {
@@ -53,7 +67,10 @@ impl App {
             since: Timestamp::now(),
             last_command: None,
             last_read: None,
+            work: None,
+            narration: None,
             announced: false,
+            said: None,
         };
         self.clients.insert(conn, client);
     }
@@ -82,17 +99,131 @@ impl App {
         self.announce_client(conn);
     }
 
-    /// A client is at work (MAX-298): one of its jobs runs (a `wait-for` too), or it ran a
-    /// command or read within `SHOWN_FOR`. Acting and reading show the same, every animation
-    /// together
+    /// A client is at work (MAX-298): one of its jobs runs (a `wait-for` too), it ran a
+    /// command or read within `SHOWN_FOR`, or it started its work. Acting and reading show the
+    /// same, every animation together
     pub fn client_active(&self) -> bool {
         let now = Instant::now();
         let recent = |at: Instant| now.duration_since(at) < SHOWN_FOR;
         (self.jobs.running()).any(|job| matches!(job.origin(), Origin::Client { .. }))
             || (self.clients.values()).any(|client| {
-                (client.last_command.as_ref()).is_some_and(|(_, at)| recent(*at))
+                client.work.is_some()
+                    || (client.last_command.as_ref()).is_some_and(|(_, at)| recent(*at))
                     || client.last_read.is_some_and(recent)
             })
+    }
+
+    /// `work start` / `work done [outcome]` from `origin` (MAX-298): the client shown at work
+    /// until it says it's done, disconnects or goes `[api] work_idle` without a call. The
+    /// outcome given when done stays in its box, how its work ended. Only a client works: the
+    /// user and maxicom's own chains are told so
+    pub fn set_work(
+        &mut self,
+        origin: &Origin,
+        start: bool,
+        outcome: Option<(ToastLevel, String)>,
+    ) -> Note {
+        let Origin::Client { conn, .. } = origin else {
+            return Note::warn("work is for API clients: it shows one at work between its calls");
+        };
+        let Some(client) = self.clients.get_mut(conn) else {
+            return Note::warn("No such API client");
+        };
+        let note = match (start, client.work) {
+            (true, Some(_)) => Note::info("Already at work"),
+            (true, None) => {
+                client.work = Some(Instant::now());
+                Note::info("At work: shown until `work done`")
+            }
+            // its narration goes with it
+            (false, Some(_)) => {
+                client.work = None;
+                client.narration = None;
+                Note::info("Work done")
+            }
+            (false, None) => {
+                client.narration = None;
+                Note::info("Not at work")
+            }
+        };
+        if let Some((level, text)) = outcome {
+            self.client_says(*conn, level, text);
+        }
+        note
+    }
+
+    /// `text` in the box of client `conn` (MAX-298): its `notify`, its outcome; kept there
+    /// when it disconnects while the box still shows it. Shown as maxicom's own when the
+    /// client is gone
+    pub fn client_says(&mut self, conn: u64, level: ToastLevel, text: String) {
+        let Some(client) = self.clients.get_mut(&conn) else {
+            self.show_note(Note::new(level, text));
+            return;
+        };
+        client.said = Some(text.clone());
+        let key = client.key();
+        self.notify_keyed(key, level, text);
+    }
+
+    /// `narrate <text>` / `narrate off` from `origin` (MAX-298): what the client says it is
+    /// doing, in a banner over the view, until it narrates again, ends it, says its work is
+    /// done, disconnects or goes `[api] work_idle` without a call. Only a client narrates
+    pub fn set_narration(&mut self, origin: &Origin, text: Option<String>) -> Note {
+        let Origin::Client { conn, .. } = origin else {
+            return Note::warn("narrate is for API clients: it shows what one is doing");
+        };
+        let Some(client) = self.clients.get_mut(conn) else {
+            return Note::warn("No such API client");
+        };
+        let note = match (&text, &client.narration) {
+            (Some(_), _) => "Narration shown",
+            (None, Some(_)) => "Narration ended",
+            (None, None) => "Not narrating",
+        };
+        client.narration = text;
+        Note::info(note)
+    }
+
+    /// What the clients narrate (MAX-298), by connection: each one's label and text
+    pub fn narrations(&self) -> Vec<(String, &str)> {
+        let mut narrations: Vec<_> = (self.clients.iter())
+            .filter_map(|(&conn, client)| {
+                let text = client.narration.as_deref()?;
+                let label = client
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| format!("client {conn}"));
+                Some((conn, label, text))
+            })
+            .collect();
+        narrations.sort_by_key(|(conn, ..)| *conn);
+        (narrations.into_iter())
+            .map(|(_, label, text)| (label, text))
+            .collect()
+    }
+
+    /// The work and narrations left `[api] work_idle` without a call ended at `now` (MAX-298),
+    /// each said in its client's box. True when one was
+    pub fn end_idle_work(&mut self, now: Instant) -> bool {
+        let idle = self.settings.api.work_idle;
+        let mut released = Vec::new();
+        for client in self.clients.values_mut() {
+            let quiet = client
+                .last_call()
+                .is_some_and(|at| now.duration_since(at) >= idle);
+            if (client.work.is_some() || client.narration.is_some()) && quiet {
+                client.work = None;
+                client.narration = None;
+                released.push((client.key(), client.label()));
+            }
+        }
+        let any = !released.is_empty();
+        let idle = duration::format(idle);
+        for (key, label) in released {
+            let text = format!("{label} made no call for {idle}: its work ended");
+            self.notify_keyed(key, ToastLevel::Warn, text);
+        }
+        any
     }
 
     /// Whether the clients' count or `client_active` changed since the last call, for a frame
@@ -134,6 +265,8 @@ impl App {
                     .filter(|(of, _)| *of == conn)
                     .map(|&(_, access)| access)
                     .collect(),
+                working: client.work.is_some(),
+                narration: client.narration.clone(),
             })
             .collect()
     }
@@ -164,10 +297,11 @@ impl App {
             && client.announced
         {
             let (key, label) = (client.key(), client.label());
-            if !self
-                .notifications
-                .shows(&key, &format!("{label} connected"))
-            {
+            // its box still showing its coming or what it last said there (MAX-298)
+            let shows = |text: &str| self.notifications.shows(&key, text);
+            let showing =
+                shows(&format!("{label} connected")) || client.said.as_deref().is_some_and(shows);
+            if !showing {
                 self.notify_keyed(key, ToastLevel::Info, format!("{label} disconnected"));
             }
         }

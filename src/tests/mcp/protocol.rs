@@ -115,7 +115,9 @@ fn tools_list_and_call() {
             "query",
             "run",
             "send",
-            "reset"
+            "reset",
+            "work",
+            "narrate"
         ]
         .map(|name| json!(name))
     );

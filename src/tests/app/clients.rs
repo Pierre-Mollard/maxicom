@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use crate::commands::ArgValue;
+
 use super::*;
 
 /// The toasts shown, as `[key] text ×count`
@@ -150,6 +152,168 @@ fn active_while_acting_or_reading() {
     assert!(app.client_active());
     app.client_gone(3);
     assert!(!app.client_active());
+}
+
+/// MAX-298 (step 2): `work start` keeps a client active between its calls, past
+/// `SHOWN_FOR`, and shows in its row and value; `work done` ends it, and so does its
+/// disconnect; left `[api] work_idle` without a call (its latest command, read or start),
+/// maxicom ends it and says so in the client's box; only a client works.
+/// How: `work start` from client 1, its start aged; `work done`; again then gone; client `py`
+/// at work with a recent read, then everything older than 10 minutes; the command line.
+#[test]
+fn work_keeps_a_client_active() {
+    let mut app = crate::app::tests::app();
+    app.client_connected(1);
+    run_for(&mut app, 1, "work start");
+    let working = |app: &App, conn| app.clients[&conn].work.is_some();
+    assert!(working(&app, 1));
+    app.clients.get_mut(&1).unwrap().work = Some(ago(5));
+    assert!(app.client_active(), "past SHOWN_FOR");
+    assert!(app.client_rows()[0].working);
+    run_for(&mut app, 1, "work done");
+    assert!(!working(&app, 1));
+    assert!(!app.client_active());
+
+    run_for(&mut app, 1, "work start");
+    app.client_gone(1);
+    assert!(!app.client_active(), "gone with its client");
+
+    app.client_connected(2);
+    app.client_named(2, "py");
+    run_for(&mut app, 2, "work start");
+    app.settings_mut().api.work_idle = Duration::from_secs(600);
+    let client = app.clients.get_mut(&2).unwrap();
+    client.work = Some(ago(700));
+    client.last_read = Some(ago(10));
+    assert!(!app.end_idle_work(Instant::now()), "a read 10 s ago");
+    let client = app.clients.get_mut(&2).unwrap();
+    client.last_read = Some(ago(601));
+    client.last_command = Some(("work start".to_string(), ago(650)));
+    assert!(app.end_idle_work(Instant::now()));
+    assert!(!working(&app, 2));
+    let taken = "API client 'py' made no call for 10m: its work ended";
+    assert!(
+        app.notifications.shows("api:py", taken),
+        "{:?}",
+        boxes(&app)
+    );
+
+    let note = app.set_work(&Origin::CommandLine, true, None);
+    assert_eq!(note.level, ToastLevel::Warn, "{}", note.text);
+}
+
+/// MAX-298 (step 3): a client's narration, its words on one line (control chars as spaces,
+/// 200 chars at most), replaced by its next one, listed by connection with its name or number;
+/// in its row and value; ended by `narrate off`, by `work done`, by its disconnect, and with its
+/// work after `[api] work_idle` without a call; only a client narrates.
+/// How: client 1 unnamed and `py` narrating; a new text, a long one with a newline; off; again
+/// then work done; again then gone; again then aged; the command line.
+#[test]
+fn narration_comes_and_goes() {
+    let mut app = crate::app::tests::app();
+    app.client_connected(1);
+    app.client_connected(2);
+    app.client_named(2, "py");
+    run_for(&mut app, 2, "narrate memory test 1/3");
+    run_for(&mut app, 1, "narrate \"flashing\"");
+    let texts = |app: &App| -> Vec<(String, String)> {
+        (app.narrations().into_iter())
+            .map(|(label, text)| (label, text.to_string()))
+            .collect()
+    };
+    let pair = |label: &str, text: &str| (label.to_string(), text.to_string());
+    assert_eq!(
+        texts(&app),
+        [pair("client 1", "flashing"), pair("py", "memory test 1/3")]
+    );
+    run_for(&mut app, 2, "narrate 'memory test 2/3'");
+    assert_eq!(texts(&app)[1], pair("py", "memory test 2/3"));
+    let row = |app: &App| {
+        app.client_rows()
+            .into_iter()
+            .find(|row| row.conn == 2)
+            .unwrap()
+    };
+    assert_eq!(row(&app).narration.as_deref(), Some("memory test 2/3"));
+
+    let long = format!("narrate \"one\\ntwo {}\"", "x".repeat(300));
+    run_for(&mut app, 2, &long);
+    let text = texts(&app)[1].1.clone();
+    assert!(text.starts_with("one two xx"), "{text}");
+    assert_eq!(text.chars().count(), crate::commands::build::NARRATION_MAX);
+
+    run_for(&mut app, 2, "narrate off");
+    assert_eq!(texts(&app), [pair("client 1", "flashing")]);
+    run_for(&mut app, 2, "narrate again; work done");
+    assert_eq!(texts(&app).len(), 1, "gone with the work done");
+    app.client_gone(1);
+    assert!(texts(&app).is_empty());
+
+    run_for(&mut app, 2, "narrate waiting");
+    app.settings_mut().api.work_idle = Duration::from_secs(600);
+    let client = app.clients.get_mut(&2).unwrap();
+    client.last_command = Some(("narrate waiting".to_string(), ago(601)));
+    assert!(app.end_idle_work(Instant::now()));
+    assert!(texts(&app).is_empty(), "ended after work_idle");
+
+    let note = app.set_narration(&Origin::CommandLine, Some("hi".to_string()));
+    assert_eq!(note.level, ToastLevel::Warn, "{}", note.text);
+}
+
+/// MAX-298 (step 4): `work done` with an outcome leaves it in the client's box at its level (a
+/// first word of the levels, `info` without), in the history too; without one, nothing; `work
+/// start` takes none. A client's `notify` goes in its box as well. Disconnecting while its box
+/// still shows what it said leaves it there, no "disconnected" over it.
+/// How: client `py` at work, done with `warn` and words; again with only words; again with
+/// nothing; `work start` with words; its `notify`; then gone.
+#[test]
+fn work_done_says_how_it_ended() {
+    let mut app = crate::app::tests::app();
+    app.client_connected(1);
+    app.client_named(1, "py");
+    let shown = |app: &App| -> Vec<(String, ToastLevel)> {
+        (app.notifications.active_toasts().iter())
+            .filter(|toast| toast.key.as_deref() == Some("api:py"))
+            .map(|toast| (toast.message.clone(), toast.level))
+            .collect()
+    };
+    let last = |app: &App| app.notifications.history().last().unwrap().message.clone();
+
+    run_for(
+        &mut app,
+        1,
+        "work start; work done warn 2/3 panics recovered",
+    );
+    assert_eq!(
+        shown(&app),
+        [("2/3 panics recovered".to_string(), ToastLevel::Warn)]
+    );
+    assert_eq!(last(&app), "2/3 panics recovered");
+    run_for(&mut app, 1, "work start; work done \"3/3 passed\"");
+    assert_eq!(shown(&app), [("3/3 passed".to_string(), ToastLevel::Info)]);
+    let before = app.notifications.history().len();
+    run_for(&mut app, 1, "work start; work done");
+    assert_eq!(
+        app.notifications.history().len(),
+        before,
+        "no outcome, no notice"
+    );
+
+    let words = [ArgValue::Enum("start"), ArgValue::String("now".to_string())];
+    let built = crate::commands::build::work(&app, &words);
+    assert!(built.is_err(), "an outcome only with work done");
+
+    run_for(&mut app, 1, "notify error \"power-cycle the board\"");
+    assert_eq!(
+        shown(&app),
+        [("power-cycle the board".to_string(), ToastLevel::Error)]
+    );
+    app.client_gone(1);
+    assert_eq!(
+        shown(&app),
+        [("power-cycle the board".to_string(), ToastLevel::Error)],
+        "not covered by its disconnection"
+    );
 }
 
 /// MAX-286 (step 4a): the tick asks for a frame for an animation only after a frame that drew

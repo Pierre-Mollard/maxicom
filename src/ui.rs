@@ -6,6 +6,7 @@ pub mod common;
 pub mod data_display;
 pub mod layout;
 pub mod lines;
+pub mod narration;
 pub mod plot;
 pub mod popups;
 pub mod raw_side;
@@ -270,6 +271,9 @@ pub fn render(
             app.drew_animation();
         }
     }
+
+    // what the clients narrate, over the view, under the popups (MAX-298)
+    narration::render_narrations(app, frame, layout.monitor_outer, theme);
 
     render_active_overlay(app, frame, theme, layout.status_bar_area);
 

@@ -14,7 +14,10 @@ use super::{
 };
 use crate::{
     api::{client::Found, rpc},
-    commands::query::utc,
+    commands::{
+        build::{NARRATION_MAX, NOTIFY_LEVELS},
+        query::utc,
+    },
 };
 
 /// How long a tool waits for a maxicom that never waits (a query): one busy longer is said
@@ -92,6 +95,16 @@ const TOOLS: &[Tool] = &[
         name: "reset",
         definition: reset_tool,
         run: reset,
+    },
+    Tool {
+        name: "work",
+        definition: work_tool,
+        run: work,
+    },
+    Tool {
+        name: "narrate",
+        definition: narrate_tool,
+        run: narrate,
     },
 ];
 
@@ -778,6 +791,136 @@ fn reset(call: &Call) -> Json {
     };
     let since = (since, Some(reset_at));
     wait(call, maxicom, &patterns, timeout_ms(call), since)
+}
+
+fn work_tool() -> Json {
+    json!({
+        "name": "work",
+        "title": "Work on the board",
+        "description": "Tells the user you are at work in maxicom: with `working` true its \
+            animations keep showing you between your calls, until you call it again with \
+            `working` false. Start before a run of steps on the board (a test, a flash and \
+            boot), say you're done after, with `outcome`: how it ended in one line (\"3/3 \
+            passed\"), which stays in your notification box for the user, at `level` (warn \
+            or error for a failure). Being done ends your narration too. It changes nothing \
+            else. maxicom ends your work if you disconnect or make no call for a while \
+            ([api] work_idle, 10 minutes by default).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "working": {
+                    "type": "boolean",
+                    "description": "true when you start, false when you're done",
+                },
+                "outcome": {
+                    "type": "string",
+                    "maxLength": NARRATION_MAX,
+                    "description": "With working false: how your work ended, one line",
+                },
+                "level": {
+                    "type": "string",
+                    "enum": ["info", "success", "warn", "error"],
+                    "description": "The outcome's level, info by default",
+                },
+                "instance": instance_property(),
+            },
+            "required": ["working"],
+            "additionalProperties": false,
+        },
+        "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+        },
+    })
+}
+
+fn work(call: &Call) -> Json {
+    let Some(working) = call.argument("working").and_then(Json::as_bool) else {
+        return tool_error("work needs \"working\": true when you start, false when you're done");
+    };
+    let found = match call.maxicom() {
+        Ok(found) => found,
+        Err(why) => return tool_error(&why),
+    };
+    let outcome = call
+        .argument("outcome")
+        .and_then(Json::as_str)
+        .map(str::trim);
+    let level = call
+        .argument("level")
+        .and_then(Json::as_str)
+        .unwrap_or("info");
+    if !NOTIFY_LEVELS.contains(&level) {
+        return tool_error(&format!("no level '{level}': info, success, warn or error"));
+    }
+    if working && outcome.is_some_and(|outcome| !outcome.is_empty()) {
+        return tool_error("an outcome goes with working false, when you're done");
+    }
+    // the level always written: an outcome's first word is never taken for one
+    let line = match (working, outcome) {
+        (true, _) => "work start".to_string(),
+        (false, Some(outcome)) if !outcome.is_empty() => {
+            format!("work done {level} {}", quoted(outcome))
+        }
+        (false, _) => "work done".to_string(),
+    };
+    match found.connection.run(&line, call.cancel) {
+        Ok(Ok(result)) => text_result(ran_text(&result, "Done."), json!({ "working": working })),
+        Ok(Err(error)) => tool_error(&error.message),
+        Err(lost) => tool_error(&lost_reason(lost)),
+    }
+}
+
+fn narrate_tool() -> Json {
+    json!({
+        "name": "narrate",
+        "title": "Narrate",
+        "description": "Shows the user what you are doing, in a banner at the top of \
+            maxicom's view, under your client's name: one short line (\"memory test 2/3\", \
+            \"waiting for the boot\"), replaced by your next one. Narrate the steps that \
+            matter, not each call. An empty text ends it, as being done with your work does. It \
+            changes nothing else.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {
+                    "type": "string",
+                    "maxLength": NARRATION_MAX,
+                    "description": "What you are doing, one line; empty to end the narration",
+                },
+                "instance": instance_property(),
+            },
+            "required": ["text"],
+            "additionalProperties": false,
+        },
+        "annotations": {
+            "readOnlyHint": false,
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+        },
+    })
+}
+
+fn narrate(call: &Call) -> Json {
+    let Some(text) = call.argument("text").and_then(Json::as_str) else {
+        return tool_error("narrate needs a \"text\": what you are doing, empty to end it");
+    };
+    let found = match call.maxicom() {
+        Ok(found) => found,
+        Err(why) => return tool_error(&why),
+    };
+    let line = match text.trim() {
+        "" => "narrate off".to_string(),
+        text => format!("narrate {}", quoted(text)),
+    };
+    match found.connection.run(&line, call.cancel) {
+        Ok(Ok(result)) => text_result(ran_text(&result, "Done."), json!({ "text": text })),
+        Ok(Err(error)) => tool_error(&error.message),
+        Err(lost) => tool_error(&lost_reason(lost)),
+    }
 }
 
 /// `text` in double quotes for a command line, matched as it is: its `\` and `"` escaped

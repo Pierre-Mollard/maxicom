@@ -805,11 +805,12 @@ fn commands_that_ask_the_user() {
 }
 
 /// MAX-287 (step 2): what each command reaches, for the API's levels. The queries and popups
-/// only read; every other command changes maxicom's state (`control`) unless it is in this
-/// list: what it does reaches the device or the link, or sends on its own later (triggers
-/// armed, a profile's hooks). A new command is `control` until it goes in this list: one that
-/// writes to the link, sets a line, opens or replaces the link goes here. `set answer-queries`
-/// reaches the device too (maxicom writes its answers), the other settings of `set` don't.
+/// only read, and `work` and `narrate` (MAX-298), which change only what is shown; every other
+/// command changes maxicom's state (`control`) unless it is in this list: what it does
+/// reaches the device or the link, or sends on its own later (triggers armed, a profile's
+/// hooks). A new command is `control` until it goes in this list: one that writes to the
+/// link, sets a line, opens or replaces the link goes here. `set answer-queries` reaches the
+/// device too (maxicom writes its answers), the other settings of `set` don't.
 #[test]
 fn commands_that_reach_the_device() {
     let reaching = |access: Access| -> Vec<&str> {
@@ -849,8 +850,10 @@ fn commands_that_reach_the_device() {
             "upload",
         ]
     );
+    // the queries and popups read; `work` and `narrate` too (MAX-298): only what is shown
     for spec in COMMANDS {
-        let reads = matches!(spec.target, Target::Query(_) | Target::Popup { .. });
+        let reads = matches!(spec.target, Target::Query(_) | Target::Popup { .. })
+            || matches!(spec.name, "work" | "narrate");
         assert_eq!(spec.access == Access::Read, reads, "{}", spec.name);
     }
     let access = |line: &str| parse(line).unwrap()[0].access();

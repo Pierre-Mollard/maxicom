@@ -64,8 +64,9 @@ fn access_reads_as_a_line() {
 }
 
 /// MAX-296: every tool but `list_instances` takes `instance`; the ones that only read say
-/// so, `run`, `send` and `reset` say they can change things; none names a target (MAX-301);
-/// an unknown name is no tool.
+/// so, `run`, `send` and `reset` say they can change things, `work` and `narrate` (MAX-298)
+/// that they aren't read-only but harmless; none names a target (MAX-301); an unknown name is
+/// no tool.
 #[test]
 fn definitions() {
     for tool in super::definitions() {
@@ -82,7 +83,8 @@ fn definitions() {
             assert!(!text.contains(target), "{name} names {target}");
         }
         let writes = matches!(name, "run" | "send" | "reset");
-        assert_eq!(tool["annotations"]["readOnlyHint"], !writes, "{name}");
+        let reads = !writes && !matches!(name, "work" | "narrate");
+        assert_eq!(tool["annotations"]["readOnlyHint"], reads, "{name}");
         assert_eq!(
             tool["annotations"]["destructiveHint"] == true,
             writes,

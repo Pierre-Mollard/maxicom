@@ -401,7 +401,9 @@ up is in the theme's [`api`](theme.md#palette) color, purple by default.
 | --- | --- |
 | A notification with a purple border, `API client 'py' connected` | A program asks its first request |
 | `API 2` at the right end of the [status bar](status-bar.md) | Programs are connected, bold while one acts or reads |
-| The mode badge sweeping, comets running around the history's box and the prompt's | A program is at work: its command runs, or it ran one or read in the last second |
+| The mode badge sweeping, comets running around the history's box and the prompt's | A program is at work: its command runs, it ran one or read in the last second, or it said it started its work |
+| A purple box at the top of the view, the program's name on its border | The program narrates what it is doing |
+| A notification in the program's box | It notified you, or said its work is done and how it ended |
 | A purple mark letter | A program set the mark |
 
 ### Connecting and leaving
@@ -410,8 +412,10 @@ A program shows up with its first request, under the name its `hello` gave,
 so a program that only checks maxicom is running shows nothing. Each name
 has its notification box: a script making fifty `maxicom cli` calls in a
 row gives one `API client 'maxicom-cli' connected ×50`, not a hundred boxes.
-A program leaving while its box still shows adds nothing; one leaving later,
-an agent's session for example, says `disconnected` in its box. Both go to
+A program leaving while its box still shows adds nothing, whether the box
+says it connected or shows something the program told you; one leaving
+later, an agent's session for example, says `disconnected` in its box. A
+`notify` from a program goes in its box too. Both go to
 the [notification history](notifications.md#reading-them-again).
 
 ### At work
@@ -433,6 +437,57 @@ it too. The boxes need the borders on.
 The animations draw the screen 25 times a second while they show, and not
 at all otherwise. `animations = false` in [`[ui]`](settings.md#ui) turns
 them off; the `API 2` block and the colors stay.
+
+### Working on the board
+
+An agent works in bursts: a call, some seconds of thinking, the next call.
+Between two calls the animations would stop, and you couldn't tell an agent
+halfway through a test from one that is done. So a program can say it is
+at work for as long as it is:
+
+| Command | Does |
+| --- | --- |
+| `work start` | Keeps the animations going between the program's calls |
+| `work done` | Ends its work: the animations stop with its last call |
+| `work done [level] <outcome>` | Ends it and says how it went, in the program's notification box: `work done warn "2/3 panics recovered"` |
+
+The outcome's level is `info` when the first word isn't one of `info`,
+`success`, `warn` or `error`. It stays in the program's box after it
+leaves, and in the [notification history](notifications.md#reading-them-again).
+
+maxicom ends a program's work on its own when the program disconnects, or
+when it makes no call for `work_idle` in [`[api]`](settings.md#api), ten
+minutes by default, so a crashed agent doesn't stay shown at work. Its box
+says so. The clients popup shows `at work` on the program's row, and
+`query clients` gives `working` for each one.
+
+A program at work changes nothing else: you can type, send and run commands
+as usual. To stop an agent, stop it where it runs (Esc in Claude Code), or
+drop it with `d` in the clients popup.
+
+### Narration
+
+A program can also tell you what it is doing, in a few words:
+
+| Command | Does |
+| --- | --- |
+| `narrate <text>` | Shows the text in a box at the top of the view, the program's name on its border; a new `narrate` replaces it |
+| `narrate off` | Takes the box away |
+
+The box is centered over the history, or the terminal in terminal mode, in
+the `api` color with the comets running on its border, its text as dim as
+the border under them. It takes no key and no click: the view under it
+works as usual. Each program narrating has its box, three at most, one
+under the other. The text is one line, 200 characters at most.
+
+The box also goes when the program says its work is done, disconnects, or
+makes no call for `work_idle`. `narration_banner = false` in
+[`[ui]`](settings.md#ui) hides it; the status bar still shows the program at
+work. The clients popup shows the text on the program's row, and
+`query clients` gives it as `narration`.
+
+`work` and `narrate` only need the `read` level: they change nothing but
+what you see, and you or a trigger running them get a warning.
 
 ### Their marks
 
@@ -468,7 +523,7 @@ command belongs to one of three kinds:
 
 | Level | Covers | Default |
 | --- | --- | --- |
-| `read` | `query`, `subscribe` and `unsubscribe`: reading the state | `on` |
+| `read` | `query`, `subscribe` and `unsubscribe`: reading the state; `work` and `narrate`, which only change what you see | `on` |
 | `control` | Commands that change maxicom itself: the view, marks, settings, recording | `on` |
 | `device` | Commands that reach the device or the link: sending, DTR and RTS, line settings, opening a link, replays, file transfers, triggers and profiles | `off` |
 

@@ -171,11 +171,17 @@ fn levels(app: &App) -> String {
     )
 }
 
-/// A row's name, and the rest: `since 10:42:17 · job 3 waits for text · mark a at
+/// A row's name, and the rest: `since 10:42:17 · at work · job 3 waits for text · mark a at
 /// 10:43:02 · always device`
 fn row_text(row: &ClientRow) -> (String, String) {
     let time = |at| clock::format(at, "%H:%M:%S");
     let mut parts = vec![format!("since {}", time(row.since))];
+    if row.working {
+        parts.push("at work".to_string());
+    }
+    if let Some(text) = &row.narration {
+        parts.push(format!("\u{201c}{text}\u{201d}"));
+    }
     parts.push(match row.jobs.as_slice() {
         [] => "idle".to_string(),
         [(id, wait)] => format!("job {id} waits for {wait}"),
