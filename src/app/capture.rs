@@ -11,7 +11,10 @@ use jiff::Timestamp;
 
 use super::App;
 use crate::{
-    app::{LineMode, types::LogEntry},
+    app::{
+        LineMode,
+        types::{FlashOrigin, LogEntry},
+    },
     capture::{
         CaptureDevice, CaptureFormat, CaptureSource, CommentsSave, PruneReport, RESTORE_RAW_TAIL,
         RecordingWriter, Session, Stream, TerminalSize, TimedChunk, clean_session_name,
@@ -643,10 +646,17 @@ impl App {
                 || tail_is_cut(sessions, &load.terminal_tail),
             terminal_rows: rows,
         };
-        // the end of the group in view, not the empty screen under the last separator
-        let (screen_rows, _) = self.terminal_mode.get_vt100_size();
-        self.terminal_mode
-            .scroll_up(usize::from(screen_rows.saturating_sub(1)));
+        self.terminal_mode.show_restored_end();
+        // a hit replay's last line, the hit's, flashes above its separator (MAX-221)
+        if load.ends_on_hit() {
+            let line = match self.settings.mode {
+                Mode::Terminal => self.terminal_mode.line_above_separator(),
+                Mode::Line => self.line_mode.history().len().checked_sub(2),
+            };
+            if let Some(line) = line {
+                self.flash_line(line, FlashOrigin::Hit);
+            }
+        }
 
         let (message, warn) = fit.message();
         self.emit(Event::GroupLoaded { message, warn });
@@ -897,6 +907,11 @@ impl GroupLoad {
 
     pub fn sessions(&self) -> usize {
         self.sessions.len()
+    }
+
+    /// A hit replay's load, its last line the hit's (MAX-221)
+    fn ends_on_hit(&self) -> bool {
+        self.last_separator.is_some()
     }
 
     /// The mode being loaded, the session of its part being read (from 1) and how many that

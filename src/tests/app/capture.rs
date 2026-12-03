@@ -1334,3 +1334,44 @@ fn notices_go_to_the_session_file() {
     assert_eq!(none.notifications.history().len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// MAX-221: a loaded group ends with its last separator the view's last row, however the
+/// window's size differs from the size the session was recorded at: the auto size mode
+/// resizes the grid to the window after the load, so the end is put in view after it.
+/// How: 60 lines recorded on a 42-row grid, loaded in a 28-row window, a 50-row one and a
+/// 42-row one, a frame's viewport update after the load.
+#[test]
+fn group_load_ends_in_view_at_any_window_size() {
+    let dir = crate::capture::tests::temp_dir("group_load_view");
+    let raw: String = (0..60).map(|i| format!("line {i}\r\n")).collect();
+    let mut session = crate::capture::tests::write_test_session(
+        &dir,
+        "/dev/a",
+        &CaptureFormat::default(),
+        raw.as_bytes(),
+        b"",
+    );
+    let recorded = TerminalSize { rows: 42, cols: 80 };
+    session.meta.as_mut().unwrap().terminal = Some(recorded);
+
+    for window in [28, 50, 42] {
+        let mut app = app();
+        app.settings.mode = Mode::Terminal;
+        let viewport = crate::app::ViewportSize::new(80, window);
+        app.update_viewport(viewport);
+        app.load_group(std::slice::from_ref(&session), 1000);
+        app.update_viewport(viewport);
+
+        let lines = app.terminal_mode.all_text_lines();
+        let separator = (lines.iter())
+            .rposition(|line| line.starts_with("── end of session"))
+            .unwrap();
+        assert_eq!(lines[separator - 1], "line 59", "{window} rows");
+        let (_, bottom) = app.terminal_mode.visible_lines();
+        assert_eq!(
+            bottom, separator,
+            "{window} rows: the separator last in view"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

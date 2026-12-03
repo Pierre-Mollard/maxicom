@@ -15,8 +15,8 @@ use crate::{
     configs::{KeyBindingAction, Mode},
     inputs::{
         Action, AppAction, ClickHoldAction, CopyModeAction, DialogAction, HistoryAction,
-        LineInputAction, ScrollbarAction, SearchModeAction, SideHandleAction, SideViewAction,
-        TerminalAction,
+        LineInputAction, ScrollbarAction, ScrollbarId, SearchModeAction, SideHandleAction,
+        SideViewAction, TerminalAction,
     },
     overlays::{ActionMenu, Overlay, PopupTarget},
 };
@@ -224,7 +224,28 @@ fn handle_left_button(event: MouseEvent, app: &App) -> Action {
         }
     }
 
+    // a scrollbar, from a press on it to the release: the history's (MAX-142), in copy mode
+    // too, the cursor staying (MAX-143); a popup list's (MAX-221)
+    let scrollbar = |action| Action::App(AppAction::Scrollbar(action));
+    if app.is_scrollbar_held() {
+        match event.kind {
+            MouseEventKind::Drag(_) => {
+                let bar = app.scrollbar_held().and_then(|id| map.scrollbar_of(id));
+                return bar.map_or(Action::Ignore, |bar| {
+                    scrollbar(ScrollbarAction::Drag(i32::from(y) - i32::from(bar.area.y)))
+                });
+            }
+            MouseEventKind::Up(_) => return scrollbar(ScrollbarAction::Release),
+            _ => {}
+        }
+    }
+
     match app.input_context() {
+        InputContext::Overlay
+            if is_press && let Some((ScrollbarId::Popup, row)) = map.scrollbar_at(x, y) =>
+        {
+            return scrollbar(ScrollbarAction::Press(ScrollbarId::Popup, row));
+        }
         InputContext::Overlay if is_press => {
             let outside = map
                 .popup
@@ -261,21 +282,6 @@ fn handle_left_button(event: MouseEvent, app: &App) -> Action {
         _ => {}
     }
 
-    // the history's scrollbar, from a press on it to the release (MAX-142); in copy mode too,
-    // the cursor stays (MAX-143)
-    let scrollbar = |action| Action::App(AppAction::Scrollbar(action));
-    if app.is_scrollbar_held() {
-        match event.kind {
-            MouseEventKind::Drag(_) => {
-                let bar = app.scrollbar_held().and_then(|id| map.scrollbar_of(id));
-                return bar.map_or(Action::Ignore, |bar| {
-                    scrollbar(ScrollbarAction::Drag(i32::from(y) - i32::from(bar.area.y)))
-                });
-            }
-            MouseEventKind::Up(_) => return scrollbar(ScrollbarAction::Release),
-            _ => {}
-        }
-    }
     if is_press && let Some((id, row)) = map.scrollbar_at(x, y) {
         return scrollbar(ScrollbarAction::Press(id, row));
     }

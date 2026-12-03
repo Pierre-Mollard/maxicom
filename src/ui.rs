@@ -301,6 +301,7 @@ pub fn render(
                     }
                     (area, *theme.ui.hover)
                 })
+                .or_else(|| Some((map.popup_scrollbar?.part_at(x, y)?, *theme.ui.hover)))
         } else {
             map.click_target_at(x, y)
                 .and_then(|target| Some((target.area, target.hover?)))
@@ -419,7 +420,13 @@ fn render_active_overlay(
         }
         None => return,
     };
+    // a list's scrollbar the mouse holds, not a part it picks (MAX-221)
     let map = app.frame_map_mut();
+    map.popup_scrollbar = targets.iter().find_map(|(_, target)| match target {
+        PopupTarget::Scrollbar(bar) => Some(*bar),
+        _ => None,
+    });
+    targets.retain(|(_, target)| !matches!(target, PopupTarget::Scrollbar(_)));
     map.popup = Some(area);
     map.popup_targets = targets;
     map.command_line = command_line_prompt;

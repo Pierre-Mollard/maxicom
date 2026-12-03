@@ -5724,8 +5724,8 @@ fn session_browser_buttons_fit_80_columns() {
 /// MAX-221: the browser's search, from its button: its field at the bottom naming what it
 /// searches, then its hits instead of the sessions: what it found on the first line, a row per
 /// hit with its device and line, the text found in the search match's colors.
-/// How: two sessions holding `boot`, a click on Search, `BOOT` pasted, Tab for every session
-/// (the browser opens on its own running session), Enter, the loop turned until the hits came.
+/// How: two sessions holding `boot`, a click on Search (every session: the browser opens on its
+/// own running session), `BOOT` pasted, Enter, the loop turned until the hits came.
 #[test]
 fn session_browser_search_shows_its_hits() {
     let dir = std::env::temp_dir().join(format!(
@@ -5743,11 +5743,6 @@ fn session_browser_search_shows_its_hits() {
     click(&mut h, cell_of(&rows, "Search"));
     h.app
         .update(Action::Overlay(DialogAction::Paste("BOOT".into())));
-    let tab = crossterm::event::KeyEvent::new(
-        crossterm::event::KeyCode::Tab,
-        crossterm::event::KeyModifiers::NONE,
-    );
-    h.app.update(Action::Overlay(DialogAction::HandleKey(tab)));
     let rows = h.draw();
     assert!(
         has(&rows, "Search every session, oldest first: BOOT"),
@@ -5765,6 +5760,103 @@ fn session_browser_search_shows_its_hits() {
     assert!(rows[usize::from(y)].contains("b  "), "{rows:#?}");
     let found = (x + 5, y);
     assert_eq!(bg_at(&h, found), Some(ratatui::style::Color::Yellow));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MAX-221: the session browser's scrollbars take the mouse, the sessions' and a search's
+/// hits': `▼` scrolls a row, the thumb dragged to the bottom shows the last rows, `▲` scrolls
+/// back up a row. The list keeps its selection in view: it comes along.
+/// How: 15 sessions holding `boot` 3 times each, 120x20; the sessions' bar, then the hits'
+/// (45) once every session is searched.
+#[test]
+fn session_browser_scrollbars_take_the_mouse() {
+    let dir = std::env::temp_dir().join(format!(
+        "maxicom_test_{}_browser_bar_mouse",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let text = crate::capture::CaptureFormat::default();
+    let raw = b"boot 1\r\nboot 2\r\nboot 3\r\n";
+    for i in 0..15 {
+        let port = format!("/dev/p{i:02}");
+        crate::capture::tests::write_test_session(&dir, &port, &text, raw, b"");
+    }
+    let mut h = Harness::line_mode(LineDisplayMode::Pretty, 120, 20);
+    h.app.start_session(Some(dir.clone()));
+    open_session_list(&mut h);
+    let browser = |h: &Harness| match h.app.overlay() {
+        Some(Overlay::Sessions(browser)) => browser.clone(),
+        _ => panic!("no browser"),
+    };
+    let hits = |h: &Harness| match browser(h).search {
+        Some(crate::overlays::sessions::BrowserSearch::Hits(hits)) => Some(hits.selected),
+        _ => None,
+    };
+    let press = |h: &mut Harness, at| mouse_do(h, MouseEventKind::Down(MouseButton::Left), at);
+    let drag = |h: &mut Harness, at| mouse_do(h, MouseEventKind::Drag(MouseButton::Left), at);
+    let release = |h: &mut Harness, at| mouse_do(h, MouseEventKind::Up(MouseButton::Left), at);
+
+    // the sessions: the selection on the list's last row once it scrolls
+    h.app.update(Action::Overlay(DialogAction::Home));
+    h.draw();
+    let bar = h
+        .app
+        .frame_map()
+        .popup_scrollbar
+        .expect("the sessions' scrollbar");
+    let (x, top, bottom) = (bar.area.x, bar.area.y, bar.area.bottom() - 1);
+    let view = bar.view;
+    click(&mut h, (x, bottom));
+    h.draw();
+    assert_eq!(h.app.frame_map().popup_scrollbar.unwrap().position, 1);
+    assert_eq!(browser(&h).selected, view);
+    let (first, _) = h.app.frame_map().popup_scrollbar.unwrap().thumb();
+    press(&mut h, (x, top + 1 + first as u16));
+    drag(&mut h, (x + 3, bottom + 4));
+    release(&mut h, (x + 3, bottom + 4));
+    assert!(!h.app.is_scrollbar_held());
+    h.draw();
+    let last = browser(&h).rows().len() - 1;
+    assert_eq!(browser(&h).selected, last);
+    click(&mut h, (x, top));
+    h.draw();
+    assert_eq!(browser(&h).selected, last - 1);
+
+    // the hits of every session
+    let rows = h.draw();
+    click(&mut h, cell_of(&rows, "Search"));
+    h.app
+        .update(Action::Overlay(DialogAction::Paste("boot".into())));
+    let tab = crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Tab,
+        crossterm::event::KeyModifiers::NONE,
+    );
+    h.app.update(Action::Overlay(DialogAction::HandleKey(tab)));
+    h.app.update(Action::Overlay(DialogAction::Confirm));
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while hits(&h).is_none() && std::time::Instant::now() < until {
+        h.app.tick();
+        h.draw();
+    }
+    let rows = h.draw();
+    assert!(has(&rows, "45 hits for 'boot'"), "{rows:#?}");
+    assert_eq!(hits(&h), Some(0));
+    let bar = h
+        .app
+        .frame_map()
+        .popup_scrollbar
+        .expect("the hits' scrollbar");
+    let (x, top, bottom) = (bar.area.x, bar.area.y, bar.area.bottom() - 1);
+    let view = bar.view;
+    click(&mut h, (x, bottom));
+    h.draw();
+    assert_eq!(hits(&h), Some(view));
+    click(&mut h, (x, bottom - 1));
+    h.draw();
+    assert_eq!(hits(&h), Some(44), "the track's bottom: the last hits");
+    click(&mut h, (x, top));
+    h.draw();
+    assert_eq!(hits(&h), Some(43));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -13669,8 +13761,9 @@ fn terminal_overlays_under_comment_rows() {
         "under the comment: {rows:#?}"
     );
     assert!(rows[y as usize].starts_with('a'), "{}", rows[y as usize]);
-    let owner = h.app.terminal_mode.marks().owner('a');
-    let flash = crate::ui::common::flash_style(owner, &h.theme).bg;
+    let marks = h.app.terminal_mode.marks();
+    let origin = crate::app::types::FlashOrigin::Mark('a');
+    let flash = crate::ui::common::flash_style(origin, marks, &h.theme).bg;
     assert_eq!(h.terminal.backend().buffer()[(20, y)].style().bg, flash);
 }
 

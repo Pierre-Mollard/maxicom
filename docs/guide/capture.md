@@ -335,7 +335,9 @@ another maxicom is named from that maxicom, which keeps its `.meta` up to date.
 once. `/` searches the sessions of the selected row: a session, a day, a week,
 a month or a device. `?` does the same, the newest session first, each from
 its end. Tab in the field switches to every session in the folder and back.
-The Search button under the folder line opens the field too.
+On a running session, the one the browser opens on, the field starts on every
+session, as its hits couldn't be replayed. The Search button under the folder
+line opens the field too.
 
 The search reads the `.raw` of each session, as it was received, and finds
 the lines that hold the text you typed, case ignored. Escape sequences are
@@ -472,8 +474,10 @@ E (1532) power: Brownout detector was triggered
 ```
 
 Like a group, it opens already loaded, in terminal mode. However long the
-session, the line found is always kept, as it's the last thing loaded. Scroll
-up for what came before it.
+session, the line found is always kept, as it's the last thing loaded. It
+flashes for a moment, as a mark's line does after a jump (`flash` in
+[`[ui.marks]`](settings.md#uimarks) turns both off). Scroll up for what came
+before it.
 
 From the command line, `replay-at <session> <offset>` does the same with a
 hit's `session` and `offset`, as a search's answer gives them.

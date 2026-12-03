@@ -401,6 +401,12 @@ pub struct TerminalMode {
     /// The restore separator's world row, until the grid first takes the view's size: a
     /// taller grid pulls rows back from the scrollback and would move it down (MAX-176)
     restored_separator: Option<usize>,
+    /// A group load's end to put in view again once the grid takes the view's size: it was
+    /// loaded at the recorded size, which the rows scrolled counted (MAX-221)
+    end_in_view: bool,
+    /// The world row of the last restore separator's first row, kept (MAX-221): the line above
+    /// it is a hit replay's hit
+    last_separator: Option<usize>,
     /// The last byte from the device was a CR, for add CR / add LF across chunks (MAX-181)
     rx_after_cr: bool,
     /// Restored bytes being fed, and the start of an erase of the scrollback they ended on:
@@ -478,6 +484,8 @@ impl TerminalMode {
             search_text_from: None,
             search_stale: false,
             restored_separator: None,
+            end_in_view: false,
+            last_separator: None,
             rx_after_cr: false,
             restoring: false,
             held_erase: Vec::new(),
@@ -1436,6 +1444,9 @@ impl TerminalMode {
         }
 
         self.restore_separator_on_top();
+        if std::mem::take(&mut self.end_in_view) {
+            self.scroll_to_restored_end();
+        }
         self.reconcile_both_vertical_scroll();
         // from the rows shown once the vertical scroll is set
         self.clamp_pan_x(viewport.cols);
@@ -1453,6 +1464,27 @@ impl TerminalMode {
         };
         let cursor_row = self.vt100_parser.screen().cursor_position().0;
         self.push_rows_up((row as u16).min(cursor_row));
+    }
+
+    /// A loaded group's end in view: its last separator as the view's last row, not the empty
+    /// screen under it. Done again once the grid takes the view's size (MAX-202, MAX-221)
+    pub fn show_restored_end(&mut self) {
+        self.scroll_to_restored_end();
+        self.end_in_view = true;
+    }
+
+    /// The separator `end_restore` wrote ends on the row above the cursor's, which every
+    /// resize moves with it
+    fn scroll_to_restored_end(&mut self) {
+        let cursor_row = self.vt100_parser.screen().cursor_position().0;
+        let separator = self.max_content_scrollback + usize::from(cursor_row.saturating_sub(1));
+        self.scroll_to_bottom_line(separator);
+    }
+
+    /// The world row of the line above the last restore separator: a hit replay's hit
+    /// (MAX-221)
+    pub fn line_above_separator(&self) -> Option<usize> {
+        self.last_separator?.checked_sub(1)
     }
 
     /// The `clear` command, like a shell's but the history kept: the rows above the cursor's go
@@ -1547,6 +1579,7 @@ impl TerminalMode {
         self.restored_separator = self
             .restored_separator
             .and_then(|row| row.checked_sub(evicted));
+        self.last_separator = (self.last_separator).and_then(|row| row.checked_sub(evicted));
         self.marks.rebase_after_eviction(evicted);
     }
 
@@ -1579,6 +1612,8 @@ impl TerminalMode {
         self.row_timestamps = VecDeque::from(vec![None; rows as usize]);
         self.forget_search_text();
         self.restored_separator = None;
+        self.end_in_view = false;
+        self.last_separator = None;
         self.marks.clear();
 
         self.max_content_scrollback = 0;
@@ -2904,6 +2939,7 @@ impl TerminalMode {
         self.process_rx_at(TextEncoding::Utf8, end.as_bytes(), None, Feed::Own);
         // on the top row: its world row is the first after the scrollback
         self.restored_separator = Some(self.max_content_scrollback);
+        self.last_separator = self.restored_separator;
         // the queries of a past session are not answered (MAX-151), and the size and focus
         // reports its app asked for are not this run's to send (MAX-159, MAX-277)
         self.take_answers();

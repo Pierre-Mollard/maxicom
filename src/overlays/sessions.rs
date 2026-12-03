@@ -476,6 +476,9 @@ impl SessionBrowser {
             DialogAction::PageDown => self.select((self.selected + PAGE).min(last)),
             DialogAction::Home => self.select(0),
             DialogAction::End => self.select(last),
+            DialogAction::ScrollTo(first, view) => {
+                self.select(selected_for_top(self.selected, first, view));
+            }
             DialogAction::Right => self.open_selected(),
             DialogAction::Left => self.close_selected(),
             // a click selects, a click on the selected group opens or closes it
@@ -524,7 +527,9 @@ impl SessionBrowser {
         matches!(self.search, Some(BrowserSearch::Typing(_)))
     }
 
-    /// The search's field, in `direction`, on the selected row's sessions (MAX-221)
+    /// The search's field, in `direction`, on the selected row's sessions (MAX-221); on every
+    /// session from a running session's row, as the browser opens on its own: that session's
+    /// hits couldn't be replayed. Tab gives it alone
     fn ask_search(&mut self, direction: Direction) {
         let scope =
             (self.selected_row()).map_or("every session".to_string(), |row| match row.node.kind {
@@ -534,7 +539,10 @@ impl SessionBrowser {
         self.search = Some(BrowserSearch::Typing(SearchPrompt {
             input: Input::default(),
             direction,
-            all: self.selected_row().is_none(),
+            all: self.selected_row().is_none()
+                || self
+                    .selected_session()
+                    .is_some_and(|session| session.running),
             scope,
         }));
     }
@@ -582,6 +590,9 @@ impl SessionBrowser {
                     DialogAction::PageDown => *selected = (*selected + PAGE).min(last),
                     DialogAction::Home => *selected = 0,
                     DialogAction::End => *selected = last,
+                    DialogAction::ScrollTo(first, view) => {
+                        *selected = selected_for_top(*selected, first, view).min(last);
+                    }
                     DialogAction::Pick(PopupTarget::SessionHit(idx)) if idx == *selected => {
                         return self.replay_hit();
                     }
@@ -929,6 +940,16 @@ pub fn size(bytes: u64) -> String {
 
 fn notify(message: String, warn: bool) -> OverlayResponse {
     OverlayResponse::HandledNotify { message, warn }
+}
+
+/// The selection that shows a list from row `first`, `view` rows shown (MAX-221): a list shows
+/// its selection on its last row once scrolled, and from its first row while the selection is
+/// in its first `view` rows, where it stays
+fn selected_for_top(selected: usize, first: usize, view: usize) -> usize {
+    match first {
+        0 => selected.min(view.saturating_sub(1)),
+        first => first + view.saturating_sub(1),
+    }
 }
 
 #[cfg(test)]

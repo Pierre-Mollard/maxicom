@@ -194,11 +194,16 @@ pub enum ScrollbarAction {
     Release,
 }
 
-/// Which scrollbar: the history's, or terminal mode's raw panel dump's (MAX-252)
+/// Which scrollbar: the history's, terminal mode's raw panel dump's (MAX-252), or the open
+/// popup's list's (MAX-221)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScrollbarId {
+    /// the history's
     History,
+    /// the raw panel dump's
     Dump,
+    /// the popup list's
+    Popup,
 }
 
 /// The left button on a side panel's border (MAX-189): the press on that panel's, a drag held
@@ -327,22 +332,40 @@ pub enum CopyModeAction {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DialogAction {
+    /// closes the popup, or goes back a step
     Close,
+    /// Enter
     Confirm,
+    /// the selection up
     Up,
+    /// the selection down
     Down,
+    /// left: a field's previous value, a group closed
     Left,
+    /// right: a field's next value, a group opened
     Right,
+    /// the next field or tab
     CycleNext,
+    /// the previous field or tab
     CyclePrev,
+    /// a page up
     PageUp,
+    /// a page down
     PageDown,
+    /// the first row
     Home,
+    /// the last row
     End,
+    /// a key typed in a field
     HandleKey(KeyEvent),
+    /// a paste into a field
     Paste(String),
+    /// a click on a part of the popup
     Pick(PopupTarget),
+    /// a click in the command line, at this column
     ClickAt(usize),
+    /// the list's scrollbar moved: its first row shown, and the rows shown (MAX-221)
+    ScrollTo(usize, usize),
 }
 
 /// Using crossterm's event API instead of stdin.read() to handle multi-byte ANSI sequence like

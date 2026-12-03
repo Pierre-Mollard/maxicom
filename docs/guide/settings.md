@@ -443,7 +443,7 @@ How the history's [marks](marks.md#how-marks-show) show.
 | --- | --- | --- |
 | `letters` | `true` | A mark's letter in the history's left column |
 | `scrollbar` | `true` | The marks' letters on the scrollbar |
-| `flash` | `true` | The line a jump lands on flashes |
+| `flash` | `true` | The line a jump lands on flashes, and a search hit's line after a [replay up to it](capture.md#replaying-up-to-a-search-hit) |
 
 ### `[raw_side]`
 

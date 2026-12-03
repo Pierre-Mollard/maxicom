@@ -318,3 +318,40 @@ fn replay_at_loads_up_to_the_hit() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// MAX-221: a hit replay's last line, the hit's, flashes once loaded, as a mark jump's line
+/// does, in the flash's own color; not with `[ui.marks] flash` off.
+/// How: `replay-at` inside the second of three lines, the load run to its end, the flash
+/// read in terminal mode, where a replay shows; then the same with the flash off.
+#[test]
+fn replay_at_flashes_the_hit() {
+    use crate::app::types::FlashOrigin;
+    let dir = temp_dir("app_replay_at_flash");
+    let folder = dir.join(OLD);
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join(format!("{OLD}.raw")),
+        "one\r\nhit two\r\nthree\r\n",
+    )
+    .unwrap();
+    for flash in [true, false] {
+        let mut app = app();
+        app.sessions_dir = Some(dir.clone());
+        app.settings.ui.marks.flash = flash;
+        queue(&mut app, &format!("replay-at {OLD} 7"));
+        while let Some((caller, action)) = app.next_command_action(Instant::now()) {
+            app.dispatch_from(&caller, action);
+        }
+        while app.load_group_slice(Instant::now()) {}
+
+        let flashed = app.line_flash(crate::configs::Mode::Terminal);
+        if !flash {
+            assert_eq!(flashed, None);
+            continue;
+        }
+        let rows = app.terminal_mode.all_text_lines();
+        let hit = rows.iter().position(|row| row == "hit two").unwrap();
+        assert_eq!(flashed, Some((hit, FlashOrigin::Hit)), "{rows:?}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

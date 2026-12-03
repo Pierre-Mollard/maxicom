@@ -992,11 +992,11 @@ pub fn render_monitor(
         (start_idx, line_x_offset),
         theme,
     );
-    // the line a mark jump landed on, flashed for a moment (MAX-164)
-    if let Some((line, letter)) = app.mark_flash(Mode::Line)
+    // the line a mark jump (MAX-164) or a hit replay (MAX-221) landed on, flashed for a moment
+    if let Some((line, origin)) = app.line_flash(Mode::Line)
         && let Some(local) = line.checked_sub(start_idx)
     {
-        let style = flash_style(app.line_mode.marks().owner(letter), theme);
+        let style = flash_style(origin, app.line_mode.marks(), theme);
         let buf = frame.buffer_mut();
         for (mark, row) in marks.iter().zip(content_area.rows()) {
             if mark.entry() == Some(local) {

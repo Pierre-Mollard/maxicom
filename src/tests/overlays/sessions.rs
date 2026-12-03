@@ -1006,6 +1006,32 @@ fn search_every_session_and_replay_a_hit() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// MAX-221: on a running session's row, as the browser opens on its own, `/` and `?` search
+/// every session: its hits couldn't be replayed. Tab still gives that session alone.
+/// How: the running session selected, `/`, then Tab; `?` the same.
+#[test]
+fn search_from_a_running_session_takes_every_session() {
+    let (dir, _running) = folder("browser_search_running");
+    let mut browser = list_view(&dir);
+    for search in ['/', '?'] {
+        select(&mut browser, "live");
+        assert!(browser.selected_session().unwrap().running);
+        browser.handle_action(key(search));
+        let all = |browser: &SessionBrowser| match &browser.search {
+            Some(BrowserSearch::Typing(prompt)) => prompt.all,
+            _ => panic!("no field"),
+        };
+        assert!(all(&browser), "{search}");
+        browser.handle_action(DialogAction::HandleKey(KeyEvent::new(
+            KeyCode::Tab,
+            KeyModifiers::NONE,
+        )));
+        assert!(!all(&browser), "{search} Tab");
+        browser.handle_action(DialogAction::Close);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// MAX-221: `?` searches the selected row only, the newest first, its field naming it; Esc
 /// while it runs stops its thread and goes back to the sessions.
 /// How: session a selected, `?`, `line`, Enter; then another search left with Esc at once.

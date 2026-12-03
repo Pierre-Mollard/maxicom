@@ -9,6 +9,7 @@ use ratatui::{
 use unicode_width::UnicodeWidthStr;
 
 use crate::{
+    app::types::ScrollbarMap,
     configs::{KeyPattern, KeyResolver, ThemeConfig, keybindings::KeyBindingDialogAction},
     overlays::PopupTarget,
     ui::common::popup_area,
@@ -75,13 +76,13 @@ pub fn row_area(inner: Rect, y: usize) -> Rect {
 
 /// A popup's scrollbar in the column `bar`, for content scrolled to `position` of
 /// `max_scroll` with `visible` rows shown: the help's, the settings', the session browser's
-/// (MAX-175)
+/// (MAX-175). Returns it as drawn, for a popup whose list the mouse scrolls by it (MAX-221)
 pub fn render_scrollbar(
     frame: &mut Frame,
     bar: Rect,
     (position, max_scroll, visible): (usize, usize, usize),
     theme: &ThemeConfig,
-) {
+) -> ScrollbarMap {
     let mut state = ScrollbarState::new(max_scroll)
         .viewport_content_length(visible)
         .position(position);
@@ -95,6 +96,12 @@ pub fn render_scrollbar(
         .begin_style(*theme.ui.scrollbar_thumb)
         .end_style(*theme.ui.scrollbar_thumb);
     frame.render_stateful_widget(scrollbar, bar, &mut state);
+    ScrollbarMap {
+        area: bar,
+        max: max_scroll,
+        position,
+        view: visible,
+    }
 }
 
 /// `text` cut to `width` columns, `…` in its last one when it's cut, for prose: its start says

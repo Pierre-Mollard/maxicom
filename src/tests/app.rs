@@ -2945,18 +2945,26 @@ fn mark_commands() {
 #[test]
 fn mark_flash_ends() {
     let mut app = app();
-    app.mark_flash = Some((Mode::Line, 3, 'a', Instant::now() + MARK_FLASH));
-    assert_eq!(app.mark_flash(Mode::Terminal), None);
-    assert_eq!(app.mark_flash(Mode::Line), Some((3, 'a')));
-
-    app.mark_flash = Some((
+    app.line_flash = Some((
         Mode::Line,
         3,
-        'a',
+        FlashOrigin::Mark('a'),
+        Instant::now() + MARK_FLASH,
+    ));
+    assert_eq!(app.line_flash(Mode::Terminal), None);
+    assert_eq!(
+        app.line_flash(Mode::Line),
+        Some((3, FlashOrigin::Mark('a')))
+    );
+
+    app.line_flash = Some((
+        Mode::Line,
+        3,
+        FlashOrigin::Mark('a'),
         Instant::now() - Duration::from_millis(1),
     ));
-    assert_eq!(app.mark_flash(Mode::Line), None);
-    assert!(app.mark_flash.is_none());
+    assert_eq!(app.line_flash(Mode::Line), None);
+    assert!(app.line_flash.is_none());
     assert!(!app.tick());
 }
 

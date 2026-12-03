@@ -23,7 +23,9 @@ use crate::{
         term_answers::answer_bytes,
         terminal_mode::ShellSignal,
         triggers::{Trigger, TriggerSource},
-        types::{FocusTarget, FrameAreas, FrameMap, ScrollbarMap, SidePanel, ViewportSize},
+        types::{
+            FlashOrigin, FocusTarget, FrameAreas, FrameMap, ScrollbarMap, SidePanel, ViewportSize,
+        },
         wait_for::TextWatch,
     },
     capture::{
@@ -50,9 +52,9 @@ use crate::{
     },
     event::{Cause, Event, EventLog, SettingValue},
     inputs::{
-        Action, AppAction, ClickHoldAction, CopyModeAction, HistoryAction, LineInputAction,
-        MarkAction, PendingMark, ScrollbarAction, ScrollbarId, SearchModeAction, SelectEnd,
-        SideHandleAction, SideViewAction, TerminalAction,
+        Action, AppAction, ClickHoldAction, CopyModeAction, DialogAction, HistoryAction,
+        LineInputAction, MarkAction, PendingMark, ScrollbarAction, ScrollbarId, SearchModeAction,
+        SelectEnd, SideHandleAction, SideViewAction, TerminalAction,
     },
     link::{
         Address, LinkConfig, LinkKind, LinkState,
@@ -158,7 +160,7 @@ enum BarScroll {
     To(usize),
 }
 
-/// How long the line a mark jump lands on flashes (MAX-164)
+/// How long the line a mark jump lands on flashes (MAX-164), a search hit's too (MAX-221)
 const MARK_FLASH: Duration = Duration::from_millis(400);
 
 /// An animation's step (MAX-286): 25 frames a second while one shows, none otherwise
@@ -186,8 +188,9 @@ pub struct App {
     prefix_active: bool,
     /// An add or jump mark key waits for its letter (MAX-164)
     pending_mark: Option<PendingMark>,
-    /// The line a mark jump landed on, in its mode's view, flashed until then (MAX-164)
-    mark_flash: Option<(Mode, usize, char, Instant)>,
+    /// The line a mark jump (MAX-164) or a hit replay (MAX-221) landed on, in its mode's view,
+    /// flashed until then
+    line_flash: Option<(Mode, usize, FlashOrigin, Instant)>,
     overlay: Option<Overlay>,
     pub notifications: NotificationManager,
     /// Every event emitted, for the API's subscribers (MAX-284)
@@ -420,7 +423,7 @@ impl App {
         let mut app = Self {
             prefix_active: false,
             pending_mark: None,
-            mark_flash: None,
+            line_flash: None,
             settings,
             key_resolver,
             link: LinkState::new(link_config),
@@ -1818,7 +1821,7 @@ impl App {
         // the line heights counted a slice a frame, the busy indicator turning (MAX-272)
         let busy = self.busy().is_some();
         // a flash is redrawn until it's over, the last frame without it
-        let flashing = self.terminal_mode.has_pending_flash() || self.mark_flash.is_some();
+        let flashing = self.terminal_mode.has_pending_flash() || self.line_flash.is_some();
         // a client's work left too long without a call ended (MAX-298), then a client come or
         // gone, starting or ending its work (MAX-286)
         let ended = self.end_idle_work(now);
@@ -1914,7 +1917,8 @@ impl App {
         }
     }
 
-    /// Scrolls what scrollbar `id` runs along: the history, or the dump (MAX-252)
+    /// Scrolls what scrollbar `id` runs along: the history, the dump (MAX-252), or the popup's
+    /// list (MAX-221)
     fn scroll_bar(&mut self, id: ScrollbarId, bar: ScrollbarMap, scroll: BarScroll) {
         match (id, scroll) {
             (ScrollbarId::History, BarScroll::Up) => {
@@ -1925,6 +1929,18 @@ impl App {
             }
             (ScrollbarId::History, BarScroll::To(position)) => {
                 self.update_action_history(HistoryAction::ScrollTo(bar.max - position));
+            }
+            // the popup's list shows from the row asked (MAX-221)
+            (ScrollbarId::Popup, scroll) => {
+                let first = match scroll {
+                    BarScroll::Up => bar.position.saturating_sub(1),
+                    BarScroll::Down => (bar.position + 1).min(bar.max),
+                    BarScroll::To(position) => position,
+                };
+                if let Some(overlay) = &mut self.overlay {
+                    let action = DialogAction::ScrollTo(first, bar.view);
+                    let _ = overlay.handle_action(action, &self.settings);
+                }
             }
             (ScrollbarId::Dump, scroll) => {
                 let (dump, rx) = (self.terminal_mode.dump_mut(), &self.rx_bytes);
@@ -3516,24 +3532,29 @@ impl App {
         }
     }
 
-    /// The line a jump to mark `letter` landed on flashes, unless `[ui.marks] flash` is off
-    /// (MAX-164)
+    /// The line a jump to mark `letter` landed on flashes (MAX-164)
     fn flash_mark(&mut self, letter: char, line: usize) {
+        self.flash_line(line, FlashOrigin::Mark(letter));
+    }
+
+    /// `line` of the mode's view flashes, unless `[ui.marks] flash` is off (MAX-164): a mark
+    /// jump's, a hit replay's (MAX-221)
+    pub fn flash_line(&mut self, line: usize, origin: FlashOrigin) {
         if self.settings.ui.marks.flash {
             let until = Instant::now() + MARK_FLASH;
-            self.mark_flash = Some((self.settings.mode, line, letter, until));
+            self.line_flash = Some((self.settings.mode, line, origin, until));
         }
     }
 
-    /// The line flashing in `mode`'s view after a mark jump, with the mark's letter for its
-    /// color (MAX-286), forgotten once its time is up
-    pub fn mark_flash(&mut self, mode: Mode) -> Option<(usize, char)> {
-        let (flash_mode, line, letter, until) = self.mark_flash?;
+    /// The line flashing in `mode`'s view, with what it flashes for, its color (MAX-286),
+    /// forgotten once its time is up
+    pub fn line_flash(&mut self, mode: Mode) -> Option<(usize, FlashOrigin)> {
+        let (flash_mode, line, origin, until) = self.line_flash?;
         if Instant::now() >= until {
-            self.mark_flash = None;
+            self.line_flash = None;
             return None;
         }
-        (flash_mode == mode).then_some((line, letter))
+        (flash_mode == mode).then_some((line, origin))
     }
 
     /// The session backup runs, what the optional `session` status bar condition shows

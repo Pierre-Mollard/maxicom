@@ -16,7 +16,7 @@ use crate::{
         App,
         marks::{MarkOwner, Marks},
         search::{MAX_SEARCH_MATCHES, SearchDirection, SearchModeKind, find_case_insensitive_iter},
-        types::{ClickAction, ClickTarget, FocusTarget, PromptMap},
+        types::{ClickAction, ClickTarget, FlashOrigin, FocusTarget, PromptMap},
     },
     configs::{
         KeyBindingAction, KeyBindingCopyAction, KeyBindingSearchAction, KeywordHighlight, Mode,
@@ -693,11 +693,14 @@ pub fn mark_style(owner: &MarkOwner, theme: &ThemeConfig) -> Style {
     }
 }
 
-/// The flash on a jumped-to mark's line: a client's mark's on the `api` color (MAX-286)
-pub fn flash_style(owner: &MarkOwner, theme: &ThemeConfig) -> Style {
-    match owner {
-        MarkOwner::User => *theme.ui.flash,
-        MarkOwner::Client(_) => theme.ui.flash.bg(theme.palette.api),
+/// The flash on a line: a jumped-to mark's, a client's mark's on the `api` color (MAX-286);
+/// a search hit's (MAX-221)
+pub fn flash_style(origin: FlashOrigin, marks: &Marks, theme: &ThemeConfig) -> Style {
+    match origin {
+        FlashOrigin::Mark(letter) if matches!(marks.owner(letter), MarkOwner::Client(_)) => {
+            theme.ui.flash.bg(theme.palette.api)
+        }
+        FlashOrigin::Mark(_) | FlashOrigin::Hit => *theme.ui.flash,
     }
 }
 

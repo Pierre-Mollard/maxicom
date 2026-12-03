@@ -239,6 +239,8 @@ pub struct FrameMap {
     pub scrollbar: Option<ScrollbarMap>,
     /// The terminal raw panel dump's scrollbar, as drawn (MAX-252)
     pub dump_scrollbar: Option<ScrollbarMap>,
+    /// The open popup's list's scrollbar, as drawn (MAX-221)
+    pub popup_scrollbar: Option<ScrollbarMap>,
     /// The side panels' borders, the raw panel's and the plot's (MAX-230)
     pub side_handles: Vec<SideHandle>,
     /// The status bar blocks, border buttons and search bar hints a click runs, in drawing
@@ -295,6 +297,16 @@ impl SideHandle {
         }
         ((u32::from(panel) * 100 + u32::from(whole) / 2) / u32::from(whole)) as u16
     }
+}
+
+/// What a line flashes for, its color: a jump to a mark (MAX-164), or a search hit replayed
+/// up to (MAX-221)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlashOrigin {
+    /// a jump to this mark, in its owner's color
+    Mark(char),
+    /// a search hit, the last line a hit replay loaded
+    Hit,
 }
 
 /// A part a click runs, outside the popups, drawn in `hover` under the pointer (MAX-131)
@@ -461,6 +473,7 @@ impl FrameMap {
         self.command_line = None;
         self.scrollbar = None;
         self.dump_scrollbar = None;
+        self.popup_scrollbar = None;
         self.side_handles.clear();
         self.click_targets.clear();
         self.toasts.clear();
@@ -508,7 +521,8 @@ impl FrameMap {
     /// open, else a status bar block, border button or search bar hint
     pub fn hover_area(&self, x: u16, y: u16) -> Option<Rect> {
         if self.popup.is_some() {
-            return self.popup_target_at(x, y).map(|(area, _)| area);
+            return (self.popup_target_at(x, y).map(|(area, _)| area))
+                .or_else(|| self.popup_scrollbar?.part_at(x, y));
         }
         self.click_target_at(x, y)
             .map(|target| target.area)
@@ -521,12 +535,13 @@ impl FrameMap {
         match id {
             ScrollbarId::History => self.scrollbar,
             ScrollbarId::Dump => self.dump_scrollbar,
+            ScrollbarId::Popup => self.popup_scrollbar,
         }
     }
 
-    /// The scrollbar under a screen cell, and its row there
+    /// The scrollbar under a screen cell, and its row there: the popup's over the others
     pub fn scrollbar_at(&self, x: u16, y: u16) -> Option<(ScrollbarId, u16)> {
-        [ScrollbarId::History, ScrollbarId::Dump]
+        [ScrollbarId::Popup, ScrollbarId::History, ScrollbarId::Dump]
             .into_iter()
             .find_map(|id| {
                 let bar = self.scrollbar_of(id)?;

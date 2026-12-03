@@ -578,15 +578,15 @@ fn place_emulator_cursor(
 }
 
 /// The line a mark jump landed on, flashed for a moment in the color of who set the mark
-/// (MAX-164)
-fn draw_mark_flash(app: &mut App, frame: &mut Frame, view: &ViewPlace, theme: &ThemeConfig) {
-    let Some((line, letter)) = app.mark_flash(Mode::Terminal) else {
+/// (MAX-164), or a hit replay's (MAX-221)
+fn draw_line_flash(app: &mut App, frame: &mut Frame, view: &ViewPlace, theme: &ThemeConfig) {
+    let Some((line, origin)) = app.line_flash(Mode::Terminal) else {
         return;
     };
     let Some(row) = view.row_of(line) else {
         return;
     };
-    let style = flash_style(app.terminal_mode.marks().owner(letter), theme);
+    let style = flash_style(origin, app.terminal_mode.marks(), theme);
     let row = Rect {
         y: view.area.y + row as u16,
         height: 1,
@@ -684,7 +684,7 @@ pub fn render_vt100_terminal(
         map.click_targets.extend(targets);
         map.search_query = query;
     }
-    draw_mark_flash(app, frame, &view, theme);
+    draw_line_flash(app, frame, &view, theme);
     // the screenshot's flash, over the whole view
     if app.terminal_mode.is_flashing() {
         frame.buffer_mut().set_style(content_area, *theme.ui.flash);

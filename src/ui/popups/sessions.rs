@@ -342,7 +342,8 @@ fn render_list(
             width: 1,
             ..area
         };
-        render_scrollbar(frame, bar, (first, max_scroll, height), theme);
+        let bar = render_scrollbar(frame, bar, (first, max_scroll, height), theme);
+        targets.push((bar.area, PopupTarget::Scrollbar(bar)));
     }
 }
 
@@ -424,7 +425,8 @@ fn render_hits(
             width: 1,
             ..list
         };
-        render_scrollbar(frame, bar, (first, max_scroll, height), theme);
+        let bar = render_scrollbar(frame, bar, (first, max_scroll, height), theme);
+        targets.push((bar.area, PopupTarget::Scrollbar(bar)));
     }
 }
 

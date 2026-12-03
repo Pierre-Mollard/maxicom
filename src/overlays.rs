@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use crossterm::event::KeyCode;
 
 use crate::{
-    app::types::SidePanel,
+    app::types::{ScrollbarMap, SidePanel},
     capture::{CaptureDevice, Session, Stream},
     commands::{Invocation, jobs::JobId},
     configs::links::SavedLink,
@@ -125,6 +125,8 @@ pub enum PopupTarget {
     SessionSearch,
     SessionSearchScope,
     SessionHit(usize),
+    /// A list's scrollbar, as drawn: the frame map keeps it apart from the targets (MAX-221)
+    Scrollbar(ScrollbarMap),
     SessionConfirm,
     SessionCancel,
     Completion(usize),
