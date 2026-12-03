@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::search::SearchDirection;
+use crate::ui::animation::SWING;
 use crate::{
     configs::{KeyBindingsConfig, KeyResolver, SettingsConfig},
     inputs::{Action, AppAction, CopyModeAction, SearchModeAction},
@@ -518,7 +519,7 @@ fn default_center_and_right() {
 
 /// MAX-286 (step 2): `{clients}` is how many API clients are connected, empty with none;
 /// the default right part shows `API n` after a `|` while one is (`clients`), in bold while
-/// one acts (`client_busy`) or reads (`client_reading`); a click opens the clients popup.
+/// one is at work (`client_active`); a click opens the clients popup.
 /// How: no client, two, one of them reading.
 #[test]
 fn api_clients() {
@@ -548,56 +549,73 @@ fn api_clients() {
     );
 }
 
-/// MAX-286 (step 4a): the sweep's head moves one cell every three steps from one end of the
-/// block to the other and back, the cells it left fading behind it (the brightest kept where
-/// the trail crosses at a turn); a one-cell block stays put.
-/// How: the head over 4 cells for 8 moves; each cell's brightness at a few steps; 1 cell.
+/// MAX-286 (step 4a), MAX-298: the sweep's head swings from one end of the block to the
+/// other and back every `SWING` steps, staying longer on the cells near the ends, its trail
+/// where it was over the last steps: none at the start, behind it going right, behind it
+/// coming back; a one-cell block stays put.
+/// How: the head's cell over a swing on 6 cells; 4 cells at the start, going right, coming
+/// back; 1 cell.
 #[test]
 fn sweep_goes_back_and_forth() {
-    let heads: Vec<usize> = (0..8).map(|moves| sweep_head(4, moves)).collect();
-    assert_eq!(heads, [0, 1, 2, 3, 2, 1, 0, 1]);
-    assert_eq!(sweep_head(1, 5), 0);
-    // at the start, no trail yet; the head stays three steps on a cell
+    let heads: Vec<usize> = (0..SWING)
+        .map(|step| {
+            let levels = sweep_levels(6, step);
+            levels.iter().position(|&level| level == 1.0).unwrap()
+        })
+        .collect();
+    let mut stays = [0; 6];
+    for &head in &heads {
+        stays[head] += 1;
+    }
+    assert_eq!(stays, [11, 8, 6, 6, 8, 11], "{heads:?}");
+    assert!(
+        heads.windows(2).all(|w| w[0].abs_diff(w[1]) <= 1),
+        "{heads:?}"
+    );
+
     assert_eq!(sweep_levels(4, 0), [1.0, 0.0, 0.0, 0.0]);
-    assert_eq!(sweep_levels(4, 2), [1.0, 0.0, 0.0, 0.0]);
-    // going right: the head on 3, the cells left fading on its left
-    assert_eq!(sweep_levels(4, 9), [0.3, 0.48, 0.7, 1.0]);
-    // turned: the head back on 2, the trail on 3 then 2 (kept bright), 1 and 0
-    assert_eq!(sweep_levels(4, 12), [0.17, 0.3, 1.0, 0.7]);
+    let out = sweep_levels(4, 15);
+    assert!(out[2] == 1.0 && out[1] > 0.0 && out[3] == 0.0, "{out:?}");
+    let back = sweep_levels(4, SWING - 15);
+    assert!(
+        back[2] == 1.0 && back[3] > 0.0 && back[1] == 0.0,
+        "{back:?}"
+    );
     assert_eq!(sweep_levels(1, 9), [1.0]);
 }
 
 /// MAX-286 (step 4a): the sweep draws over the block's own colors: each cell's background is
-/// blended from the bar's toward the sweep's color by its brightness, its text in the bar's
+/// blended from the bar's toward the sweep's color by its brightness, 8% at least
+/// (MAX-298), its text in the bar's
 /// color on the bright cells and in the sweep's on the dim ones, never mixed; on a named
 /// color the bright cells take it and the others the bar's.
-/// How: " TERM " at step 9 (head on cell 3), the block blue on cyan, the bar black, an RGB
+/// How: " TERM " at step 13 (head on cell 3, then 0.87, 0.54 and 0.22 behind it, none after), the block blue on cyan, the bar black, an RGB
 /// sweep then a named one.
 #[test]
 fn sweep_trail_fades() {
     let style = Style::default().fg(Color::Cyan).bg(Color::Blue);
     let bar = Color::Rgb(0, 0, 0);
     let cells = |color| -> Vec<String> {
-        (swept_spans(" TERM ", style, (color, bar), 9).iter())
+        (swept_spans(" TERM ", style, (color, bar), 13).iter())
             .map(|span| format!("{}|{:?}|{:?}", span.content, span.style.fg, span.style.bg))
             .collect()
     };
     assert_eq!(
         cells(Color::Rgb(200, 100, 0)),
         [
-            " |Some(Rgb(200, 100, 0))|Some(Rgb(60, 30, 0))",
-            "T|Some(Rgb(200, 100, 0))|Some(Rgb(96, 48, 0))",
-            "E|Some(Rgb(0, 0, 0))|Some(Rgb(140, 70, 0))",
+            " |Some(Rgb(200, 100, 0))|Some(Rgb(44, 22, 0))",
+            "T|Some(Rgb(0, 0, 0))|Some(Rgb(108, 54, 0))",
+            "E|Some(Rgb(0, 0, 0))|Some(Rgb(174, 87, 0))",
             "R|Some(Rgb(0, 0, 0))|Some(Rgb(200, 100, 0))",
-            "M|Some(Rgb(200, 100, 0))|Some(Rgb(0, 0, 0))",
-            " |Some(Rgb(200, 100, 0))|Some(Rgb(0, 0, 0))",
+            "M|Some(Rgb(200, 100, 0))|Some(Rgb(16, 8, 0))",
+            " |Some(Rgb(200, 100, 0))|Some(Rgb(16, 8, 0))",
         ]
     );
     assert_eq!(
         cells(Color::Red),
         [
             " |Some(Red)|Some(Rgb(0, 0, 0))",
-            "T|Some(Red)|Some(Rgb(0, 0, 0))",
+            "T|Some(Rgb(0, 0, 0))|Some(Red)",
             "E|Some(Rgb(0, 0, 0))|Some(Red)",
             "R|Some(Rgb(0, 0, 0))|Some(Red)",
             "M|Some(Red)|Some(Rgb(0, 0, 0))",
@@ -607,8 +625,8 @@ fn sweep_trail_fades() {
 }
 
 /// MAX-286 (step 4a): `sweep=<color>` draws the block a cell per span, its text kept; the
-/// default mode badge sweeps in the palette's `api` color while a client acts
-/// (`client_busy`), its head on that color with the bar's as text, over the prefix's pill
+/// default mode badge sweeps in the palette's `api` color while a client is at work
+/// (`client_active`), its head on that color with the bar's as text, over the prefix's pill
 /// too, not otherwise; with `[ui] animations` off nothing sweeps.
 /// How: `[ TERM ](sweep=red)`; the default left part with no client, then a client's command
 /// just run, then the prefix on; then animations off.

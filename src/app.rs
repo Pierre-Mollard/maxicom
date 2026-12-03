@@ -227,8 +227,8 @@ pub struct App {
     allowed_always: Vec<(u64, Access)>,
     /// The API's clients connected, by connection (MAX-286)
     pub clients: BTreeMap<u64, clients::Client>,
-    /// The clients' count, `client_busy` and `client_reading` at the last tick (MAX-286)
-    client_signals: (usize, bool, bool),
+    /// The clients' count and `client_active` at the last tick (MAX-286)
+    client_signals: (usize, bool),
     /// When the animations' clock started (MAX-286)
     animation_epoch: Instant,
     /// The command lines that ran, the oldest first (MAX-12)
@@ -442,7 +442,7 @@ impl App {
             finished: Vec::new(),
             allowed_always: Vec::new(),
             clients: BTreeMap::new(),
-            client_signals: (0, false, false),
+            client_signals: (0, false),
             animation_epoch: Instant::now(),
             command_history: VecDeque::new(),
             search_history: VecDeque::new(),

@@ -241,17 +241,21 @@ pub fn render(
         }
     }
 
-    // a client reading: the comets run around the box, over its title, buttons and scrollbar;
-    // the status bar drawn after keeps its own colors (MAX-286)
-    if app.show_borders() && app.settings().ui.animations && app.client_reading() {
-        let (api, step) = (theme.palette.api, app.animation_step());
-        let (buf, area) = (frame.buffer_mut(), layout.monitor_outer);
-        animation::draw_border_comet(buf, area, api, animation::comet_under(api), step);
-        app.drew_animation();
-    }
-
     if let Some(prompt_rect) = layout.prompt_area {
         render_input_prompt(app, frame, prompt_rect, theme);
+    }
+
+    // a client at work: the comets run around the history's box and the line-mode prompt's,
+    // over their titles, buttons and scrollbar, with the mode badge's sweep (MAX-298); the
+    // status bar drawn after keeps its own colors (MAX-286)
+    if app.show_borders() && app.settings().ui.animations && app.client_active() {
+        let (api, step) = (theme.palette.api, app.animation_step());
+        let dark = (theme.ui.status_bar.bg).unwrap_or(ratatui::style::Color::Black);
+        let buf = frame.buffer_mut();
+        for area in std::iter::once(layout.monitor_outer).chain(layout.prompt_area) {
+            animation::draw_border_comet(buf, area, api, dark, step);
+        }
+        app.drew_animation();
     }
 
     if let Some(transfer_rect) = layout.transfer_area {

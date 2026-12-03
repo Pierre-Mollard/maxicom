@@ -123,8 +123,7 @@
 //! | `device_title`                  | `title`                                    | The device set a window title (`{device_title}`)         |
 //! | `device_icon_name`              | `icon_name`                                | The device set an icon name (`{device_icon_name}`)       |
 //! | `clients`                       | `client`                                   | An API client is connected (`{clients}`)                 |
-//! | `client_busy`                   | `client_acting`                            | A client's command runs, or one ran within a second      |
-//! | `client_reading`                | —                                          | A client read within a second, or its `wait-for` waits   |
+//! | `client_active`                 | —                                          | A client's command runs, or it ran or read within a second |
 //!
 //! ## Style Keywords
 //! - **Modifiers**: `bold`, `dim`, `italic`, `underlined` (`underline`), `reversed` (`reverse`), `reset` (`default`), `crossed`, `slow_blink` (`sblink`), `rapid_blink` (`rblink`)
@@ -135,9 +134,10 @@
 //! - **Explicit Backgrounds**: `bg=<color>` (e.g. `bg=main`, `bg=red`, `bg=#1e1e2e`)
 //! - **Clearing**: `fg=none` / `fg=reset`, `bg=none` / `bg=reset`
 //! - **Sweep**: `sweep=<color>`, over the block's other colors: the bar's background, a cell
-//!   of that color moving back and forth across the block, the cells it left fading behind
-//!   it, the text in the bar's color on the bright cells and in the sweep's on the others
-//!   (MAX-286); none with `[ui] animations` off
+//!   of that color moving back and forth across the block, slower near its ends, the cells it
+//!   left fading behind it, every cell 8% of that color at least, the text in the bar's
+//!   color on the bright cells and in the sweep's on the others (MAX-286); none with
+//!   `[ui] animations` off
 //! - **Mouse**: `click=<action>` runs a keymap action (`help`, `settings`, `quit`, ...) when the
 //!   block is clicked. `hover=<style>` styles a clickable block under the mouse pointer
 //!   (`hover=(bg=main fg=black)`, `hover=none` for none), over the `hover` option of
@@ -226,7 +226,7 @@ use crate::{
     glyphs::drawn_text,
     link::LinkKind,
     ui::{
-        animation::blend,
+        animation::{blend, swing_into},
         common::{pan_left_indicator, pan_right_indicator},
         transfer_row::clock,
     },
@@ -847,8 +847,7 @@ enum Cond {
     DeviceIconName,
     Borders,
     Clients,
-    ClientBusy,
-    ClientReading,
+    ClientActive,
     /// Unknown condition name, always false
     Unknown,
 }
@@ -896,8 +895,7 @@ impl Cond {
             "device_icon_name" | "icon_name" => Self::DeviceIconName,
             "borders" | "border" => Self::Borders,
             "clients" | "client" => Self::Clients,
-            "client_busy" | "client_acting" => Self::ClientBusy,
-            "client_reading" => Self::ClientReading,
+            "client_active" => Self::ClientActive,
             _ => Self::Unknown,
         }
     }
@@ -961,8 +959,7 @@ impl Cond {
             // drawn: on, and the screen not under `hide_borders_below` (MAX-274)
             Self::Borders => app.show_borders(),
             Self::Clients => !app.clients.is_empty(),
-            Self::ClientBusy => app.client_busy(),
-            Self::ClientReading => app.client_reading(),
+            Self::ClientActive => app.client_active(),
             Self::Unknown => false,
         }
     }
@@ -1270,48 +1267,30 @@ fn resolve_style(
     Some((style, sweep))
 }
 
-/// How bright the sweep's head is, then each cell it left, the newest first (MAX-286): the
-/// trail fades behind it, as OpenCode's spinner
-const SWEEP_TRAIL: [f32; 6] = [1.0, 0.7, 0.48, 0.3, 0.17, 0.08];
+/// How bright every cell of the swept block is at least (user, 2026-12-03): always a bit of
+/// the sweep's color, the trail never fading to nothing
+const SWEEP_FLOOR: f32 = 0.08;
 
-/// The animation steps the sweep's head stays on a cell: 120 ms
-const SWEEP_STEPS: u64 = 3;
+/// The sweep's trail: where its head was over these last animation steps, fading, 600 ms
+/// (user, 2026-12-03: longer than the comets')
+const SWEEP_TRAIL: u64 = 15;
 
 /// A cell this bright or more takes the bar's color for its text, a dimmer one the sweep's
 const SWEEP_SOLID: f32 = 0.5;
 
-/// The sweep's head over `cells` cells after `moves` moves (MAX-286): one cell a move, from
-/// one end to the other and back
-fn sweep_head(cells: usize, moves: u64) -> usize {
-    if cells <= 1 {
-        return 0;
-    }
-    let round = 2 * (cells - 1) as u64;
-    let at = (moves % round) as usize;
-    if at < cells { at } else { round as usize - at }
-}
-
-/// Each cell's brightness at animation step `step`, one move every `SWEEP_STEPS` (MAX-286): the
-/// head's cell, then the cells of its last moves fading, the brightest kept where they cross
-/// at a turn
+/// Each cell's brightness at animation step `step` (MAX-286): the head swinging from one end
+/// to the other and back with the comets (MAX-298), its trail fading behind it
 fn sweep_levels(cells: usize, step: u64) -> Vec<f32> {
-    let moves = step / SWEEP_STEPS;
     let mut levels = vec![0.0; cells];
-    for (back, &level) in SWEEP_TRAIL.iter().enumerate() {
-        let Some(at) = moves.checked_sub(back as u64) else {
-            break;
-        };
-        let cell = sweep_head(cells, at);
-        levels[cell] = f32::max(levels[cell], level);
-    }
+    swing_into(&mut levels, (0, cells.saturating_sub(1)), SWEEP_TRAIL, step);
     levels
 }
 
 /// A block's text with the sweep in `color` at `step` (MAX-286), over every other color of
 /// the block: a span per cell, each cell's background blended from `behind` (the bar's) toward
-/// `color` by its brightness, its text in one of the two, never mixed: `behind` on the bright
-/// cells, `color` on the dim ones, as reversed. Where the colors aren't RGB no blend is
-/// possible: the bright cells take `color`, the others `behind`
+/// `color` by its brightness, `SWEEP_FLOOR` at least, its text in one of the two, never mixed:
+/// `behind` on the bright cells, `color` on the dim ones, as reversed. Where the colors aren't
+/// RGB no blend is possible: the bright cells take `color`, the others `behind`
 fn swept_spans(
     content: &str,
     style: Style,
@@ -1321,6 +1300,7 @@ fn swept_spans(
     let levels = sweep_levels(content.chars().count(), step);
     (content.chars().zip(levels))
         .map(|(ch, level)| {
+            let level = level.max(SWEEP_FLOOR);
             let solid = level >= SWEEP_SOLID;
             let bg = blend(behind, color, level).unwrap_or(if solid { color } else { behind });
             let fg = if solid { behind } else { color };

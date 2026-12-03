@@ -56,7 +56,7 @@ as between `[{time}](...)` and `[| ](...)` below.
 ```toml
 [ui.status_bar]
 left = '''
-[ {mode} ](client_busy?(bold sweep=api):prefix?(bg=secondary fg=black bold):mark?(bg=good fg=black bold):search?(bg=search fg=black bold):copy_raw?(bg=selection_raw fg=black bold):copy?(bg=selection fg=black bold):(fg=primary bold))\
+[ {mode} ](client_active?(bold sweep=api):prefix?(bg=secondary fg=black bold):mark?(bg=good fg=black bold):search?(bg=search fg=black bold):copy_raw?(bg=selection_raw fg=black bold):copy?(bg=selection fg=black bold):(fg=primary bold))\
     [|](muted prio=3)\
     [ {port}](link prio=3)\
     [ |](muted prio=3)\
@@ -87,7 +87,7 @@ right = '''
     [ | ](muted prio=4)\
     [{time}](secondary prio=4) \
     [| ](clients?muted:rec?muted:mashing?muted:replaying?muted:has_scroll?muted:hide prio=3)\
-    [API {clients}](clients?(client_busy?(fg=api bold):client_reading?(fg=api bold):api):hide prio=1)\
+    [API {clients}](clients?(client_active?(fg=api bold):api):hide prio=1)\
     [ ](clients?muted:hide prio=1)\
     [● REC](rec?(fg=warn bold):hide click=record prio=1)\
     [ ](rec?muted:hide prio=1)\
@@ -217,8 +217,7 @@ otherwise. Conditions chain:
 | `device_title` | `title` | The device set a window title |
 | `device_icon_name` | `icon_name` | The device set an icon name |
 | `clients` | `client` | An [API](api.md) client is connected: a script, `maxicom cli`, an agent through `maxicom mcp` |
-| `client_busy` | `client_acting` | A client acts: one of its commands runs (a `sleep`, a `send`, a command you're asked about), or it ran one in the last second |
-| `client_reading` | | A client reads: it asked for a value or subscribed in the last second, or one of its `wait-for` waits |
+| `client_active` | | A client is at work: one of its commands runs (a `sleep`, a `send`, a `wait-for`, a command you're asked about), or it ran one, asked for a value or subscribed in the last second |
 | `is_live` | `live`, `is_bottom`, `bottom`, `bot` | Following the live output |
 | `is_top` | `top` | Scrolled to the top |
 | `is_scrolled` | `scrolled`, `paused` | Scrolled up into the history |
@@ -264,12 +263,13 @@ and `bg=<color>` you set either one; `fg=none` and `bg=none` clear them.
 ### Sweep
 
 `sweep=<color>` draws the block on the bar's background and moves a cell of
-that color from one end of the block to the other and back, the cells it
-just left fading behind it. The text is in the bar's background color on
-the bright cells and in the sweep's color on the others, so it reads all the
+that color from one end of the block to the other and back, slowing down as
+it reaches each end, the cells it just left fading behind it, every cell
+keeping 8% of the color at least. The text is in the bar's background color
+on the bright cells and in the sweep's color on the others, so it reads all the
 way. The sweep takes over the block's other colors: the default mode badge
-sweeps in the palette's `api` color while an [API](api.md) client acts
-(`client_busy`), over the prefix and copy mode colors too, so you see a
+sweeps in the palette's `api` color while an [API](api.md) client is at
+work (`client_active`), over the prefix and copy mode colors too, so you see a
 script or an agent at work at a glance; the badge's text still says `COPY`,
 `SRCH` or `MARK`.
 

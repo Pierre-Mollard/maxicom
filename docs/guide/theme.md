@@ -66,7 +66,7 @@ these names too (`main`, `secondary`...).
 | `text_warn` | `Red` | Alerts (`warn`): `● REC`, `+CR`, armed triggers |
 | `text_good` | `Green` | Good states |
 | `unselected` | `White` | Unselected items |
-| `api` | `#B48CFF` | What [API](api.md) clients do: the status bar's `API` block and the mode badge's sweep, the API's notifications' border, the comets around the history's box while one reads, the marks they set (their letter, scrollbar tick, flash and row in the marks popup). Keep it a `#RRGGBB` color: the sweep's and the comets' trails fade only between RGB colors (while the comets run, the whole box takes a light tint of `api`) |
+| `api` | `#B48CFF` | What [API](api.md) clients do: the status bar's `API` block and the mode badge's sweep, the API's notifications' border, the comets around the history's and prompt's boxes while one is at work, the marks they set (their letter, scrollbar tick, flash and row in the marks popup). Keep it a `#RRGGBB` color: the sweep's and the comets' trails fade only between RGB colors (while the comets run, the whole box takes `api` over the status bar's background) |
 | `links` | 8 indexes | The colors given to links, one per port and the same at every launch (status bar `link`, session browser, directory), unless a [saved link](saved-links.md#its-color) has its own |
 
 ### `[ui]`

@@ -7,7 +7,7 @@ use jiff::Timestamp;
 
 use super::App;
 use crate::{
-    commands::{Origin, jobs::Wait, query::wait_word, report::Note},
+    commands::{Origin, query::wait_word, report::Note},
     notification::{API_SLOT, ToastLevel},
     overlays::ClientRow,
 };
@@ -82,38 +82,23 @@ impl App {
         self.announce_client(conn);
     }
 
-    /// A client acts (MAX-286): a job of one runs, but for a `wait-for` (that's reading), or
-    /// one ran a command within `SHOWN_FOR`
-    pub fn client_busy(&self) -> bool {
+    /// A client is at work (MAX-298): one of its jobs runs (a `wait-for` too), or it ran a
+    /// command or read within `SHOWN_FOR`. Acting and reading show the same, every animation
+    /// together
+    pub fn client_active(&self) -> bool {
         let now = Instant::now();
-        (self.jobs.running()).any(|job| {
-            matches!(job.origin(), Origin::Client { .. })
-                && !matches!(job.wait(), Some(Wait::Text { .. }))
-        }) || (self.clients.values())
-            .filter_map(|client| client.last_command.as_ref())
-            .any(|(_, at)| now.duration_since(*at) < SHOWN_FOR)
+        let recent = |at: Instant| now.duration_since(at) < SHOWN_FOR;
+        (self.jobs.running()).any(|job| matches!(job.origin(), Origin::Client { .. }))
+            || (self.clients.values()).any(|client| {
+                (client.last_command.as_ref()).is_some_and(|(_, at)| recent(*at))
+                    || client.last_read.is_some_and(recent)
+            })
     }
 
-    /// A client reads (MAX-286): one read within `SHOWN_FOR`, or a `wait-for` of one runs
-    pub fn client_reading(&self) -> bool {
-        let now = Instant::now();
-        (self.jobs.running()).any(|job| {
-            matches!(job.origin(), Origin::Client { .. })
-                && matches!(job.wait(), Some(Wait::Text { .. }))
-        }) || (self.clients.values())
-            .filter_map(|client| client.last_read)
-            .any(|at| now.duration_since(at) < SHOWN_FOR)
-    }
-
-    /// Whether the clients' count, `client_busy` or `client_reading` changed since the last
-    /// call, for a frame then: the bar shows a client gone or a signal ending without a key
-    /// or a byte coming in
+    /// Whether the clients' count or `client_active` changed since the last call, for a frame
+    /// then: the bar shows a client gone or its work ending without a key or a byte coming in
     pub fn client_signals_turned(&mut self) -> bool {
-        let signals = (
-            self.clients.len(),
-            self.client_busy(),
-            self.client_reading(),
-        );
+        let signals = (self.clients.len(), self.client_active());
         let turned = signals != self.client_signals;
         self.client_signals = signals;
         turned

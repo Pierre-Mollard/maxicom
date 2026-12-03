@@ -111,44 +111,45 @@ fn ago(seconds: u64) -> Instant {
         .unwrap()
 }
 
-/// MAX-286 (step 2): a client acts while one of its jobs runs, or for a second after it ran
-/// a command; it reads for a second after a read, or while a `wait-for` of its waits (which
-/// isn't acting). Each turn of the two, and a client come or gone, asks for a frame once.
+/// MAX-286 (step 2), MAX-298 (step 1): a client is active while one of its jobs runs (a
+/// `wait-for` too), or for a second after it ran a command or read. Each turn of it, and a
+/// client come or gone, asks for a frame once.
 /// How: a command ran, then aged; a read, then aged; a `sleep` job; a `wait-for` job, each
 /// cancelled with the client gone.
 #[test]
-fn acting_and_reading() {
+fn active_while_acting_or_reading() {
     let mut app = crate::app::tests::app();
     app.client_connected(1);
-    assert_eq!((app.client_busy(), app.client_reading()), (false, false));
+    assert!(!app.client_active());
     assert!(app.client_signals_turned(), "a client come");
     assert!(!app.client_signals_turned());
 
     app.client_ran(1, "mark a".to_string());
-    assert_eq!((app.client_busy(), app.client_reading()), (true, false));
+    assert!(app.client_active());
     assert!(app.client_signals_turned());
     assert!(!app.client_signals_turned(), "a frame per turn only");
     app.clients.get_mut(&1).unwrap().last_command = Some(("mark a".to_string(), ago(2)));
-    assert!(!app.client_busy());
+    assert!(!app.client_active());
     assert!(app.client_signals_turned());
 
     app.client_read(1);
-    assert_eq!((app.client_busy(), app.client_reading()), (false, true));
+    assert!(app.client_active());
     app.clients.get_mut(&1).unwrap().last_read = Some(ago(2));
-    assert!(!app.client_reading());
+    assert!(!app.client_active());
 
     app.client_connected(2);
     run_for(&mut app, 2, "sleep 60000");
     app.clients.get_mut(&2).unwrap().last_command = None;
-    assert_eq!((app.client_busy(), app.client_reading()), (true, false));
+    assert!(app.client_active());
     app.client_gone(2);
-    assert!(!app.client_busy());
+    assert!(!app.client_active());
 
     app.client_connected(3);
     run_for(&mut app, 3, "wait-for-ms 60000 OK");
-    assert_eq!((app.client_busy(), app.client_reading()), (false, true));
+    app.clients.get_mut(&3).unwrap().last_command = None;
+    assert!(app.client_active());
     app.client_gone(3);
-    assert!(!app.client_reading());
+    assert!(!app.client_active());
 }
 
 /// MAX-286 (step 4a): the tick asks for a frame for an animation only after a frame that drew

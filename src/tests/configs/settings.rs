@@ -141,7 +141,7 @@ fn status_bar_templates_written_one_block_per_line() {
     let config = StatusBarConfig::default();
     let written = toml::to_string_pretty(&config).unwrap();
     assert!(
-        written.contains("left = '''\n[ {mode} ](client_busy?"),
+        written.contains("left = '''\n[ {mode} ](client_active?"),
         "{written}"
     );
     assert!(written.contains("\\\n    [|](muted prio=3)"), "{written}");

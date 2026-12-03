@@ -8,6 +8,24 @@ you says so in an "Upgrading" section.
 
 ## [Unreleased]
 
+### Upgrading
+
+The status bar conditions `client_busy` (`client_acting`) and
+`client_reading` are now one, `client_active` (see Changed). A `config.toml`
+written with 0.1.6 holds them in `left` and `right` of `[ui.status_bar]`:
+delete the two to get the new default, or write `client_active` in place of
+both.
+
+### Changed
+
+- An API program at work shows everything at once: the mode badge's sweep,
+  the comets around the history's box and, in line mode, around the
+  prompt's box too, whether it acts or reads. The boxes take the `api`
+  color itself, breathing, no longer a white tint, with a comet on each
+  side swinging from corner to corner in step with the sweep; the sweep
+  slows at each end and never fades out of the `api` color. See
+  [In the TUI](https://pierre-mollard.github.io/maxicom/api.html#in-the-tui).
+
 ## [0.1.6] - 2026-11-30
 
 ### Upgrading

@@ -401,8 +401,7 @@ up is in the theme's [`api`](theme.md#palette) color, purple by default.
 | --- | --- |
 | A notification with a purple border, `API client 'py' connected` | A program asks its first request |
 | `API 2` at the right end of the [status bar](status-bar.md) | Programs are connected, bold while one acts or reads |
-| The mode badge sweeping | A program's command runs, or it ran one in the last second |
-| Comets running around the history's box | A program reads, or waits for the device with `wait-for` |
+| The mode badge sweeping, comets running around the history's box and the prompt's | A program is at work: its command runs, or it ran one or read in the last second |
 | A purple mark letter | A program set the mark |
 
 ### Connecting and leaving
@@ -415,21 +414,21 @@ A program leaving while its box still shows adds nothing; one leaving later,
 an agent's session for example, says `disconnected` in its box. Both go to
 the [notification history](notifications.md#reading-them-again).
 
-### Acting and reading
+### At work
 
 The status bar's `API 2` counts the programs connected and takes no room
 while there are none. Its conditions are yours to use in your own bar:
-`clients`, `client_busy` and `client_reading`, see
-[Conditions](status-bar.md#conditions).
+`clients` and `client_active`, see [Conditions](status-bar.md#conditions).
 
-While a program's command runs (a `send`, a `sleep`, a command you're asked
-about) the mode badge [sweeps](status-bar.md#sweep), over the prefix and
-copy mode colors too. A command that ends at once still shows for a second.
-
-While a program reads (asks for a value, subscribes) or waits for the
-device with `wait-for`, the history's box, in line mode, or the terminal's
-box takes a light tint of the `api` color, with four comets running around
-it, over its title and scrollbar. This needs the borders on.
+While a program is at work, everything moves together: its command runs (a
+`send`, a `sleep`, a `wait-for`, a command you're asked about), or it ran
+one, asked for a value or subscribed in the last second. The mode badge
+[sweeps](status-bar.md#sweep), over the prefix and copy mode colors too.
+The history's box, or the terminal's box in terminal mode, turns the `api`
+color, slowly brightening and dimming, with a bright comet on each side
+swinging from corner to corner, over its title and scrollbar, in step with
+the badge's sweep; in line mode the prompt's box below
+it too. The boxes need the borders on.
 
 The animations draw the screen 25 times a second while they show, and not
 at all otherwise. `animations = false` in [`[ui]`](settings.md#ui) turns

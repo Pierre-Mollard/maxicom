@@ -9867,15 +9867,15 @@ fn a_client_mark_in_its_own_color() {
     assert!(!fields("a").iter().any(|(name, _)| name == "client"));
 }
 
-/// MAX-286 (step 4b): while a client reads, the history's box in line mode and the
-/// terminal's box in terminal mode take the comets' colors: cells on its edge change color (its
-/// lines, title, buttons, scrollbar), the whole top row's lines too, none inside it, and the
-/// frame asks for the next one; with `[ui] animations` off nothing changes and no frame is
-/// asked.
+/// MAX-286 (step 4b), MAX-298 (step 1): while a client is at work (here it read), the
+/// history's box in line mode and the terminal's box in terminal mode take the comets' colors:
+/// cells on its edge change color (its lines, title, buttons, scrollbar), the whole top row's
+/// lines too, none inside it; in line mode the prompt's box below it as well, and the frame
+/// asks for the next one; with `[ui] animations` off nothing changes and no frame is asked.
 /// How: a 40x12 view with borders drawn without a client, then with one that just read, the
 /// cells compared; in both modes; then animations off.
 #[test]
-fn reading_client_runs_the_comet() {
+fn active_client_runs_the_comets() {
     for mode in [Mode::Line, Mode::Terminal] {
         let mut h = Harness::line_mode_with(LineDisplayMode::Pretty, 40, 12, |s| {
             s.ui.show_borders = true;
@@ -9899,13 +9899,27 @@ fn reading_client_runs_the_comet() {
         assert!(!recolored.is_empty(), "{mode:?}: no comet");
         let content = h.app.frame_areas().content;
         let around = Rect::new(content.x - 1, content.y - 1, 40, content.height + 2);
+        // line mode: the prompt's box, the rest of the screen below the history's
+        let prompt = (mode == Mode::Line)
+            .then(|| Rect::new(0, around.bottom(), 40, after.area.height - around.bottom()));
         let on_edge = |&(x, y): &(u16, u16)| {
-            around.contains((x, y).into()) && !content.contains((x, y).into())
+            let at = (x, y).into();
+            (around.contains(at) && !content.contains(at))
+                || prompt.is_some_and(|prompt| {
+                    prompt.contains(at)
+                        && (x == 0 || x == 39 || y == prompt.y || y == prompt.bottom() - 1)
+                })
         };
         assert!(
             recolored.iter().all(on_edge),
             "{mode:?}: {recolored:?} {content:?}"
         );
+        if let Some(prompt) = prompt {
+            assert!(
+                recolored.iter().any(|&(_, y)| y == prompt.y),
+                "{mode:?}: no comet on the prompt's box {recolored:?}"
+            );
+        }
         // the whole top row, not only where a comet is
         let top = content.y - 1;
         let mut lines_on_top = (0..40u16).filter(|&x| after[(x, top)].symbol() == "─");
@@ -9918,9 +9932,13 @@ fn reading_client_runs_the_comet() {
         h.app.settings_mut().ui.animations = false;
         h.draw();
         let off = h.terminal.backend().buffer().clone();
+        // the last row holds the status bar: its mode badge stays bold, unswept
+        let bar = (width * (after.area.height as usize - 1))..;
         let same = (before.content.iter().zip(&off.content))
-            .all(|(was, now)| was.symbol() != now.symbol() || was.fg == now.fg);
-        assert!(same, "{mode:?}: the comet with animations off");
+            .enumerate()
+            .filter(|(at, _)| !bar.contains(at))
+            .all(|(_, (was, now))| was.symbol() != now.symbol() || was.fg == now.fg);
+        assert!(same, "{mode:?}: the comets with animations off");
         assert!(h.app.frame_map().animated.is_none());
     }
 }
