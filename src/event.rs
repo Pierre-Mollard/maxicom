@@ -92,8 +92,12 @@ pub enum Event {
     RestoreFailed { error: String },
     /// Too much came in while the restore dialog asked: no restore
     RestoreOverflowed,
-    /// A full recording stopped: the device it records changed
-    RecordingStopped,
+    /// A recording stopped: by someone (`cause`, silent: they were told), or a full one when
+    /// the device it records changed (no cause)
+    RecordingStopped {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cause: Option<Cause>,
+    },
     /// A group of sessions loaded (MAX-202), `message` saying what didn't fit, a warning when
     /// line mode misses something too
     GroupLoaded { message: String, warn: bool },
@@ -168,6 +172,58 @@ pub enum Event {
     MashDone { until: String },
     /// The mash ended before its text came in, `why`
     MashStopped { why: String },
+    // the session's own actions (MAX-288 step 2), silent as the ones above
+    /// A recording started, `stream` `text` or `full`
+    RecordingStarted { stream: &'static str, cause: Cause },
+    /// Triggers armed or disarmed: `armed` the names armed after
+    TriggersArmed { armed: Vec<String>, cause: Cause },
+    /// The counts of the trigger `name`, or of every trigger, back to zero
+    TriggersReset {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        cause: Cause,
+    },
+    /// A trigger added at runtime (`trigger add`), or one of that name replaced, `armed` or not
+    TriggerAdded {
+        name: String,
+        armed: bool,
+        cause: Cause,
+    },
+    /// A trigger added at runtime removed
+    TriggerRemoved { name: String, cause: Cause },
+    /// A comment put after the byte at `offset` (an offset of `raw-since`)
+    CommentAdded {
+        offset: u64,
+        text: String,
+        cause: Cause,
+    },
+    /// Every comment taken away, `count` of them
+    CommentsCleared { count: usize, cause: Cause },
+    /// A link saved in `links.toml`
+    LinkSaved { name: String, cause: Cause },
+    /// A saved link deleted from `links.toml`
+    LinkDeleted { name: String, cause: Cause },
+    /// The session backup named, none when its name was taken away
+    SessionNamed { name: Option<String>, cause: Cause },
+    /// The profile stack laid: by a command, or by the link opened (`link`)
+    ProfilesLaid { profiles: Vec<String>, cause: Cause },
+    /// A client at work, or done
+    Work { at_work: bool, cause: Cause },
+    /// A client's narration, none when it ended
+    Narrate { text: Option<String>, cause: Cause },
+    /// The config files read again and applied: `settings` the ones it changed, each said by
+    /// its `setting-changed` (cause `config`) before
+    ConfigReloaded { settings: Vec<String>, cause: Cause },
+    // what the device or the window set of the terminal (MAX-288 step 4), silent, no cause
+    /// A switch of the terminal turned on or off, `mode` its name
+    TerminalMode { mode: &'static str, on: bool },
+    /// The title the device set, none when it cleared it
+    Title {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+    },
+    /// The terminal's size changed: by the window, the auto size, a `resize`, a restore
+    TermSize { rows: u16, cols: u16 },
 }
 
 /// A setting's value in an event (MAX-284): on or off, or its word
@@ -198,6 +254,14 @@ impl Cause {
             name: None,
         }
     }
+
+    /// The config files, not an origin: what a reload sets from them (MAX-288)
+    pub fn config() -> Self {
+        Self {
+            kind: "config",
+            name: None,
+        }
+    }
 }
 
 impl From<&Origin> for Cause {
@@ -222,7 +286,7 @@ pub enum Opened {
 }
 
 /// Every event's kind, as `kind()` names it: what a subscriber may ask for (MAX-284)
-pub const KINDS: [&str; 45] = [
+pub const KINDS: [&str; 62] = [
     "link-opened",
     "link-shared",
     "link-not-opened",
@@ -268,6 +332,23 @@ pub const KINDS: [&str; 45] = [
     "mash-started",
     "mash-done",
     "mash-stopped",
+    "recording-started",
+    "triggers-armed",
+    "triggers-reset",
+    "trigger-added",
+    "trigger-removed",
+    "comment-added",
+    "comments-cleared",
+    "link-saved",
+    "link-deleted",
+    "session-named",
+    "profiles-laid",
+    "work",
+    "narrate",
+    "config-reloaded",
+    "terminal-mode",
+    "title",
+    "term-size",
 ];
 
 impl Event {
@@ -300,7 +381,7 @@ impl Event {
             Self::SessionRestored { .. } => "session-restored",
             Self::RestoreFailed { .. } => "restore-failed",
             Self::RestoreOverflowed => "restore-overflowed",
-            Self::RecordingStopped => "recording-stopped",
+            Self::RecordingStopped { .. } => "recording-stopped",
             Self::GroupLoaded { .. } => "group-loaded",
             Self::ConfigWarning { .. } => "config-warning",
             Self::DeviceCopyFailed { .. } => "device-copy-failed",
@@ -319,6 +400,23 @@ impl Event {
             Self::MashStarted { .. } => "mash-started",
             Self::MashDone { .. } => "mash-done",
             Self::MashStopped { .. } => "mash-stopped",
+            Self::RecordingStarted { .. } => "recording-started",
+            Self::TriggersArmed { .. } => "triggers-armed",
+            Self::TriggersReset { .. } => "triggers-reset",
+            Self::TriggerAdded { .. } => "trigger-added",
+            Self::TriggerRemoved { .. } => "trigger-removed",
+            Self::CommentAdded { .. } => "comment-added",
+            Self::CommentsCleared { .. } => "comments-cleared",
+            Self::LinkSaved { .. } => "link-saved",
+            Self::LinkDeleted { .. } => "link-deleted",
+            Self::SessionNamed { .. } => "session-named",
+            Self::ProfilesLaid { .. } => "profiles-laid",
+            Self::Work { .. } => "work",
+            Self::Narrate { .. } => "narrate",
+            Self::ConfigReloaded { .. } => "config-reloaded",
+            Self::TerminalMode { .. } => "terminal-mode",
+            Self::Title { .. } => "title",
+            Self::TermSize { .. } => "term-size",
         }
     }
 
@@ -430,7 +528,9 @@ impl Event {
             Self::RestoreOverflowed => {
                 Note::warn("Session not restored: too much data came in while asking")
             }
-            Self::RecordingStopped => Note::warn("Full recording stopped: the device changed"),
+            Self::RecordingStopped { cause: None } => {
+                Note::warn("Full recording stopped: the device changed")
+            }
             Self::GroupLoaded { message, warn } => match warn {
                 true => Note::warn(message.clone()),
                 false => Note::info(message.clone()),
@@ -452,7 +552,25 @@ impl Event {
             | Self::TransferStarted { .. }
             | Self::MashStarted { .. }
             | Self::MashDone { .. }
-            | Self::MashStopped { .. } => return None,
+            | Self::MashStopped { .. }
+            | Self::RecordingStopped { cause: Some(_) }
+            | Self::RecordingStarted { .. }
+            | Self::TriggersArmed { .. }
+            | Self::TriggersReset { .. }
+            | Self::TriggerAdded { .. }
+            | Self::TriggerRemoved { .. }
+            | Self::CommentAdded { .. }
+            | Self::CommentsCleared { .. }
+            | Self::LinkSaved { .. }
+            | Self::LinkDeleted { .. }
+            | Self::SessionNamed { .. }
+            | Self::ProfilesLaid { .. }
+            | Self::Work { .. }
+            | Self::Narrate { .. }
+            | Self::ConfigReloaded { .. }
+            | Self::TerminalMode { .. }
+            | Self::Title { .. }
+            | Self::TermSize { .. } => return None,
         };
         Some(note)
     }

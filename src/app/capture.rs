@@ -21,10 +21,13 @@ use crate::{
         find_last_session, group_separator, read_tail_bytes, read_times, restore_separator,
         session_name_notice, tail_lines_len, tail_start, timed_chunks, timed_ranges,
     },
-    commands::report::{Note, Report},
+    commands::{
+        Origin,
+        report::{Note, Report},
+    },
     comments,
     configs::{Mode, settings::RestoreMode},
-    event::Event,
+    event::{Cause, Event},
     notification::ToastLevel,
     overlays::{
         ErrorDialog, FilePathDialog, Overlay, SessionBrowser,
@@ -184,7 +187,7 @@ impl App {
         match self.recorder.recording().filter(|_| changed) {
             Some(Stream::Full) => {
                 self.recorder.stop();
-                self.emit(Event::RecordingStopped);
+                self.emit(Event::RecordingStopped { cause: None });
             }
             Some(Stream::Text) => {
                 let source = self.capture_source();
@@ -679,6 +682,24 @@ impl App {
                 self.open_capture_dialog(self.mode_stream());
                 None
             }
+        }
+    }
+
+    /// The recording started or stopped by `origin` published (MAX-288), `before` the one
+    /// running before its action: nothing when it didn't change (a start refused, the dialog
+    /// opened)
+    pub fn publish_recording(&mut self, origin: &Origin, before: Option<Stream>) {
+        let after = self.recording();
+        if after == before {
+            return;
+        }
+        if before.is_some() {
+            let cause = Some(Cause::from(origin));
+            self.emit(Event::RecordingStopped { cause });
+        }
+        if let Some(stream) = after {
+            let (stream, cause) = (stream.as_str(), Cause::from(origin));
+            self.emit(Event::RecordingStarted { stream, cause });
         }
     }
 

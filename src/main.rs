@@ -31,7 +31,7 @@ use crate::{
         AppConfig, ConfigsError, KeyResolver, KeywordHighlight, LinksConfig, PlotsConfig,
         RawSideView, SettingsConfig, ThemeConfig, profiles::with_profiles,
     },
-    event::Event,
+    event::{Cause, Event},
     link::{Address, ByteSource, LinkConfig, LinkError},
     notification::ToastLevel,
     overlays::{ErrorDialog, Overlay},
@@ -498,7 +498,8 @@ impl Runtime {
         // files not read again (MAX-240)
         if let Some(profiles) = app.take_profiles_due() {
             // its failure has its dialog: no command waits for it
-            let _ = lay_profiles(app, &self.global, &mut self.highlight_rules, profiles);
+            let rules = &mut self.highlight_rules;
+            let _ = lay_profiles(app, &self.global, rules, profiles, Cause::link());
             redraw = true;
         }
         // once the link's stack is laid, so they're that stack's (MAX-9, MAX-247)
@@ -533,7 +534,9 @@ impl Runtime {
                 }
                 // `profile load` / `unload`, at once: the next command of the chain sees it
                 UpdateEffect::LayProfiles(profiles) => {
-                    let laid = lay_profiles(app, &self.global, &mut self.highlight_rules, profiles);
+                    let rules = &mut self.highlight_rules;
+                    let cause = Cause::from(&caller.origin);
+                    let laid = lay_profiles(app, &self.global, rules, profiles, cause);
                     let report = match laid {
                         Ok(()) => Report::from(app.profiles_note()),
                         Err(message) => Report::shown(message),
@@ -591,7 +594,9 @@ impl Runtime {
                 app.set_links(config.links);
                 app.set_plots(config.plots);
                 self.status_bar = config.status_bar;
+                let before = app.setting_values();
                 let reloaded = app.apply_reload(config.settings, config.key_resolver);
+                app.publish_reload(&caller.origin, before);
                 app.present(caller, Report::from(reloaded));
                 sync_api(&mut self.api_server, &self.instance, app);
                 app.warn_shadowed_keys();
@@ -768,13 +773,14 @@ fn run_tui(app: &mut App, runtime: &mut Runtime) -> io::Result<()> {
 
 /// `profiles` laid over the config files `global`, which aren't read again (MAX-240): the
 /// parts a profile changes given to the app, the highlight rules here, and the profiles'
-/// warnings said. When one doesn't load, its error in a dialog and the stack in use stays,
-/// the error given back too
+/// warnings said; published as `cause` laid them (MAX-288). When one doesn't load, its error
+/// in a dialog and the stack in use stays, the error given back too
 fn lay_profiles(
     app: &mut App,
     global: &AppConfig,
     highlight_rules: &mut Vec<KeywordHighlight>,
     profiles: Vec<String>,
+    cause: Cause,
 ) -> Result<(), String> {
     match with_profiles(global, &AppConfig::profiles_dir(), &profiles) {
         Ok(laid) => {
@@ -782,10 +788,11 @@ fn lay_profiles(
             let config = RuntimeConfig::new(laid);
             *highlight_rules = config.highlight_rules;
             let (keys, triggers) = (config.key_resolver, config.triggers);
-            app.apply_profiles(profiles, keys, triggers, config.plots);
+            app.apply_profiles(profiles.clone(), keys, triggers, config.plots);
             for text in config.warnings.into_iter().skip(known) {
                 app.emit(Event::ConfigWarning { text });
             }
+            app.emit(Event::ProfilesLaid { profiles, cause });
             Ok(())
         }
         Err(err) => {

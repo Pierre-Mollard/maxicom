@@ -30,7 +30,7 @@ use crate::{
     },
     capture::{
         CaptureDevice, CaptureLine, CommentsSave, Recorder, RecordingWriter, ScreenshotFormat,
-        Session, Stream,
+        Session, Stream, clean_session_name,
     },
     commands::{
         Access, Origin,
@@ -104,7 +104,7 @@ pub mod types;
 pub mod wait_for;
 
 pub use line_mode::LineMode;
-pub use terminal_mode::{TerminalMode, UntracedYank};
+pub use terminal_mode::{TerminalMode, TerminalModes, UntracedYank};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputContext {
@@ -195,6 +195,8 @@ pub struct App {
     pub notifications: NotificationManager,
     /// Every event emitted, for the API's subscribers (MAX-284)
     pub events: EventLog,
+    /// The terminal's modes last published (MAX-288)
+    terminal_seen: TerminalModes,
     pub viewport: ViewportSize,
     frame_areas: FrameAreas,
     frame_map: FrameMap,
@@ -436,6 +438,7 @@ impl App {
             overlay: None,
             notifications: NotificationManager::new(),
             events: EventLog::default(),
+            terminal_seen: TerminalModes::default(),
             viewport: ViewportSize::default(),
             frame_areas: FrameAreas::default(),
             frame_map: FrameMap::default(),
@@ -510,6 +513,7 @@ impl App {
         };
         app.fit_mode_to_link();
         app.warn_shadowed_keys();
+        app.terminal_seen = app.terminal_mode.modes();
         app
     }
 
@@ -1135,7 +1139,9 @@ impl App {
                             stream,
                             include_session,
                         } => {
+                            let before = self.recording();
                             report.extend(self.start_capture(&path, stream, include_session));
+                            self.publish_recording(origin, before);
                             UpdateEffect::None
                         }
                         OverlayResponse::HandledNotify { message, warn } => {
@@ -1373,6 +1379,30 @@ impl App {
         self.run_fired(&fired);
         self.watch_mash(chunk);
         self.watch_texts(chunk);
+        self.publish_terminal_modes();
+    }
+
+    /// What changed in the terminal's modes since they were last published (MAX-288): each
+    /// switch turned, the title, the size. After a chunk received, and each tick for the size
+    /// the window or a restore changed
+    fn publish_terminal_modes(&mut self) {
+        let now = self.terminal_mode.modes();
+        if now == self.terminal_seen {
+            return;
+        }
+        let before = std::mem::replace(&mut self.terminal_seen, now.clone());
+        for ((mode, was), (_, on)) in before.switches.into_iter().zip(now.switches) {
+            if on != was {
+                self.emit(Event::TerminalMode { mode, on });
+            }
+        }
+        if now.title != before.title {
+            self.emit(Event::Title { title: now.title });
+        }
+        if now.size != before.size {
+            let (rows, cols) = now.size;
+            self.emit(Event::TermSize { rows, cols });
+        }
     }
 
     pub fn mash(&self) -> Option<&Mash> {
@@ -1513,6 +1543,21 @@ impl App {
         } else {
             Note::info(format!("Triggers armed: {armed}"))
         }
+    }
+
+    /// The triggers armed now, published as `origin` armed or disarmed them (MAX-288); none
+    /// when there's no trigger, as nothing was armed
+    fn publish_armed(&mut self, origin: &Origin) {
+        if self.triggers.is_empty() {
+            return;
+        }
+        let armed = self
+            .armed_triggers()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let cause = Cause::from(origin);
+        self.emit(Event::TriggersArmed { armed, cause });
     }
 
     /// The counts of the triggers back to zero, or the one named's, with a notice (MAX-220)
@@ -1802,6 +1847,7 @@ impl App {
 
     /// Returns true when something on screen changed with time alone (needs a redraw)
     pub fn tick(&mut self) -> bool {
+        self.publish_terminal_modes();
         self.follow_device();
         self.recorder.flush_if_due();
         self.save_comments(CommentsSave::Due);
@@ -2131,7 +2177,9 @@ impl App {
                 UpdateEffect::None
             }
             AppAction::ToggleRecording => {
+                let before = self.recording();
                 report.notes.extend(self.toggle_recording());
+                self.publish_recording(origin, before);
                 UpdateEffect::None
             }
             AppAction::ScrollTo(index) => {
@@ -2160,7 +2208,9 @@ impl App {
                 UpdateEffect::None
             }
             AppAction::StartRecording { path, stream } => {
+                let before = self.recording();
                 report.extend(self.start_capture(&path, stream, false));
+                self.publish_recording(origin, before);
                 UpdateEffect::None
             }
             AppAction::OpenOverlay(overlay) => {
@@ -2191,11 +2241,24 @@ impl App {
                 UpdateEffect::None
             }
             AppAction::Work { start, outcome } => {
+                let before = self.client_work(origin);
                 report.notes.push(self.set_work(origin, start, outcome));
+                let after = self.client_work(origin);
+                if let Some(at_work) = after.filter(|_| after != before) {
+                    let cause = Cause::from(origin);
+                    self.emit(Event::Work { at_work, cause });
+                }
                 UpdateEffect::None
             }
             AppAction::Narrate(text) => {
+                let before = self.client_narration(origin);
                 report.notes.push(self.set_narration(origin, text));
+                let after = self.client_narration(origin);
+                if after != before {
+                    let text = after.flatten();
+                    let cause = Cause::from(origin);
+                    self.emit(Event::Narrate { text, cause });
+                }
                 UpdateEffect::None
             }
             AppAction::StartMash(mash) => {
@@ -2307,21 +2370,34 @@ impl App {
             // `link-save` and `link-delete` (MAX-185): a refusal stops the chain
             AppAction::SaveLink(link) => {
                 match self.store_link(&link, None) {
-                    Ok(notes) => report.notes.extend(notes),
+                    Ok(notes) => {
+                        report.notes.extend(notes);
+                        let (name, cause) = (link.name, Cause::from(origin));
+                        self.emit(Event::LinkSaved { name, cause });
+                    }
                     Err(err) => report.fail(format!("link-save: {err}")),
                 }
                 UpdateEffect::None
             }
             AppAction::DeleteLink(link) => {
                 match self.remove_link(&link) {
-                    Ok(note) => report.notes.push(note),
+                    Ok(note) => {
+                        report.notes.push(note);
+                        let (name, cause) = (link.name, Cause::from(origin));
+                        self.emit(Event::LinkDeleted { name, cause });
+                    }
                     Err(err) => report.fail(format!("link-delete: {err}")),
                 }
                 UpdateEffect::None
             }
             AppAction::NameSession(name) => {
                 match self.name_session(&name) {
-                    Ok(named) => report.notes.push(named),
+                    Ok(named) => {
+                        report.notes.push(named);
+                        let name = clean_session_name(&name);
+                        let cause = Cause::from(origin);
+                        self.emit(Event::SessionNamed { name, cause });
+                    }
                     Err(err) => report.fail(format!("session-name: {err}")),
                 }
                 UpdateEffect::None
@@ -2369,29 +2445,47 @@ impl App {
             }
             AppAction::ToggleTriggers => {
                 report.notes.push(self.toggle_triggers(None));
+                self.publish_armed(origin);
                 UpdateEffect::None
             }
             AppAction::ArmTriggers { on, name } => {
                 report.notes.push(self.arm_triggers(on, name.as_deref()));
+                self.publish_armed(origin);
                 UpdateEffect::None
             }
             AppAction::ResetTriggers(name) => {
                 report.notes.push(self.reset_trigger_hits(name.as_deref()));
+                let cause = Cause::from(origin);
+                self.emit(Event::TriggersReset { name, cause });
                 UpdateEffect::None
             }
             AppAction::AddTrigger { name, rule } => {
-                report.notes.push(self.add_trigger(&name, &rule, origin));
+                let added = self.add_trigger(&name, &rule, origin);
+                if added.level != ToastLevel::Warn {
+                    let armed = self.armed_triggers().contains(&name.as_str());
+                    let cause = Cause::from(origin);
+                    self.emit(Event::TriggerAdded { name, armed, cause });
+                }
+                report.notes.push(added);
                 UpdateEffect::None
             }
             AppAction::RemoveTrigger(name) => {
                 report.notes.push(self.remove_trigger(&name));
+                let cause = Cause::from(origin);
+                self.emit(Event::TriggerRemoved { name, cause });
                 UpdateEffect::None
             }
             AppAction::AddComment { anchor, text } => {
                 let source = CommentSource::of(origin);
-                let comment = Comment::new(anchor, source, text, jiff::Timestamp::now());
+                let comment = Comment::new(anchor, source, text.clone(), jiff::Timestamp::now());
                 self.comments.add(comment);
                 self.comments.drop_before(self.rx_bytes.start());
+                let cause = Cause::from(origin);
+                self.emit(Event::CommentAdded {
+                    offset: anchor,
+                    text,
+                    cause,
+                });
                 UpdateEffect::None
             }
             AppAction::FoldComments(target, fold) => {
@@ -2399,12 +2493,17 @@ impl App {
                 UpdateEffect::None
             }
             AppAction::ClearComments => {
-                let text = match self.comments.clear() {
+                let count = self.comments.clear();
+                let text = match count {
                     0 => "No comment".to_string(),
                     1 => "1 comment cleared".to_string(),
                     count => format!("{count} comments cleared"),
                 };
                 report.notes.push(Note::info(text).in_slot("comments"));
+                if count > 0 {
+                    let cause = Cause::from(origin);
+                    self.emit(Event::CommentsCleared { count, cause });
+                }
                 UpdateEffect::None
             }
             AppAction::ShowPlot(name) => {
@@ -3166,18 +3265,46 @@ impl App {
 
     /// `key` published with `origin` as its cause, when `get` gives other than `before`
     fn publish_setting(&mut self, origin: &Origin, key: SettingKey, before: Value) {
+        self.publish_setting_by(Cause::from(origin), key, before);
+    }
+
+    /// `publish_setting` for a cause that isn't an origin (`config`, MAX-288); true when it
+    /// changed
+    fn publish_setting_by(&mut self, cause: Cause, key: SettingKey, before: Value) -> bool {
         let value = match query::setting(self, key) {
-            value if value == before => return,
+            value if value == before => return false,
             Value::Bool(on) => SettingValue::On(on),
             Value::Text(word) => SettingValue::Word(word),
             value => unreachable!("a setting is on/off or a word, not {value:?}"),
         };
-        let (setting, cause) = (key.name(), Cause::from(origin));
+        let setting = key.name();
         self.emit(Event::SettingChanged {
             setting,
             value,
             cause,
         });
+        true
+    }
+
+    /// Every setting's value as `get` gives it, taken before a reload (MAX-288)
+    pub fn setting_values(&self) -> Vec<Value> {
+        (SettingKey::ALL.iter())
+            .map(|key| query::setting(self, *key))
+            .collect()
+    }
+
+    /// A reload `origin` asked published (MAX-288): a `setting-changed` with the cause
+    /// `config` for each setting the files changed from `before` (`setting_values`), then
+    /// `config-reloaded` naming them
+    pub fn publish_reload(&mut self, origin: &Origin, before: Vec<Value>) {
+        let mut settings = Vec::new();
+        for (key, before) in SettingKey::ALL.into_iter().zip(before) {
+            if self.publish_setting_by(Cause::config(), key, before) {
+                settings.push(key.name().to_string());
+            }
+        }
+        let cause = Cause::from(origin);
+        self.emit(Event::ConfigReloaded { settings, cause });
     }
 
     fn cycle_setting(&mut self, key: SettingKey) -> Option<Note> {

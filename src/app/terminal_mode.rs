@@ -601,6 +601,28 @@ impl TerminalMode {
         }
     }
 
+    /// What the device set of the terminal and its size, compared after each chunk to
+    /// publish what changed (MAX-288)
+    pub fn modes(&self) -> TerminalModes {
+        let screen = self.vt100_parser.screen();
+        let events = self.vt100_parser.callbacks();
+        TerminalModes {
+            switches: [
+                ("cursor-keys", screen.application_cursor()),
+                (
+                    "mouse",
+                    screen.mouse_protocol_mode() != vt100::MouseProtocolMode::None,
+                ),
+                ("bracketed-paste", screen.bracketed_paste()),
+                ("focus-reports", events.focus_reports),
+                ("size-reports", events.size_reports),
+                ("alternate-screen", screen.alternate_screen()),
+            ],
+            title: events.title.clone(),
+            size: self.get_vt100_size(),
+        }
+    }
+
     /// The window title the device set last (OSC 0 / 2), until a link switch (MAX-275)
     pub fn device_title(&self) -> Option<&str> {
         self.vt100_parser.callbacks().title.as_deref()
@@ -3512,6 +3534,16 @@ impl SearchHost for TerminalSearch<'_> {
     fn back_to_origin(&mut self) -> bool {
         self.mode.back_to_origin()
     }
+}
+
+/// The terminal's state as the device sets it (MAX-288): its switches by name (`cursor-keys`
+/// application or normal, mouse reporting asked, bracketed paste, focus and size reports
+/// asked, the alternate screen), the title it set last, its rows and columns
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TerminalModes {
+    pub switches: [(&'static str, bool); 6],
+    pub title: Option<String>,
+    pub size: (u16, u16),
 }
 
 #[cfg(test)]

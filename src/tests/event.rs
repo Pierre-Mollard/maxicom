@@ -223,7 +223,7 @@ fn capture_events_say_their_notes() {
             Note::warn("Session not restored: too much data came in while asking"),
         ),
         (
-            Event::RecordingStopped,
+            Event::RecordingStopped { cause: None },
             Note::warn("Full recording stopped: the device changed"),
         ),
         (group(false), Note::info("Loaded 3 sessions")),
@@ -267,6 +267,7 @@ fn config_and_screen_events_say_their_notes() {
 /// One event of each kind, for the JSON tests (MAX-284): a new kind must be added here
 fn one_of_each() -> Vec<Event> {
     let text = || "x".to_string();
+    let cause = || Cause::from(&Origin::Input);
     vec![
         Event::LinkOpened {
             label: text(),
@@ -328,7 +329,7 @@ fn one_of_each() -> Vec<Event> {
         Event::SessionRestored { span: text() },
         Event::RestoreFailed { error: text() },
         Event::RestoreOverflowed,
-        Event::RecordingStopped,
+        Event::RecordingStopped { cause: None },
         Event::GroupLoaded {
             message: text(),
             warn: false,
@@ -393,11 +394,76 @@ fn one_of_each() -> Vec<Event> {
         },
         Event::MashDone { until: text() },
         Event::MashStopped { why: text() },
+        Event::RecordingStarted {
+            stream: "full",
+            cause: cause(),
+        },
+        Event::TriggersArmed {
+            armed: vec![text()],
+            cause: cause(),
+        },
+        Event::TriggersReset {
+            name: None,
+            cause: cause(),
+        },
+        Event::TriggerAdded {
+            name: text(),
+            armed: true,
+            cause: cause(),
+        },
+        Event::TriggerRemoved {
+            name: text(),
+            cause: cause(),
+        },
+        Event::CommentAdded {
+            offset: 4,
+            text: text(),
+            cause: cause(),
+        },
+        Event::CommentsCleared {
+            count: 2,
+            cause: cause(),
+        },
+        Event::LinkSaved {
+            name: text(),
+            cause: cause(),
+        },
+        Event::LinkDeleted {
+            name: text(),
+            cause: cause(),
+        },
+        Event::SessionNamed {
+            name: Some(text()),
+            cause: cause(),
+        },
+        Event::ProfilesLaid {
+            profiles: vec![text()],
+            cause: Cause::link(),
+        },
+        Event::Work {
+            at_work: true,
+            cause: cause(),
+        },
+        Event::Narrate {
+            text: Some(text()),
+            cause: cause(),
+        },
+        Event::ConfigReloaded {
+            settings: vec![text()],
+            cause: cause(),
+        },
+        Event::TerminalMode {
+            mode: "cursor-keys",
+            on: true,
+        },
+        Event::Title { title: None },
+        Event::TermSize { rows: 24, cols: 80 },
     ]
 }
 
 /// MAX-284 (step 2c): what reaches the device or the link is silent, whoever did it: its
-/// result told them. In JSON an action's cause is the origin's kind as `status` says it, with
+/// result told them; so are the session's actions of MAX-288 step 2, and a recording stopped
+/// by someone. In JSON an action's cause is the origin's kind as `status` says it, with
 /// the trigger's or the hook's name, or `link` for what an open sets itself; the line
 /// settings' framing as written (`8N1`), the flow as a config word; a setting's value as
 /// `get` gives it, on/off or a word; a replay's delay only for `delay`.
@@ -409,10 +475,15 @@ fn device_actions_are_silent_with_their_cause() {
         .iter()
         .position(|kind| *kind == "line-settings")
         .unwrap()..];
-    assert_eq!(actions.len(), 14);
+    assert_eq!(actions.len(), 31);
     for event in actions {
         assert_eq!(event.note(), None, "{event:?}");
     }
+    // MAX-288 (step 2): a recording stopped by someone is silent, as they were told; when the
+    // device changed it says so
+    let stopped = |cause| Event::RecordingStopped { cause };
+    assert_eq!(stopped(Some(Cause::from(&Origin::Input))).note(), None);
+    assert!(stopped(None).note().is_some());
     let json = |event: &Event| serde_json::to_value(event).unwrap();
     assert_eq!(
         json(&actions[0]),
@@ -551,15 +622,15 @@ seen_table!(app_action_seen, APP_ACTIONS, AppAction, {
     AppAction::FocusGained(_) => Planned(5, &["focus"]),
     AppAction::ToggleSetting(_) | AppAction::SetSetting(..) => Events(&["setting-changed"]),
     AppAction::ToggleRecording | AppAction::StartRecording { .. } => {
-        Planned(2, &["recording-started"])
+        Events(&["recording-started", "recording-stopped"])
     },
-    AppAction::ResizeTerminal { .. } => Planned(2, &["term-size"]),
+    AppAction::ResizeTerminal { .. } => Events(&["term-size"]),
     AppAction::ScrollTo(_) => No(VIEW_ONLY),
     AppAction::Select(..) | AppAction::SelectClear => Planned(5, &["selection"]),
     AppAction::ToggleAttach | AppAction::SetAttached(_) => {
         Events(&["link-opening", "link-detached"])
     },
-    AppAction::ReloadConfig => Planned(3, &["config-reloaded"]),
+    AppAction::ReloadConfig => Events(&["config-reloaded", "setting-changed"]),
     AppAction::Redraw => No("draws the screen again: nothing changes"),
     AppAction::DisconnectClients => No("the clients see their connection close"),
     AppAction::OpenOverlay(_)
@@ -582,8 +653,8 @@ seen_table!(app_action_seen, APP_ACTIONS, AppAction, {
     AppAction::LineControl(_) => Events(&["line-level", "break-sent"]),
     AppAction::PauseCommands(_) => No("a job's sleep: the job's events say the job"),
     AppAction::Open(_) | AppAction::OpenLink(_) => Events(&["link-opening"]),
-    AppAction::SaveLink(_) | AppAction::DeleteLink(_) => Planned(2, &["links-changed"]),
-    AppAction::NameSession(_) => Planned(2, &["session-named"]),
+    AppAction::SaveLink(_) | AppAction::DeleteLink(_) => Events(&["link-saved", "link-deleted"]),
+    AppAction::NameSession(_) => Events(&["session-named"]),
     AppAction::Replay { .. } | AppAction::ReplayAt { .. } => Events(&["replay-started"]),
     AppAction::StopReplay => Events(&["replay-stopped"]),
     AppAction::ControlReplay(_) => Events(&["replay-control"]),
@@ -591,23 +662,23 @@ seen_table!(app_action_seen, APP_ACTIONS, AppAction, {
     AppAction::SaveScreenshot(_) => No("writes the file its command names, which it says"),
     AppAction::QueueCommands(_) => Planned(8, &["job-started", "job-done", "job-failed"]),
     AppAction::ToggleTriggers | AppAction::ArmTriggers { .. } => {
-        Planned(2, &["triggers-armed"])
+        Events(&["triggers-armed"])
     },
-    AppAction::ResetTriggers(_) => Planned(2, &["triggers-reset"]),
-    AppAction::AddTrigger { .. } => Planned(2, &["trigger-added"]),
-    AppAction::RemoveTrigger(_) => Planned(2, &["trigger-removed"]),
-    AppAction::AddComment { .. } => Planned(2, &["comment-added"]),
+    AppAction::ResetTriggers(_) => Events(&["triggers-reset"]),
+    AppAction::AddTrigger { .. } => Events(&["trigger-added"]),
+    AppAction::RemoveTrigger(_) => Events(&["trigger-removed"]),
+    AppAction::AddComment { .. } => Events(&["comment-added"]),
     AppAction::FoldComments(..) => Planned(5, &["comments-folded"]),
-    AppAction::ClearComments => Planned(2, &["comments-cleared"]),
+    AppAction::ClearComments => Events(&["comments-cleared"]),
     AppAction::ShowPlot(_) | AppAction::StepPlot(_) => Events(&["setting-changed"]),
     AppAction::TogglePlotFreeze => Planned(7, &["plot-frozen"]),
-    AppAction::LayProfiles(_) => Planned(2, &["profiles-laid"]),
+    AppAction::LayProfiles(_) => Events(&["profiles-laid"]),
     AppAction::DismissToast(_) | AppAction::DismissToasts => {
         No("the user's screen: a notice going away changes nothing")
     },
     AppAction::Notify(..) => Planned(7, &["notice"]),
-    AppAction::Work { .. } => Planned(2, &["work"]),
-    AppAction::Narrate(_) => Planned(2, &["narrate"]),
+    AppAction::Work { .. } => Events(&["work"]),
+    AppAction::Narrate(_) => Events(&["narrate"]),
     AppAction::StartMash(_) => Events(&["mash-started"]),
     AppAction::WaitFor(_) => No("a step of its job: what came in is the job's answer"),
     AppAction::SearchSessions(_) => No("its hits are its job's answer"),
@@ -621,14 +692,14 @@ seen_table!(action_seen, ACTIONS, Action, {
     Action::App(_) => No("decided by `app_action_seen`"),
     Action::TransmitRaw(_) => Stream("tx"),
     Action::LineInput(LineInputAction::Submit | LineInputAction::Interrupt) => Stream("tx"),
-    Action::LineInput(LineInputAction::AutoResizeRemoteToWidth) => Planned(2, &["term-size"]),
+    Action::LineInput(LineInputAction::AutoResizeRemoteToWidth) => Events(&["term-size"]),
     Action::LineInput(_) => No("the line being typed: maxicom's own until it is sent"),
     Action::Terminal(
         TerminalAction::Key(_) | TerminalAction::Paste(_) | TerminalAction::MouseReport(_),
     ) => Stream("tx"),
     Action::Terminal(
         TerminalAction::AutoResizeRemoteToEmulator | TerminalAction::AutoResizeEmulatorToViewer,
-    ) => Planned(2, &["term-size"]),
+    ) => Events(&["term-size"]),
     Action::Terminal(TerminalAction::Screenshot(_)) => {
         No("writes a screenshot file, which it says")
     },

@@ -1905,6 +1905,87 @@ fn setting_changes_are_published() {
     );
 }
 
+/// MAX-288 (step 2): the session's actions are published with who did them, once they took
+/// effect: a trigger added, its arming, its counts reset, removed; a comment added, the
+/// comments cleared; a recording started and stopped; a client at work and
+/// narrating, then done (its narration gone with it). A refusal publishes nothing.
+/// How: a named client's chain, its device level on, on a test app fed a line; then
+/// `trigger on` with no trigger.
+#[test]
+fn session_actions_are_published() {
+    let mut app = app();
+    app.feed_rx(b"boot\r\n");
+    // arming a trigger reaches the device: a trigger sends
+    app.settings.api.device = crate::configs::Level::On;
+    let dir = std::env::temp_dir().join(format!("maxicom_test_{}_published", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let record = dir.join("rec").display().to_string().replace('\\', "/");
+    app.client_connected(1);
+    let client = Origin::Client {
+        conn: 1,
+        name: Some("agent".to_string()),
+    };
+    let since = app.events.last();
+    let line = format!(
+        "work start; narrate flashing; trigger add a boot 'notify info hi'; trigger off; \
+         trigger reset; trigger remove a; comment hi; comments clear; record-start text {record}; \
+         record-stop; work done"
+    );
+    let run = |app: &mut App, origin: Origin, line: &str| {
+        let chain = crate::commands::parse(line).unwrap();
+        let _ = app.run_for_client(origin, chain);
+        while let Some((caller, action)) = app.next_command_action(Instant::now()) {
+            app.update_for(&caller, action);
+        }
+    };
+    run(&mut app, client.clone(), &line);
+    let published: Vec<(&str, serde_json::Value)> = (app.events.after(since))
+        .map(|logged| {
+            let json = serde_json::to_value(&logged.event).unwrap();
+            (logged.event.kind(), json)
+        })
+        .filter(|(kind, _)| !matches!(*kind, "setting-changed" | "line-level"))
+        .collect();
+    let kinds: Vec<&str> = published.iter().map(|(kind, _)| *kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            "work",
+            "narrate",
+            "trigger-added",
+            "triggers-armed",
+            "triggers-reset",
+            "trigger-removed",
+            "comment-added",
+            "comments-cleared",
+            "recording-started",
+            "recording-stopped",
+            "work",
+        ]
+    );
+    let cause = serde_json::json!({ "kind": "client", "name": "agent" });
+    for (kind, json) in &published {
+        assert_eq!(json["cause"], cause, "{kind}");
+    }
+    let field = |at: usize, name: &str| published[at].1[name].clone();
+    assert_eq!(field(1, "text"), "flashing");
+    assert_eq!(
+        (field(2, "name"), field(2, "armed")),
+        ("a".into(), true.into())
+    );
+    assert_eq!(field(3, "armed"), serde_json::json!([]));
+    assert_eq!(field(6, "text"), "hi");
+    assert_eq!(field(7, "count"), 1);
+    assert_eq!(field(8, "stream"), "text");
+    assert_eq!(field(10, "at_work"), false);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let since = app.events.last();
+    run(&mut app, client, "trigger on");
+    assert_eq!(app.events.after(since).count(), 0);
+}
+
 /// MAX-219: `set` puts a setting of more than two values to the value named, from any value it
 /// has: `get` then gives it, one `setting-changed` says so; set to the value it has, nothing
 /// changes and nothing is published. A value it doesn't take is refused with its values.
@@ -2178,6 +2259,114 @@ fn reload_takes_the_files_settings() {
     let scroller = app.line_mode.scroller();
     assert_eq!((scroller.view_width, scroller.view_height), (100, 30));
     assert_eq!(reloaded, Note::info("Config reloaded"));
+}
+
+/// MAX-288 (step 4): what the device sets of the terminal is published as it changes, once:
+/// each switch on then off, the title set then cleared; the size, whoever changed it; a chunk
+/// that changes nothing publishes nothing.
+/// How: the switches' sequences fed on, a title, then all off and the title cleared, a plain
+/// line; then `resize`.
+#[test]
+fn terminal_modes_are_published() {
+    let mut app = app();
+    let published = |app: &mut App, since| -> Vec<serde_json::Value> {
+        (app.events.after(since))
+            .map(|logged| serde_json::to_value(&logged.event).unwrap())
+            .collect()
+    };
+    let switches = ["?1", "?1000", "?2004", "?1004", "?2048", "?1049"];
+    let set = |on: char| -> String {
+        let all: Vec<String> = switches
+            .iter()
+            .map(|mode| format!("\x1b[{mode}{on}"))
+            .collect();
+        all.concat()
+    };
+    let mode = |mode: &str, on: bool| serde_json::json!({ "kind": "terminal-mode", "mode": mode, "on": on });
+    let names = [
+        "cursor-keys",
+        "mouse",
+        "bracketed-paste",
+        "focus-reports",
+        "size-reports",
+        "alternate-screen",
+    ];
+
+    let since = app.events.last();
+    app.feed_rx(format!("{}\x1b]2;build 42\x07", set('h')).as_bytes());
+    let mut expected: Vec<serde_json::Value> = names.iter().map(|name| mode(name, true)).collect();
+    expected.push(serde_json::json!({ "kind": "title", "title": "build 42" }));
+    // the size reports' answer goes out: the size itself doesn't change
+    let on = published(&mut app, since);
+    assert_eq!(on, expected);
+
+    let since = app.events.last();
+    app.feed_rx(format!("{}\x1b]2;\x07plain\r\n", set('l')).as_bytes());
+    let mut expected: Vec<serde_json::Value> = names.iter().map(|name| mode(name, false)).collect();
+    expected.push(serde_json::json!({ "kind": "title" }));
+    assert_eq!(published(&mut app, since), expected);
+
+    let since = app.events.last();
+    app.feed_rx(b"nothing new\r\n");
+    assert_eq!(published(&mut app, since), Vec::<serde_json::Value>::new());
+
+    let since = app.events.last();
+    app.update(Action::App(AppAction::ResizeTerminal {
+        rows: 30,
+        cols: 100,
+    }));
+    app.tick();
+    assert_eq!(
+        published(&mut app, since),
+        [serde_json::json!({ "kind": "term-size", "rows": 30, "cols": 100 })]
+    );
+}
+
+/// MAX-288 (step 3): a reload publishes each setting the files changed, its cause `config`,
+/// then `config-reloaded` naming them with who asked; one changing nothing names none.
+/// How: local echo and the encoding toggled by the user, a reload of the default files by a
+/// trigger, then the same reload again.
+#[test]
+fn reload_publishes_what_the_files_changed() {
+    let mut app = app();
+    app.toggle_setting(&Origin::Input, SettingKey::LocalEcho);
+    app.toggle_setting(&Origin::Input, SettingKey::TextEncoding);
+    let keys = || KeyResolver::try_new(&KeyBindingsConfig::default()).unwrap();
+    let trigger = Origin::Trigger("boot".to_string());
+    let reload = |app: &mut App| {
+        let since = app.events.last();
+        let before = app.setting_values();
+        let _ = app.apply_reload(SettingsConfig::default(), keys());
+        app.publish_reload(&trigger, before);
+        (app.events.after(since))
+            .map(|logged| serde_json::to_value(&logged.event).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let config = serde_json::json!({ "kind": "config" });
+    assert_eq!(
+        reload(&mut app),
+        [
+            serde_json::json!({
+                "kind": "setting-changed", "setting": "local-echo", "value": false,
+                "cause": config,
+            }),
+            serde_json::json!({
+                "kind": "setting-changed", "setting": "encoding", "value": "utf8",
+                "cause": config,
+            }),
+            serde_json::json!({
+                "kind": "config-reloaded", "settings": ["local-echo", "encoding"],
+                "cause": { "kind": "trigger", "name": "boot" },
+            }),
+        ]
+    );
+    assert_eq!(
+        reload(&mut app),
+        [serde_json::json!({
+            "kind": "config-reloaded", "settings": [],
+            "cause": { "kind": "trigger", "name": "boot" },
+        })]
+    );
 }
 
 /// MAX-168: a link that isn't written is shown in terminal mode, whatever the settings say:

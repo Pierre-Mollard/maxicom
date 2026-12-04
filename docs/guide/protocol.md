@@ -481,7 +481,7 @@ who did it.
 
 | Field | Type | Is |
 | --- | --- | --- |
-| `kind` | string | `input` (a key typed), `command-line`, `key-binding`, `trigger`, `profile`, `client` (a program), or `link` (what opening the link sets by itself) |
+| `kind` | string | `input` (a key typed), `command-line`, `key-binding`, `trigger`, `profile`, `client` (a program), `link` (what opening the link sets by itself), or `config` (what a reload of the config files set) |
 | `name` | string | The trigger's name, the profile's, the program's. Left out for the others, and for a program that gave no name |
 
 ### Events with a cause
@@ -499,8 +499,23 @@ who did it.
 | `replay-control` | `control` (`"pause"`, `"resume"`, `"delay"` or `"restart"`), `delay_ms` (number, for `delay` only) |
 | `transfer-started` | `direction` (`"send"` or `"receive"`), `name` (string), `size` (number or `null`), `protocol` (string or `null`) |
 | `mash-started` | `until` (string): the text that ends it |
+| `recording-started` | `stream` (`"text"` or `"full"`) |
+| `triggers-armed` | `armed` (array of strings): the triggers armed after |
+| `triggers-reset` | `name` (string): the trigger whose count went back to 0, left out for all of them |
+| `trigger-added` | `name` (string), `armed` (boolean): added with `trigger add`, or one of that name replaced |
+| `trigger-removed` | `name` (string) |
+| `comment-added` | `offset` (number): the byte it comes after, as `raw-since` counts; `text` (string) |
+| `comments-cleared` | `count` (number) |
+| `link-saved`, `link-deleted` | `name` (string): the saved link of `links.toml` |
+| `session-named` | `name` (string): left out when the name was taken away |
+| `profiles-laid` | `profiles` (array of strings): the stack laid. Its cause is `link` when a saved link opened with its profiles |
+| `work` | `at_work` (boolean): a program says it's at work, or done |
+| `narrate` | `text` (string): what a program says it is doing, left out when it stopped |
+| `config-reloaded` | `settings` (array of strings): the settings the files changed, each said first by its `setting-changed` with the cause `config` |
 
-Each of these also has `cause`, as above.
+Each of these also has `cause`, as above. They come only when the action took
+effect: a `trigger on` with no trigger, a recording that didn't start, a
+link that couldn't be saved publish nothing.
 
 ### The link
 
@@ -546,10 +561,22 @@ Each of these also has `cause`, as above.
 | `restore-overflowed` | None |
 | `sessions-pruned` | `message` (string) |
 | `backup-off` | `error` (string) |
-| `recording-stopped` | None |
+| `recording-stopped` | `cause`, as above, when someone stopped it; left out when a full recording stopped as the device changed |
 | `group-loaded` | `message` (string), `warn` (boolean) |
 | `config-warning` | `text` (string) |
 | `screen-warning` | `text` (string) |
+
+### The terminal
+
+What the device sets in terminal mode, and the terminal's size, come as
+they change: compared after each chunk received, so a mode turned on and
+off within one chunk says nothing. They have no `cause`.
+
+| Kind | Fields |
+| --- | --- |
+| `terminal-mode` | `mode` (string), `on` (boolean). The modes: `cursor-keys` (the application cursor keys, `APP` in the status bar), `mouse` (the device asked for mouse reports), `bracketed-paste`, `focus-reports`, `size-reports` (in-band resize reports, mode 2048), `alternate-screen` (a full-screen program runs) |
+| `title` | `title` (string): the window title the device set, left out when it cleared it |
+| `term-size` | `rows` (number), `cols` (number): the terminal's new size, from the window, the auto size, `resize` or a restore |
 
 A future version can add kinds and fields within the same `api` version:
 ignore the ones you don't know.

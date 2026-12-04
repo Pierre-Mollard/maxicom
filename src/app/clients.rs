@@ -152,6 +152,22 @@ impl App {
         note
     }
 
+    /// Whether the client `origin` is at work (MAX-288); none when it isn't a client
+    pub fn client_work(&self, origin: &Origin) -> Option<bool> {
+        let Origin::Client { conn, .. } = origin else {
+            return None;
+        };
+        Some(self.clients.get(conn)?.work.is_some())
+    }
+
+    /// What the client `origin` narrates (MAX-288); none when it isn't a client
+    pub fn client_narration(&self, origin: &Origin) -> Option<Option<String>> {
+        let Origin::Client { conn, .. } = origin else {
+            return None;
+        };
+        Some(self.clients.get(conn)?.narration.clone())
+    }
+
     /// `text` in the box of client `conn` (MAX-298): its `notify`, its outcome; kept there
     /// when it disconnects while the box still shows it. Shown as maxicom's own when the
     /// client is gone
