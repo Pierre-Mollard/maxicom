@@ -785,11 +785,9 @@ fn commands_that_ask_the_user() {
         asking(Asks::Always),
         [
             "command-line",
-            "directory",
             "enter-copy-mode",
             "enter-search",
             "enter-search-backward",
-            "help",
             "link-settings",
             "quit",
             "record",
@@ -797,7 +795,6 @@ fn commands_that_ask_the_user() {
             "screenshot-bytes",
             "screenshot-text",
             "search",
-            "sessions",
             "settings",
         ]
     );

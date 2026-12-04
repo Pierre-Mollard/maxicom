@@ -3829,6 +3829,7 @@ fn every_command_shows_what_it_did() {
             "info Trigger a added, armed",
         ),
         ("trigger remove a", "error trigger: no trigger named 'a'"),
+        ("plots", "popup Query"),
         ("plot", "info [plot] Plot key-value"),
         ("profile", "info [profiles] No profile laid"),
         ("flow hw", ""),

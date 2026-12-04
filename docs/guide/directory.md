@@ -127,3 +127,18 @@ than `free`.
 On Windows, only opening the port tells whether it's free. The test opens it
 with its settings unchanged, which may reset a board. A port held by another
 maxicom is found by its lock instead, without opening it.
+
+## For a script
+
+In a trigger's or a profile's line, or for a program through the
+[API](api.md), `directory` opens nothing and gives both tabs instead:
+`links`, the saved links of this machine (each with its `name`, `address`,
+`kind`, its `baud` and `framing` when it has them, and its `state`), and
+`ports`, the serial ports (each with its `port`, its USB `device` and `id`
+when known, and its `state`). When `links.toml` didn't load, `links_error`
+says why in place of `links`.
+
+The serial ports are tested as above. The TCP links aren't: their test waits
+for an answer, so their `state` is `unprobed`. A state is one word: `free`,
+`in-use`, `busy`, `no-access`, `missing`, `no-lock` or `error`, with a
+`detail` for who holds the port, the group to join, or the error.

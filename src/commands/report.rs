@@ -53,7 +53,7 @@ pub enum Failure {
 
 /// A query's answer: its name, the command as it ran (`get local-echo`, MAX-285) and its value
 /// (MAX-165)
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Answer {
     pub query: &'static str,
     pub command: String,
@@ -62,7 +62,7 @@ pub struct Answer {
 
 /// What an action reports: its notes in the order they came, then its failure if it failed,
 /// what the rest of its chain waits for (a `sleep`, an `open`, a `mash`), or a query's answer
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq)]
 #[must_use = "a report is for who started the action: present it or add it to its report"]
 pub struct Report {
     pub notes: Vec<Note>,

@@ -16,10 +16,15 @@ use crate::{
         selection::Selected,
         triggers::TriggerSource,
     },
+    capture::{Session, SessionFilter, list_sessions},
     comments::CommentSource,
     configs::{Mode, settings::RawSideView},
-    link::{LinkKind, serial::LineLevel},
-    overlays::{MarkRow, SettingKey},
+    link::{
+        Address, LinkKind,
+        probe::{ProbeState, probe_port},
+        serial::{LineLevel, port_names},
+    },
+    overlays::{Directory, HelpCategory, MarkRow, SettingKey, help::tab_rows},
 };
 
 /// `status`: the link (its name, kind and state, its baud, framing and flow, DTR and RTS), the
@@ -346,6 +351,186 @@ fn config_word(value: impl serde::Serialize) -> Value {
         Ok(toml::Value::String(word)) => Value::Text(word),
         _ => unreachable!("a setting's enum is written as a word"),
     }
+}
+
+/// `help` (MAX-306), for a trigger, a profile or a client (the user gets the popup): the keys
+/// by where they work, as the help's tabs list them, `[commands]`' named ones among them: each
+/// key as typed (the prefix's after the prefix), the name of what it runs, and its help
+pub fn help(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
+    let prefix = app.key_resolver.prefix.to_string();
+    let places = HelpCategory::ALL.into_iter().filter_map(|category| {
+        let place = category.place()?;
+        let rows = tab_rows(app, category).into_iter().map(|row| {
+            let key = match category {
+                HelpCategory::Prefix => format!("{prefix} {}", row.key),
+                _ => row.key,
+            };
+            Value::Map(vec![
+                ("key".to_string(), Value::Text(key)),
+                ("name".to_string(), Value::Text(row.name)),
+                ("help".to_string(), Value::Text(row.help)),
+            ])
+        });
+        Some((place.to_string(), Value::List(rows.collect())))
+    });
+    Ok(Value::Map(places.collect()))
+}
+
+/// `sessions [filter]...` (MAX-306), for a trigger, a profile or a client (the user gets the
+/// browser): the session backups of the session folder, oldest first, kept by the filters
+/// `search-sessions` takes (`device:` `since:` `until:` `in:`); each with its stem, its name
+/// when given, its device, when it started and ended, its size, whether it still records, and
+/// the day, the week and the month it started in, local as the browser groups them
+pub fn sessions(app: &mut App, args: &[ArgValue]) -> Result<Value, String> {
+    let words: Vec<&str> = (args.iter())
+        .map(|word| match word {
+            ArgValue::String(word) => word.as_str(),
+            _ => unreachable!("sessions' filters are words"),
+        })
+        .collect();
+    let (filter, taken) = SessionFilter::from_words(&words)?;
+    if let Some(word) = words.get(taken) {
+        return Err(format!(
+            "'{word}' isn't a filter: device:, since:, until: or in:"
+        ));
+    }
+    let dir = app.sessions_dir().ok_or("no session folder")?;
+    let listed = list_sessions(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
+    // the newest first from the folder
+    let kept = listed.iter().rev().filter(|session| filter.keeps(session));
+    Ok(Value::List(kept.map(session_value).collect()))
+}
+
+/// A session as `sessions` gives it
+fn session_value(session: &Session) -> Value {
+    let mut entries = vec![("stem".to_string(), Value::text(&session.stem))];
+    if let Some(name) = session.name() {
+        entries.push(("name".to_string(), Value::text(name)));
+    }
+    entries.push(("device".to_string(), Value::text(session.port_tag())));
+    if let Some(started) = session.started {
+        entries.push(("start".to_string(), time(started)));
+    }
+    if let Some(ended) = session.ended {
+        entries.push(("end".to_string(), time(ended)));
+    }
+    entries.extend([
+        ("size".to_string(), Value::Int(session.size as i64)),
+        ("running".to_string(), Value::Bool(session.running)),
+    ]);
+    if let Some(started) = session.started {
+        let day = crate::clock::local(started).date();
+        entries.extend([
+            (
+                "day".to_string(),
+                Value::text(day.strftime("%Y-%m-%d").to_string()),
+            ),
+            (
+                "week".to_string(),
+                Value::text(day.strftime("%G-W%V").to_string()),
+            ),
+            (
+                "month".to_string(),
+                Value::text(day.strftime("%Y-%m").to_string()),
+            ),
+        ]);
+    }
+    Value::Map(entries)
+}
+
+/// `directory` (MAX-306), for a trigger, a profile or a client (the user gets the popup): the
+/// directory's two tabs, the saved links of this machine and the serial ports the system
+/// lists, each with its state as the directory's test finds it. Serial ports only are tested,
+/// without opening them where the system allows: a TCP test waits for its answer, so a TCP
+/// link is `unprobed`
+pub fn directory(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
+    let directory = app.directory(port_names());
+    Ok(directory_value(&directory, probe_port))
+}
+
+/// The directory's tabs as `directory` gives them, each serial port's state from `probe`:
+/// `links` (each with its name, its address, its kind, its baud and framing for a link that
+/// has them, and its state) or `links_error` when `links.toml` didn't load, then `ports`
+/// (each with its name, its USB device and `vid:pid` when known, and its state). A state is a
+/// word, with its `detail` when it has one (who holds the port, the group to join)
+pub fn directory_value(directory: &Directory, probe: impl Fn(&str) -> ProbeState) -> Value {
+    let state = |entries: &mut Vec<(String, Value)>, state: Option<ProbeState>| {
+        let word = state.as_ref().map_or("unprobed", ProbeState::word);
+        entries.push(("state".to_string(), Value::text(word)));
+        if let Some(detail) = state.as_ref().and_then(ProbeState::detail) {
+            entries.push(("detail".to_string(), Value::text(detail)));
+        }
+    };
+    let mut tabs = Vec::new();
+    match &directory.links {
+        Ok(links) => {
+            let links = links.iter().map(|(link, config)| {
+                let kind = config.address.kind();
+                let mut entries = vec![
+                    ("name".to_string(), Value::text(&link.name)),
+                    (
+                        "address".to_string(),
+                        Value::text(config.address.to_string()),
+                    ),
+                    ("kind".to_string(), Value::text(kind.word())),
+                ];
+                if kind.has_line_settings() {
+                    let line = &config.line;
+                    entries.push(("baud".to_string(), Value::Int(i64::from(line.baud))));
+                    entries.push(("framing".to_string(), Value::text(line.framing.to_string())));
+                }
+                let probed = match &config.address {
+                    Address::Serial(port) => Some(probe(port)),
+                    _ => None,
+                };
+                state(&mut entries, probed);
+                Value::Map(entries)
+            });
+            tabs.push(("links".to_string(), Value::List(links.collect())));
+        }
+        Err(err) => tabs.push(("links_error".to_string(), Value::text(err))),
+    }
+    let ports = directory.ports.iter().map(|port| {
+        let mut entries = vec![("port".to_string(), Value::text(port))];
+        if let Some(details) = directory.details.get(port) {
+            if let Some(device) = &details.device {
+                entries.push(("device".to_string(), Value::text(device)));
+            }
+            if let Some(id) = &details.id {
+                entries.push(("id".to_string(), Value::text(id)));
+            }
+        }
+        state(&mut entries, Some(probe(port)));
+        Value::Map(entries)
+    });
+    tabs.push(("ports".to_string(), Value::List(ports.collect())));
+    Value::Map(tabs)
+}
+
+/// `plots` (MAX-306): the plots of `plots.toml` by name, in the file's order, the one shown
+/// (`none` when off), and for that one whether its chart is frozen and each series with its
+/// newest value, a series still without one left with its name alone. The values are the
+/// live ones: freezing stops the chart, not the series
+pub fn plots(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
+    let names = app.plots().names().into_iter().map(Value::Text).collect();
+    let mut entries = vec![("plots".to_string(), Value::List(names))];
+    let Some(plot) = app.plot() else {
+        entries.push(("shown".to_string(), Value::text("none")));
+        return Ok(Value::Map(entries));
+    };
+    let series = plot.data().series().iter().map(|series| {
+        let mut entries = vec![("name".to_string(), Value::text(&series.name))];
+        if let Some(last) = series.last() {
+            entries.push(("last".to_string(), Value::Float(last)));
+        }
+        Value::Map(entries)
+    });
+    entries.extend([
+        ("shown".to_string(), Value::text(&plot.name)),
+        ("frozen".to_string(), Value::Bool(plot.is_frozen())),
+        ("series".to_string(), Value::List(series.collect())),
+    ]);
+    Ok(Value::Map(entries))
 }
 
 /// `marks` (MAX-283), for a trigger, a profile or a client (the user gets the popup): each

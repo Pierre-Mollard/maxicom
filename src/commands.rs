@@ -546,7 +546,13 @@ pub static COMMANDS: &[CommandSpec] = {
             "Screenshot the terminal as plain text",
         )
         .asking(Asks::Always),
-        CommandSpec::action("help", A::Help, "Open the help").asking(Asks::Always),
+        CommandSpec::popup(
+            "help",
+            &[],
+            A::Help,
+            query::help,
+            "Open the help: the keys by where they work, and the commands",
+        ),
         CommandSpec::action("settings", A::Settings, "Open the settings").asking(Asks::Always),
         CommandSpec::action("record", A::Record, "Start / stop recording (text or full)")
             .asking(Asks::Always),
@@ -672,14 +678,26 @@ pub static COMMANDS: &[CommandSpec] = {
         ),
         CommandSpec::action("clear", A::Clear, "Clear the view, the history a scroll up"),
         CommandSpec::action("clear-history", A::ClearHistory, "Clear the history"),
-        CommandSpec::action("sessions", A::Sessions, "Open the session backups")
-            .asking(Asks::Always),
-        CommandSpec::action(
-            "directory",
-            A::Directory,
-            "Open the directory: the serial ports to switch to",
+        CommandSpec::popup(
+            "sessions",
+            &[ArgSpec {
+                name: "filter",
+                kind: ArgKind::String,
+                optional: true,
+            }],
+            A::Sessions,
+            query::sessions,
+            "Open the session backups; to a script, the sessions kept: sessions device:ttyUSB0 \
+             since:2026-11",
         )
-        .asking(Asks::Always),
+        .repeating(),
+        CommandSpec::popup(
+            "directory",
+            &[],
+            A::Directory,
+            query::directory,
+            "Open the directory: the serial ports to switch to",
+        ),
         CommandSpec::action("exit-prefix", A::ExitPrefix, "Leave the prefix"),
         CommandSpec::action("toggle-attach", A::ToggleAttach, "Detach / attach the link")
             .reaching_device(),
@@ -1577,6 +1595,12 @@ pub static COMMANDS: &[CommandSpec] = {
         )
         .reaching_device()
         .repeating(),
+        CommandSpec::query(
+            "plots",
+            &[],
+            query::plots,
+            "Show the plots of plots.toml, the one shown and each series' last value",
+        ),
         CommandSpec::build(
             "plot",
             &[ArgSpec {

@@ -96,6 +96,11 @@ impl App {
         self.sessions_dir = dir;
     }
 
+    /// The session folder the browser reads, none without one (MAX-306)
+    pub fn sessions_dir(&self) -> Option<&std::path::Path> {
+        self.sessions_dir.as_deref()
+    }
+
     /// A new session backup: for the device switched to, after its restore (MAX-12, MAX-187),
     /// and for new line settings on the same port (MAX-173)
     pub fn restart_session(&mut self) {

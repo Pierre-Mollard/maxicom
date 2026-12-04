@@ -282,7 +282,7 @@ impl PlotSeries {
         &self.points
     }
 
-    #[cfg(test)]
+    /// The newest value, for `plots` (MAX-306); none without a point
     pub fn last(&self) -> Option<f64> {
         self.points.back().map(|(_, y)| *y)
     }

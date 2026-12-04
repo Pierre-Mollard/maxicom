@@ -162,6 +162,24 @@ goes on. `frozen` shows after the plot's name and its buttons. The plot
 still collects what comes in: `Ctrl-a G` again jumps back to now, with
 everything received in between.
 
+## Reading the values from a script
+
+`plots` gives the plots of `plots.toml` by name (`plots`) and the one shown
+(`shown`, `none` when off). With one shown, it also gives `frozen` and its
+`series`, each with its `name` and its `last` value, left out before its
+first number. The values are the live ones, frozen chart or not:
+
+```text
+plots: key-value, sensors, tagged
+shown: key-value
+frozen: false
+series:
+  name: temp
+  last: 25.5
+```
+
+A program reads it through the [API](api.md), `last` as a JSON number.
+
 ## When the plot starts over
 
 The plot empties when you switch to another device, when a replay starts or

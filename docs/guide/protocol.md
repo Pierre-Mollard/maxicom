@@ -304,7 +304,7 @@ them, as the result would: `{"job": 4, "notes": [...], "values": [...]}`.
 | Code | The job stopped because |
 | --- | --- |
 | 107 | A command failed: the link couldn't do it, a file wasn't there, a `wait-for` timed out |
-| 111 | A command was refused by the levels, or needs you at the keyboard (`help`, `mark` without a letter) |
+| 111 | A command was refused by the levels, or needs you at the keyboard (`settings`, `mark` without a letter) |
 | 112 | You refused a command in the ask popup, or didn't answer within `ask_timeout` |
 | 113 | It was cancelled: by this session's `cancel`, by yours, by `disconnect-clients` |
 
@@ -553,7 +553,7 @@ A getter's value becomes JSON this way:
 | Value | JSON |
 | --- | --- |
 | A text | A string |
-| A number | A number, always an integer |
+| A number | A number: an integer, or with a fraction for a measure (a plot's value, `plots`) |
 | An on/off | A boolean |
 | A list | An array |
 | Named values | An object, its members in the getter's order |

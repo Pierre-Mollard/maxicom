@@ -34,7 +34,7 @@ pub struct Ask {
 
 /// What a client's job did (MAX-284), its `run`'s reply: the notes its commands gave, the
 /// answers of its queries, and why it stopped if it didn't end
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Outcome {
     pub notes: Vec<String>,
     pub answers: Vec<Answer>,

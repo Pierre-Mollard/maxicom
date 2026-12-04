@@ -43,7 +43,7 @@ fn commands_lists_every_command() {
 /// suggestions, an enum's values; a command of `[commands]` its chain, asking always when one
 /// of its commands does, its access the widest of its commands'; an unknown name fails.
 /// How: `baud`, `mark` (bare: waits for its letter), `trigger`, `status`, `board-reset`, a
-/// named `keys` running `help`, `zz`.
+/// named `prefs` running `settings`, `zz`.
 #[test]
 fn commands_shows_one_command() {
     let mut app = app();
@@ -100,15 +100,15 @@ fn commands_shows_one_command() {
         ]
     );
     app.key_resolver.commands.push(NamedCommand {
-        name: "keys".to_string(),
-        run: "help".to_string(),
+        name: "prefs".to_string(),
+        run: "settings".to_string(),
         help: String::new(),
-        invocations: crate::commands::parse("help").unwrap(),
+        invocations: crate::commands::parse("settings").unwrap(),
     });
-    let keys = lines(&mut app, &named("keys"));
-    assert!(keys.contains(&"help: help".to_string()), "{keys:?}");
-    assert!(keys.contains(&"asks: always".to_string()), "{keys:?}");
-    assert!(keys.contains(&"access: control".to_string()), "{keys:?}");
+    let prefs = lines(&mut app, &named("prefs"));
+    assert!(prefs.contains(&"help: settings".to_string()), "{prefs:?}");
+    assert!(prefs.contains(&"asks: always".to_string()), "{prefs:?}");
+    assert!(prefs.contains(&"access: control".to_string()), "{prefs:?}");
     assert_eq!(
         commands(&mut app, &named("zz")),
         Err("unknown command 'zz'".to_string())
@@ -117,7 +117,7 @@ fn commands_shows_one_command() {
 
 /// MAX-293: headless, `quit` asks nothing of a client, which runs it at once, and a named
 /// command of it neither; the other commands that ask still do. With a screen, it asks.
-/// How: `quit`, a named `bye` running `quit` and `help`, with a screen then headless.
+/// How: `quit`, a named `bye` running `quit` and `settings`, with a screen then headless.
 #[test]
 fn commands_quit_asks_nothing_headless() {
     let mut app = app();
@@ -134,13 +134,13 @@ fn commands_quit_asks_nothing_headless() {
             .find(|line| line.starts_with("asks: "))
             .unwrap()
     };
-    for name in ["quit", "bye", "help"] {
+    for name in ["quit", "bye", "settings"] {
         assert_eq!(asks(&mut app, name), "asks: always", "{name}");
     }
     app.set_headless();
     assert_eq!(asks(&mut app, "quit"), "asks: never");
     assert_eq!(asks(&mut app, "bye"), "asks: never");
-    assert_eq!(asks(&mut app, "help"), "asks: always");
+    assert_eq!(asks(&mut app, "settings"), "asks: always");
 }
 
 /// MAX-283 (step 4): bare, `get` gives every setting by name, a switch as a yes or no, the
@@ -180,6 +180,250 @@ fn get_gives_the_settings() {
     }
     assert_eq!(one(&mut app, "mode"), Value::text("line"));
     assert_eq!(one(&mut app, "local-echo"), Value::Bool(true));
+}
+
+/// MAX-306 (step 3d): `plots` gives the plots of `plots.toml` in its order and the one shown,
+/// `none` when off; with one shown, whether its chart is frozen and each series' newest value,
+/// a number with its fraction (`Value::Float`), a JSON number for a client.
+/// How: the demo plots, off; `key-value` shown and fed `temp` twice and `hum` once; frozen.
+#[test]
+fn plots_gives_the_series_last_values() {
+    let mut app = app();
+    app.set_plots(crate::configs::plots::tests::demo_plots());
+    let names = app.plots().names();
+    let off = plots(&mut app, &[]).unwrap();
+    assert_eq!(
+        off,
+        Value::Map(vec![
+            (
+                "plots".to_string(),
+                Value::List(names.iter().map(Value::text).collect())
+            ),
+            ("shown".to_string(), Value::text("none")),
+        ])
+    );
+
+    app.show_plot(Some("key-value"));
+    app.feed_rx(b"temp=20\ntemp=25.5\nhum=3\n");
+    let shown = plots(&mut app, &[]).unwrap();
+    assert_eq!(
+        shown.lines()[1..],
+        [
+            "shown: key-value",
+            "frozen: false",
+            "series:",
+            "  name: temp",
+            "  last: 25.5",
+            "  name: hum",
+            "  last: 3",
+        ]
+    );
+    let Value::List(series) = field(&shown, "series") else {
+        panic!("series isn't a list")
+    };
+    assert_eq!(
+        crate::api::json(field(&series[0], "last")),
+        serde_json::json!(25.5)
+    );
+    app.toggle_plot_freeze();
+    let frozen = plots(&mut app, &[]).unwrap();
+    assert_eq!(field(&frozen, "frozen"), &Value::Bool(true));
+}
+
+/// MAX-306 (step 3c): `directory` gives the saved links, each with its address, kind, line
+/// settings when it has some and state, then the ports with their state: the serial ones
+/// tested, a TCP link `unprobed`; a state's holder apart in `detail`. A `links.toml` that
+/// didn't load gives its error in place of the links.
+/// How: a saved port and a saved TCP link, two ports, a probe saying one busy; then an error.
+#[test]
+fn directory_gives_the_links_and_the_ports() {
+    use crate::{
+        configs::links::SavedLink,
+        link::{Address, LinkConfig, Protocol, probe::ProbeState},
+        overlays::Directory,
+    };
+    let app = app();
+    let port = Address::Serial("/dev/ttyUSB0".to_string());
+    let tcp = Address::Tcp("bench:23".to_string(), Protocol::Raw);
+    let config = |address: &Address| LinkConfig {
+        address: address.clone(),
+        line: app.link_config().line,
+    };
+    let saved = |name: &str, address: &Address| {
+        let config = config(address);
+        (
+            SavedLink::from_config(name.to_string(), &config, None),
+            config,
+        )
+    };
+    let links = vec![saved("board", &port), saved("bridge", &tcp)];
+    let ports = vec!["/dev/ttyUSB0".to_string(), "/dev/ttyUSB1".to_string()];
+    let directory = Directory::new(ports.clone(), &port).with_links(Ok(links), &port);
+    let probe = |port: &str| match port {
+        "/dev/ttyUSB1" => ProbeState::Busy(Some("minicom (1234)".to_string())),
+        _ => ProbeState::Free,
+    };
+    assert_eq!(
+        directory_value(&directory, probe).lines(),
+        [
+            "links:",
+            "  name: board",
+            "  address: /dev/ttyUSB0",
+            "  kind: serial",
+            "  baud: 115200",
+            "  framing: 8N1",
+            "  state: free",
+            "  name: bridge",
+            "  address: tcp://bench:23",
+            "  kind: tcp",
+            "  state: unprobed",
+            "ports:",
+            "  port: /dev/ttyUSB0",
+            "  state: free",
+            "  port: /dev/ttyUSB1",
+            "  state: busy",
+            "  detail: minicom (1234)",
+        ]
+    );
+
+    let broken = Directory::new(ports, &port).with_links(Err("bad toml".to_string()), &port);
+    let lines = directory_value(&broken, probe).lines();
+    assert_eq!(lines[0], "links_error: bad toml");
+}
+
+/// MAX-306 (step 3b): `sessions` gives the session backups, oldest first, each with its stem,
+/// device, start and end, size, whether it records, and its day, week and month; kept by
+/// `search-sessions`' filters. A word that isn't a filter is refused, as is no session folder.
+/// How: two sessions without meta (their start from their stem); bare, `device:ttyusb1`,
+/// `in:2026-12-01`, `boot`; then an app with no folder.
+#[test]
+fn sessions_lists_the_backups() {
+    let dir = crate::capture::tests::temp_dir("query_sessions");
+    let stems = ["20261201_100000000_ttyUSB0", "20261202_100000000_ttyUSB1"];
+    for stem in stems {
+        let folder = dir.join(stem);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(format!("{stem}.raw")), "boot\n").unwrap();
+    }
+    let mut app = app();
+    app.set_sessions_dir(Some(dir.clone()));
+    let words = |words: &[&str]| -> Vec<ArgValue> {
+        (words.iter())
+            .map(|word| ArgValue::String(word.to_string()))
+            .collect()
+    };
+    let listed = |app: &mut App, filter: &[&str]| -> Vec<Value> {
+        match sessions(app, &words(filter)).unwrap() {
+            Value::List(listed) => listed,
+            other => panic!("not a list: {other:?}"),
+        }
+    };
+    let all = listed(&mut app, &[]);
+    let stem = |session: &Value| field(session, "stem").clone();
+    assert_eq!(
+        all.iter().map(stem).collect::<Vec<_>>(),
+        stems.map(Value::text)
+    );
+    let Value::Map(first) = &all[0] else {
+        panic!("not a map")
+    };
+    let names: Vec<&str> = first.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "stem", "device", "start", "end", "size", "running", "day", "week", "month"
+        ]
+    );
+    assert_eq!(
+        [
+            field(&all[0], "device"),
+            field(&all[0], "size"),
+            field(&all[0], "running"),
+            field(&all[0], "day"),
+            field(&all[0], "week"),
+            field(&all[0], "month"),
+        ],
+        [
+            &Value::text("ttyUSB0"),
+            &Value::Int(5),
+            &Value::Bool(false),
+            &Value::text("2026-12-01"),
+            &Value::text("2026-W49"),
+            &Value::text("2026-12"),
+        ]
+    );
+
+    let one = listed(&mut app, &["device:ttyusb1"]);
+    assert_eq!(
+        one.iter().map(stem).collect::<Vec<_>>(),
+        [Value::text(stems[1])]
+    );
+    let day = listed(&mut app, &["in:2026-12-01"]);
+    assert_eq!(
+        day.iter().map(stem).collect::<Vec<_>>(),
+        [Value::text(stems[0])]
+    );
+    assert_eq!(
+        sessions(&mut app, &words(&["boot"])),
+        Err("'boot' isn't a filter: device:, since:, until: or in:".to_string())
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let mut app = crate::app::tests::app();
+    assert_eq!(
+        sessions(&mut app, &[]),
+        Err("no session folder".to_string())
+    );
+}
+
+/// MAX-306 (step 3a): `help` gives the keys by where they work, the help's tabs in their
+/// order without the commands' one: each key as typed, the prefix's after the prefix, the name
+/// of what it runs and its help, a `[commands]` one's too.
+/// How: the default keymap: its places, `Ctrl-a h` running the named `board-reset`, `q` in
+/// the popups.
+#[test]
+fn help_gives_the_keys_by_place() {
+    let mut app = app();
+    let value = help(&mut app, &[]).unwrap();
+    let Value::Map(places) = &value else {
+        panic!("not a map: {value:?}")
+    };
+    let names: Vec<&str> = places.iter().map(|(place, _)| place.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "prefix",
+            "direct",
+            "copy-mode",
+            "search",
+            "line-mode",
+            "terminal-mode",
+            "popups"
+        ]
+    );
+    let row = |place: &str, key: &str| {
+        let Value::List(rows) = field(&value, place) else {
+            panic!("{place} isn't a list")
+        };
+        let found = rows
+            .iter()
+            .find(|row| field(row, "key") == &Value::text(key));
+        let row = found.unwrap_or_else(|| panic!("no {key} in {place}: {rows:?}"));
+        let text = |name| match field(row, name) {
+            Value::Text(text) => text.clone(),
+            other => panic!("{name} isn't a text: {other:?}"),
+        };
+        (text("name"), text("help"))
+    };
+    let prefix = app.key_resolver.prefix.to_string();
+    assert_eq!(
+        row("prefix", &format!("{prefix} h")),
+        (
+            "board-reset".to_string(),
+            "Pulse DTR, which resets most boards".to_string()
+        )
+    );
+    assert!(!row("popups", "q").0.is_empty());
 }
 
 /// MAX-306 (step 1): `status` gives the link's kind as a word and the line as fields: `baud`

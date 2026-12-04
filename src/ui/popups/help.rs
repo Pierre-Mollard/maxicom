@@ -1,4 +1,4 @@
-use std::{collections::HashMap, ops::Range};
+use std::ops::Range;
 
 use crossterm::event::{KeyCode, KeyModifiers};
 use tui_input::Input;
@@ -16,11 +16,11 @@ use ratatui::{
 use crate::{
     app::App,
     commands::COMMANDS,
-    configs::{
-        KeyBindingAction, KeyPattern, ThemeConfig,
-        keybindings::{BoundCommand, KeyBindingDialogAction},
+    configs::{KeyBindingAction, KeyPattern, ThemeConfig, keybindings::KeyBindingDialogAction},
+    overlays::{
+        HelpCategory, HelpDialog, PopupTarget,
+        help::{KeyRow, copy_sections, tab_rows},
     },
-    overlays::{HelpCategory, HelpDialog, PopupTarget},
     ui::{
         common::popup_area,
         popups::{Hints, cut, filepath::field_view, hint_spans, popup_block, render_scrollbar},
@@ -226,58 +226,6 @@ fn tab_lines(
     lines
 }
 
-/// A tab's keys, or its commands, as rows: a command's key is its usage, its name left out;
-/// what the filter looks through (MAX-274)
-fn tab_rows(app: &App, category: HelpCategory) -> Vec<KeyRow> {
-    let resolver = &app.key_resolver;
-    match category {
-        HelpCategory::Prefix => with_named(
-            &resolver.prefix_actions,
-            |a| a.help(),
-            &resolver.prefix_commands,
-        ),
-        HelpCategory::Direct => with_named(
-            &resolver.direct_actions,
-            |a| a.help(),
-            &resolver.direct_commands,
-        ),
-        HelpCategory::Commands => {
-            let command = |key: String, help: &str| KeyRow {
-                key,
-                name: String::new(),
-                help: help.to_string(),
-                order: Default::default(),
-            };
-            let named = (resolver.commands.iter()).map(|named| {
-                let help = if named.help.is_empty() {
-                    &named.run
-                } else {
-                    &named.help
-                };
-                command(named.name.clone(), help)
-            });
-            let specs = COMMANDS.iter().map(|spec| command(spec.usage(), spec.help));
-            named.chain(specs).collect()
-        }
-        HelpCategory::CopyMode => {
-            let (moves, scrolls) = copy_sections(app);
-            moves.into_iter().chain(scrolls).collect()
-        }
-        HelpCategory::Search => key_rows(&resolver.search_actions, |a| a.help().to_string()),
-        HelpCategory::LineMode => with_named(
-            &resolver.line_actions,
-            |a| a.help(),
-            &resolver.line_commands,
-        ),
-        HelpCategory::TerminalMode => with_named(
-            &resolver.terminal_actions,
-            |a| a.help(),
-            &resolver.terminal_commands,
-        ),
-        HelpCategory::Dialog => key_rows(&resolver.dialog_actions, |a| a.help().to_string()),
-    }
-}
-
 /// The rows of every tab matching `query` (MAX-274), its key, its name or its help holding it,
 /// case aside: under each tab's name and where its keys work, in the tabs' order
 fn filtered_lines(app: &App, query: &str, room: usize, theme: &ThemeConfig) -> Vec<Line<'static>> {
@@ -354,47 +302,6 @@ fn title_style(theme: &ThemeConfig) -> Style {
         .add_modifier(Modifier::BOLD)
 }
 
-/// Copy mode's keys in two sections: the moves and the keys running a named command, then the
-/// scrolls, which move the view and not the cursor
-fn copy_sections(app: &App) -> (Vec<KeyRow>, Vec<KeyRow>) {
-    let resolver = &app.key_resolver;
-    let (scrolls, moves): (Vec<_>, Vec<_>) = resolver
-        .copy_actions
-        .iter()
-        .partition(|(_, action)| action.is_scroll());
-    let moves = key_rows(moves, |action| action.help().to_string());
-    // the copy keys running a named command, and the direct ones no copy key takes
-    // (MAX-239)
-    let taken = |key: &KeyPattern| {
-        resolver.copy_actions.contains_key(key) || resolver.copy_commands.contains_key(key)
-    };
-    let direct_named = (resolver.direct_commands.iter()).filter(|(key, _)| !taken(key));
-    let mut bound = key_rows(&resolver.copy_commands, |command| command.help.clone());
-    bound.extend(key_rows(direct_named, |command| command.help.clone()));
-    let scrolls = key_rows(scrolls, |action| action.help().to_string());
-    // the direct scroll and pan keys a copy key doesn't take reach copy mode (MAX-143)
-    let direct = key_rows(
-        resolver
-            .direct_actions
-            .iter()
-            .filter(|(k, action)| action.is_navigation() && !taken(k)),
-        |action| action.help().to_string(),
-    );
-
-    let moves = moves.into_iter().chain(bound).collect();
-    let scrolls = scrolls.into_iter().chain(direct).collect();
-    (moves, scrolls)
-}
-
-/// One key of a tab: the key, the name of what it runs, and that one's help (MAX-239)
-#[derive(Clone)]
-struct KeyRow {
-    key: String,
-    name: String,
-    help: String,
-    order: (u8, u8, u32, bool),
-}
-
 impl KeyRow {
     /// ` key  help    name`, the key padded to `key_width`, the help in `room` columns and the
     /// name dimmed at their right end (MAX-274): what the key does is read first, the name is
@@ -429,36 +336,6 @@ impl KeyRow {
 
 /// The help's columns at least, beside the name: below, the name is left out (MAX-274)
 const MIN_HELP: usize = 20;
-
-/// The rows of `bindings` in the help's key order, the help of each from `help`
-fn key_rows<'a, A: std::fmt::Display + 'a>(
-    bindings: impl IntoIterator<Item = (&'a KeyPattern, &'a A)>,
-    help: impl Fn(&A) -> String,
-) -> Vec<KeyRow> {
-    let mut rows: Vec<_> = (bindings.into_iter())
-        .map(|(key, action)| KeyRow {
-            key: key.to_string(),
-            name: action.to_string(),
-            help: help(action),
-            order: key.help_order(),
-        })
-        .collect();
-    rows.sort_by_key(|row| row.order);
-    rows
-}
-
-/// The rows of a section's actions and of its keys running a named command (MAX-239), in
-/// the help's key order
-fn with_named<A: std::fmt::Display>(
-    actions: &HashMap<KeyPattern, A>,
-    help: impl Fn(&A) -> &'static str,
-    commands: &HashMap<KeyPattern, BoundCommand>,
-) -> Vec<KeyRow> {
-    let mut rows = key_rows(actions, |action| help(action).to_string());
-    rows.extend(key_rows(commands, |command| command.help.clone()));
-    rows.sort_by_key(|row| row.order);
-    rows
-}
 
 /// The lines of `rows`: the one-character keys first, then a blank line, a dimmed title and
 /// the longer ones (`Shift-PageDown`), each block its key column as wide as its longest key,

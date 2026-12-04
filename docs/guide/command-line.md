@@ -410,13 +410,35 @@ is open counts from the next open.
 
 #### Popups that answer
 
-`marks`, `triggers`, `notifications`, `clients` and `profiles` open their
-popup for you. In a trigger's or a profile's line, where no popup can open,
-they give their content instead, and the line goes on: the marks of each
-mode (a client's with its name in `client`), each trigger with its counts,
-its last fire and where it comes from, the notifications said, the
+`marks`, `triggers`, `notifications`, `clients`, `profiles`, `help`,
+`sessions` and `directory` open their popup for you. In a trigger's or a profile's line, where no popup can
+open, they give their content instead, and the line goes on: the marks of
+each mode (a client's with its name in `client`), each trigger with its
+counts, its last fire and where it comes from, the notifications said, the
 [API](api.md#the-clients-popup) clients connected, the profiles of the
 folder with their description and whether each is on and laid.
+
+`help` gives the keys by where they work, as the help's tabs list them:
+`prefix`, `direct`, `copy-mode`, `search`, `line-mode`, `terminal-mode` and
+`popups`. Each key has the key as you type it (`Ctrl-a h`, the prefix's
+written with the prefix), the `name` of the action or the named command it
+runs, and its `help`. So a script can tell you which key does what with
+your own `keymap.toml`.
+
+`sessions [filter]...` gives the session backups, the oldest first, kept by
+the filters `search-sessions` takes: `device:`, `since:`, `until:` and
+`in:`. Each has its `stem` (the folder's name, what `replay-at` takes), its
+`name` when you gave it one, its `device`, its `start` and `end` as
+[times](protocol.md#times) when known, its `size` in bytes, `running` while
+it still records, and the `day`, `week` and `month` it started in, local as
+the session browser groups them (`2026-12-01`, `2026-W49`, `2026-12`):
+
+```text
+sessions device:ttyUSB0 since:2026-W48
+```
+
+`directory` gives the saved links and the serial ports with their state,
+see [the directory](directory.md#for-a-script).
 
 #### The screen
 
@@ -573,6 +595,7 @@ and `trigger remove <name>` removes it. See
 | `plot off` | Hides it |
 | `plot` | Shows the next plot, off after the last |
 | `plot-freeze` | Freezes the chart, or gives it back live |
+| `plots` | Shows the plots of `plots.toml`, the one shown, and each of its series' last value |
 
 See [Plots](plots.md).
 

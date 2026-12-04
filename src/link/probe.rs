@@ -51,6 +51,36 @@ pub enum ProbeState {
     Error(String),
 }
 
+impl ProbeState {
+    /// The state as `directory` names it for a client (MAX-306): one word, its holder, group
+    /// or error given apart (`detail`)
+    pub fn word(&self) -> &'static str {
+        match self {
+            Self::Free => "free",
+            Self::InUse => "in-use",
+            Self::Busy(_) => "busy",
+            Self::NoAccess(_) => "no-access",
+            Self::Missing => "missing",
+            Self::NoLock => "no-lock",
+            Self::Reachable => "reachable",
+            Self::Refused => "refused",
+            Self::Unreachable => "unreachable",
+            Self::UnknownHost => "unknown-host",
+            Self::NoAnswer => "no-answer",
+            Self::Error(_) => "error",
+        }
+    }
+
+    /// What the word leaves out: who holds the port, the group to join, the error
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Busy(detail) | Self::NoAccess(detail) => detail.as_deref(),
+            Self::Error(err) => Some(err),
+            _ => None,
+        }
+    }
+}
+
 /// What `address` gives: a serial port tested without opening it, a TCP link by a connect
 /// closed at once, a replay's file by whether it's there
 pub fn probe(address: &Address) -> ProbeState {

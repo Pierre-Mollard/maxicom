@@ -352,13 +352,13 @@ fn automation_cant_run_what_asks_the_user() {
         }
     };
 
-    let chain = crate::commands::parse("help; send x").unwrap();
+    let chain = crate::commands::parse("settings; send x").unwrap();
     app.jobs.push(trigger.clone(), chain);
     drain(&mut app);
     assert!(app.overlay().is_none());
     assert_eq!(
         last_toast(&app),
-        "help: it opens what the user answers: only the user runs it (1 more not run)"
+        "settings: it opens what the user answers: only the user runs it (1 more not run)"
     );
 
     app.jobs
@@ -949,9 +949,9 @@ fn status_shows_the_session_and_the_jobs() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// MAX-283 (steps 5-6): `marks`, `triggers` and `notifications` have two faces: the user's
-/// opens the popup, a trigger's gives its value to nobody and its chain goes on, where it was
-/// refused before.
+/// MAX-283 (steps 5-6): `marks`, `triggers`, `notifications` and `help` (MAX-306) have two
+/// faces: the user's opens the popup, a trigger's gives its value to nobody and its chain goes
+/// on, where it was refused before.
 /// How: each from the command line, then a trigger's `<name>; send x`.
 #[test]
 fn popup_queries_open_their_popup_for_the_user_only() {
@@ -963,7 +963,7 @@ fn popup_queries_open_their_popup_for_the_user_only() {
         }
         effects
     };
-    for name in ["marks", "triggers", "notifications"] {
+    for name in ["marks", "triggers", "notifications", "help"] {
         let chain = crate::commands::parse(name).unwrap();
         app.update(Action::App(AppAction::QueueCommands(chain)));
         drain(&mut app);
@@ -971,6 +971,7 @@ fn popup_queries_open_their_popup_for_the_user_only() {
             Some(Overlay::Marks(_)) => "marks",
             Some(Overlay::Triggers(_)) => "triggers",
             Some(Overlay::Notices(_)) => "notifications",
+            Some(Overlay::Help(_)) => "help",
             _ => "none",
         };
         assert_eq!(popup, name);

@@ -1,14 +1,16 @@
 //! What a query gives back (MAX-165): a small tree of values, shown as text lines in the TUI
-//! and turned into JSON by the API (MAX-284). Its kinds come with their first query: a
-//! `Float` waits for one that gives it
+//! and turned into JSON by the API (MAX-284). Its kinds come with their first query: `Float`
+//! with `plots` (MAX-306)
 
 /// A query's value
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     /// A text, shown as it is: one on several lines (a screen) on lines of its own
     Text(String),
     /// A whole number: a count, a rate
     Int(i64),
+    /// A number with a fraction (MAX-306): a plot's value
+    Float(f64),
     /// Yes or no, shown as `true` or `false`
     Bool(bool),
     /// Values in order, shown on one line when they are all scalars
@@ -67,7 +69,7 @@ impl Value {
                     lines.push(format!("{indent}{}", bytes_line(row)));
                 }
             }
-            Self::Int(_) | Self::Bool(_) => {}
+            Self::Int(_) | Self::Float(_) | Self::Bool(_) => {}
         }
     }
 
@@ -78,6 +80,7 @@ impl Value {
             Self::Text(text) if text.contains('\n') => None,
             Self::Text(text) => Some(pictures(text)),
             Self::Int(n) => Some(n.to_string()),
+            Self::Float(n) => Some(n.to_string()),
             Self::Bool(yes) => Some(yes.to_string()),
             Self::List(items) if items.is_empty() => Some("none".to_string()),
             Self::Map(entries) if entries.is_empty() => Some("none".to_string()),

@@ -301,6 +301,8 @@ pub fn json(value: &Value) -> Json {
     match value {
         Value::Text(text) => json!(text),
         Value::Int(n) => json!(n),
+        // not finite: null, JSON has no number for it
+        Value::Float(n) => json!(n),
         Value::Bool(yes) => json!(yes),
         Value::List(items) => items.iter().map(json).collect(),
         Value::Bytes(bytes) => json!(BASE64_STANDARD.encode(bytes)),
