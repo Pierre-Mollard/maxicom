@@ -182,6 +182,64 @@ fn get_gives_the_settings() {
     assert_eq!(one(&mut app, "local-echo"), Value::Bool(true));
 }
 
+/// MAX-306 (step 1): `status` gives the link's kind as a word and the line as fields: `baud`
+/// a number, `framing` as the `framing` command takes it, `flow` and `encoding` as the
+/// settings files write them; a link without line settings has none of them, nor DTR and RTS.
+/// How: the default serial link, then RTS/CTS and CP437, then a raw TCP link.
+#[test]
+fn status_gives_the_line_fields() {
+    let mut app = app();
+    let fields = |app: &mut App| {
+        let status = status(app, &[]).unwrap();
+        let Value::Map(entries) = &status else {
+            panic!("not a map: {status:?}")
+        };
+        let names = ["kind", "baud", "framing", "flow", "dtr", "rts", "encoding"];
+        (entries.iter())
+            .filter(|(name, _)| names.contains(&name.as_str()))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let pairs = |pairs: &[(&str, Value)]| {
+        (pairs.iter())
+            .map(|(name, value)| (name.to_string(), value.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        fields(&mut app),
+        pairs(&[
+            ("kind", Value::text("serial")),
+            ("baud", Value::Int(115200)),
+            ("framing", Value::text("8N1")),
+            ("flow", Value::text("none")),
+            ("dtr", Value::text("unset")),
+            ("rts", Value::text("unset")),
+            ("encoding", Value::text("utf8")),
+        ])
+    );
+
+    let mut config = app.link_config().clone();
+    config.line.flow_control = crate::link::serial::FlowControl::RtsCts;
+    app.link_mut().set_config(config.clone());
+    app.update(Action::App(AppAction::SetEncoding(
+        crate::configs::settings::TextEncoding::Cp437,
+    )));
+    let status = status(&mut app, &[]).unwrap();
+    assert_eq!(field(&status, "flow"), &Value::text("rtscts"));
+    assert_eq!(field(&status, "encoding"), &Value::text("cp437"));
+
+    config.address =
+        crate::link::Address::Tcp("127.0.0.1:1".to_string(), crate::link::Protocol::Raw);
+    app.link_mut().set_config(config);
+    assert_eq!(
+        fields(&mut app),
+        pairs(&[
+            ("kind", Value::text("tcp")),
+            ("encoding", Value::text("cp437")),
+        ])
+    );
+}
+
 /// MAX-283 (step 4): every setting has its own name, which `get` parses and finds back.
 /// MAX-219: every setting is set by `set`, `mode`, `encoding` or `plot`, `set`'s with the
 /// values it lists, a switch's `on` and `off`.
@@ -616,6 +674,87 @@ fn rows_keep_their_numbers() {
     app.feed_rx(b"\x1b[?1049l");
     let ([_, after], _, _) = rows_parts(&rows(&mut app, &[]).unwrap());
     assert_eq!((during, after), (cleared, cleared));
+}
+
+/// A `matches` value's `total`, `cut` and its matches: number (line or row), column, text
+fn match_parts(value: &Value, number: &str) -> (i64, bool, Vec<(i64, i64, String)>) {
+    let (Value::Int(total), Value::Bool(cut), Value::List(found)) = (
+        field(value, "total"),
+        field(value, "cut"),
+        field(value, "matches"),
+    ) else {
+        panic!("not a matches value: {value:?}")
+    };
+    let found = found.iter().map(|hit| {
+        let (Value::Int(at), Value::Int(col), Value::Text(text)) =
+            (field(hit, number), field(hit, "col"), field(hit, "text"))
+        else {
+            panic!("not a match: {hit:?}")
+        };
+        (*at, *col, text.clone())
+    });
+    (*total, *cut, found.collect())
+}
+
+/// MAX-306 (step 2b): `matches` finds what the search finds, any case, in the mode shown by
+/// default: each match's line (as `history-since` counts) or row (as `rows-since` counts), its
+/// column and its line's text, the newest `count`, `total` and `cut`. `matches-bytes` reads
+/// hex; a query that isn't is refused, as is an empty text.
+/// How: line mode fed three lines, `boot` against the search's own matches, with a count of 2,
+/// `matches-bytes 6f6b` and `zz`; then a 5-row terminal scrollback fed 40 lines, `l3` in
+/// terminal mode, each row's text being `l` and its number.
+#[test]
+fn matches_finds_what_the_search_finds() {
+    let mut app = app();
+    app.update(Action::App(AppAction::ToggleSetting(SettingKey::Mode)));
+    app.feed_rx(b"Boot\r\nok\r\nboot BOOT\r\n");
+    let text = |text: &str| ArgValue::String(text.to_string());
+    let (total, cut, found) = match_parts(&matches(&mut app, &[text("boot")]).unwrap(), "line");
+    assert_eq!((total, cut), (3, false));
+    assert_eq!(
+        found,
+        [
+            (0, 0, "Boot".to_string()),
+            (2, 0, "boot BOOT".to_string()),
+            (2, 5, "boot BOOT".to_string()),
+        ]
+    );
+    let mut search = crate::app::search::SearchState {
+        query: tui_input::Input::from("boot"),
+        ..Default::default()
+    };
+    let view = crate::app::search::SearchView::from(app.settings());
+    search.update_matches_from_entries(app.line_mode.history(), view.display_mode, view.raw_view);
+    let searched: Vec<(i64, i64)> = (search.matches.iter())
+        .map(|hit| (hit.line_idx as i64, hit.col_idx as i64))
+        .collect();
+    let given: Vec<(i64, i64)> = found.iter().map(|(at, col, _)| (*at, *col)).collect();
+    assert_eq!(searched, given);
+
+    let two = [text("boot"), ArgValue::Enum("line"), ArgValue::Int(2)];
+    let (total, cut, found) = match_parts(&matches(&mut app, &two).unwrap(), "line");
+    assert_eq!((total, cut, found.len()), (3, true, 2));
+    assert_eq!(found[0].0, 2);
+    let bytes = matches_bytes(&mut app, &[text("6f6b")]).unwrap();
+    assert_eq!(match_parts(&bytes, "line").2, [(1, 0, "ok".to_string())]);
+    assert_eq!(
+        matches_bytes(&mut app, &[text("zz")]),
+        Err("'zz' isn't bytes in hex, like 1b 5b".to_string())
+    );
+    assert_eq!(
+        matches(&mut app, &[text("")]),
+        Err("no text to find".to_string())
+    );
+
+    let mut app = app_with(|settings| settings.terminal_mode.history_size = 5);
+    let lines: Vec<String> = (0..40).map(|n| format!("l{n}")).collect();
+    app.feed_rx(lines.join("\r\n").as_bytes());
+    let terminal = [text("L3"), ArgValue::Enum("terminal")];
+    let (total, _, found) = match_parts(&matches(&mut app, &terminal).unwrap(), "row");
+    assert!(total > 0);
+    let numbered = (found.iter()).all(|(row, col, text)| *col == 0 && *text == format!("l{row}"));
+    assert!(numbered, "{found:?}");
+    assert_eq!(found.last().map(|hit| hit.2.as_str()), Some("l39"));
 }
 
 /// An app built with `settings` changed

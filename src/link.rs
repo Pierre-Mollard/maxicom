@@ -163,6 +163,15 @@ impl LinkKind {
             LinkKind::Replay => "Replay",
         }
     }
+
+    /// What `status` calls the link's kind for a client (MAX-306): one lowercase word
+    pub fn word(self) -> &'static str {
+        match self {
+            LinkKind::Serial => "serial",
+            LinkKind::Tcp(_) => "tcp",
+            LinkKind::Replay => "replay",
+        }
+    }
 }
 
 /// Opens the link `config.address` names, waiting for it: a serial port, or a TCP

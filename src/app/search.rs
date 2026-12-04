@@ -68,142 +68,35 @@ impl SearchState {
         display_mode: LineDisplayMode,
         raw_view: RawSideView,
     ) {
-        let q_str = self.query.value().to_string();
-        let backward = self.direction == SearchDirection::Backward;
-
-        self.matches = match self.mode_kind {
-            _ if q_str.is_empty() => Vec::new(),
-            SearchModeKind::RawBytes => match parse_raw_bytes_for_view(&q_str, raw_view) {
-                Some(target_bytes) => collect_matches(
-                    history.len(),
-                    self.start_line(history.len()),
-                    backward,
-                    |line_idx| {
-                        let entry = &history[line_idx];
-                        let needle_len = target_bytes.len();
-                        let mut found =
-                            find_byte_subslice_iter(entry.wire_bytes(), &target_bytes).peekable();
-                        if found.peek().is_none() {
-                            return Vec::new();
-                        }
-                        let display_text = entry_display_text(entry, display_mode);
-                        let disp_map = entry_display_to_wire_map(entry, display_mode);
-
-                        found
-                            .enumerate()
-                            .map(|(occ, raw_byte_idx)| SearchMatch {
-                                line_idx,
-                                col_idx: raw_byte_to_display_col(
-                                    raw_byte_idx,
-                                    &disp_map,
-                                    &display_text,
-                                ),
-                                occurrence_in_line: occ,
-                                match_char_len: needle_len,
-                                byte_offset: raw_byte_idx,
-                                byte_len: needle_len,
-                            })
-                            .collect()
-                    },
-                ),
-                None => Vec::new(),
-            },
-            SearchModeKind::Text => {
-                let q_char_len = q_str.chars().count();
-
-                collect_matches(
-                    history.len(),
-                    self.start_line(history.len()),
-                    backward,
-                    |line_idx| {
-                        let entry = &history[line_idx];
-                        let raw_bytes = entry.wire_bytes();
-                        let display_text = entry_display_text(entry, display_mode);
-                        let mut found =
-                            find_case_insensitive_iter(&display_text, &q_str).peekable();
-                        if found.peek().is_none() {
-                            return Vec::new();
-                        }
-                        let disp_map = entry_display_to_wire_map(entry, display_mode);
-
-                        found
-                            .enumerate()
-                            .map(|(occurrence, (disp_byte_idx, disp_byte_end))| {
-                                let raw_byte_offset =
-                                    map_disp_byte_to_raw(disp_byte_idx, &disp_map, raw_bytes.len());
-                                let raw_byte_end =
-                                    map_disp_byte_to_raw(disp_byte_end, &disp_map, raw_bytes.len());
-                                SearchMatch {
-                                    line_idx,
-                                    col_idx: safe_byte_to_char_col(&display_text, disp_byte_idx),
-                                    occurrence_in_line: occurrence,
-                                    match_char_len: q_char_len,
-                                    byte_offset: raw_byte_offset,
-                                    byte_len: raw_byte_end
-                                        .saturating_sub(raw_byte_offset)
-                                        .max(disp_byte_end - disp_byte_idx),
-                                }
-                            })
-                            .collect()
-                    },
-                )
-            }
+        self.matches = match self.needle(raw_view) {
+            Some(needle) => collect_matches(
+                history.len(),
+                self.start_line(history.len()),
+                self.direction == SearchDirection::Backward,
+                |line_idx| entry_matches(&history[line_idx], line_idx, &needle, display_mode),
+            ),
+            None => Vec::new(),
         };
         self.select_first_match();
     }
 
     pub fn update_matches_from_strings(&mut self, all_lines: &[String], raw_view: RawSideView) {
-        let q_str = self.query.value().to_string();
-        let backward = self.direction == SearchDirection::Backward;
-
-        self.matches = match self.mode_kind {
-            _ if q_str.is_empty() => Vec::new(),
-            SearchModeKind::RawBytes => match parse_raw_bytes_for_view(&q_str, raw_view) {
-                Some(target_bytes) => collect_matches(
-                    all_lines.len(),
-                    self.start_line(all_lines.len()),
-                    backward,
-                    |line_idx| {
-                        let line_text = &all_lines[line_idx];
-                        find_byte_subslice_iter(line_text.as_bytes(), &target_bytes)
-                            .enumerate()
-                            .map(|(occ, byte_idx)| SearchMatch {
-                                line_idx,
-                                col_idx: safe_byte_to_char_col(line_text, byte_idx),
-                                occurrence_in_line: occ,
-                                match_char_len: target_bytes.len(),
-                                byte_offset: byte_idx,
-                                byte_len: target_bytes.len(),
-                            })
-                            .collect()
-                    },
-                ),
-                None => Vec::new(),
-            },
-            SearchModeKind::Text => {
-                let q_char_len = q_str.chars().count();
-                collect_matches(
-                    all_lines.len(),
-                    self.start_line(all_lines.len()),
-                    backward,
-                    |line_idx| {
-                        let line_text = &all_lines[line_idx];
-                        find_case_insensitive_iter(line_text, &q_str)
-                            .enumerate()
-                            .map(|(occurrence, (byte_idx, byte_end))| SearchMatch {
-                                line_idx,
-                                col_idx: safe_byte_to_char_col(line_text, byte_idx),
-                                occurrence_in_line: occurrence,
-                                match_char_len: q_char_len,
-                                byte_offset: byte_idx,
-                                byte_len: byte_end - byte_idx,
-                            })
-                            .collect()
-                    },
-                )
-            }
+        self.matches = match self.needle(raw_view) {
+            Some(needle) => collect_matches(
+                all_lines.len(),
+                self.start_line(all_lines.len()),
+                self.direction == SearchDirection::Backward,
+                |line_idx| text_matches(&all_lines[line_idx], line_idx, &needle),
+            ),
+            None => Vec::new(),
         };
         self.select_first_match();
+    }
+
+    /// What the query looks for, by the search's kind (MAX-306); none for an empty query or
+    /// bytes that don't parse
+    fn needle(&self, raw_view: RawSideView) -> Option<Needle> {
+        Needle::new(self.mode_kind, self.query.value(), raw_view)
     }
 
     /// A raw search over terminal mode's bytes received (MAX-252), `front` then `back` (the
@@ -498,6 +391,120 @@ pub fn word_at(text: &str, cursor: usize) -> Option<(usize, String)> {
             .position(|c| !c.is_whitespace())?;
     let (start, end) = find_word_bounds(text, at, false, true);
     Some((start, chars[start..end].iter().collect()))
+}
+
+/// What a search looks for in a line (MAX-306): its text, any case, or bytes as they came
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Needle {
+    /// a text, matched case-insensitively in the text shown
+    Text(String),
+    /// bytes, matched as they are
+    Bytes(Vec<u8>),
+}
+
+impl Needle {
+    /// The query read as the search's kind asks: bytes as the raw panel's view writes them.
+    /// None for an empty query or bytes that don't parse
+    pub fn new(kind: SearchModeKind, query: &str, raw_view: RawSideView) -> Option<Self> {
+        match kind {
+            _ if query.is_empty() => None,
+            SearchModeKind::Text => Some(Self::Text(query.to_string())),
+            SearchModeKind::RawBytes => parse_raw_bytes_for_view(query, raw_view).map(Self::Bytes),
+        }
+    }
+}
+
+/// A line mode entry's matches (MAX-306): a text in the text `display_mode` shows, bytes in
+/// the bytes the entry carries; columns in the text shown, bytes in the entry's
+pub fn entry_matches(
+    entry: &LogEntry,
+    line_idx: usize,
+    needle: &Needle,
+    display_mode: LineDisplayMode,
+) -> Vec<SearchMatch> {
+    let raw_bytes = entry.wire_bytes();
+    match needle {
+        Needle::Bytes(target_bytes) => {
+            let needle_len = target_bytes.len();
+            let mut found = find_byte_subslice_iter(raw_bytes, target_bytes).peekable();
+            if found.peek().is_none() {
+                return Vec::new();
+            }
+            let display_text = entry_display_text(entry, display_mode);
+            let disp_map = entry_display_to_wire_map(entry, display_mode);
+            found
+                .enumerate()
+                .map(|(occ, raw_byte_idx)| SearchMatch {
+                    line_idx,
+                    col_idx: raw_byte_to_display_col(raw_byte_idx, &disp_map, &display_text),
+                    occurrence_in_line: occ,
+                    match_char_len: needle_len,
+                    byte_offset: raw_byte_idx,
+                    byte_len: needle_len,
+                })
+                .collect()
+        }
+        Needle::Text(q_str) => {
+            let q_char_len = q_str.chars().count();
+            let display_text = entry_display_text(entry, display_mode);
+            let mut found = find_case_insensitive_iter(&display_text, q_str).peekable();
+            if found.peek().is_none() {
+                return Vec::new();
+            }
+            let disp_map = entry_display_to_wire_map(entry, display_mode);
+            found
+                .enumerate()
+                .map(|(occurrence, (disp_byte_idx, disp_byte_end))| {
+                    let raw_byte_offset =
+                        map_disp_byte_to_raw(disp_byte_idx, &disp_map, raw_bytes.len());
+                    let raw_byte_end =
+                        map_disp_byte_to_raw(disp_byte_end, &disp_map, raw_bytes.len());
+                    SearchMatch {
+                        line_idx,
+                        col_idx: safe_byte_to_char_col(&display_text, disp_byte_idx),
+                        occurrence_in_line: occurrence,
+                        match_char_len: q_char_len,
+                        byte_offset: raw_byte_offset,
+                        byte_len: raw_byte_end
+                            .saturating_sub(raw_byte_offset)
+                            .max(disp_byte_end - disp_byte_idx),
+                    }
+                })
+                .collect()
+        }
+    }
+}
+
+/// A text line's matches (MAX-306), a terminal row's: a text any case, bytes in its UTF-8;
+/// columns in chars, bytes in the line's
+pub fn text_matches(line_text: &str, line_idx: usize, needle: &Needle) -> Vec<SearchMatch> {
+    match needle {
+        Needle::Bytes(target_bytes) => find_byte_subslice_iter(line_text.as_bytes(), target_bytes)
+            .enumerate()
+            .map(|(occ, byte_idx)| SearchMatch {
+                line_idx,
+                col_idx: safe_byte_to_char_col(line_text, byte_idx),
+                occurrence_in_line: occ,
+                match_char_len: target_bytes.len(),
+                byte_offset: byte_idx,
+                byte_len: target_bytes.len(),
+            })
+            .collect(),
+        Needle::Text(q_str) => {
+            let q_char_len = q_str.chars().count();
+            find_case_insensitive_iter(line_text, q_str)
+                .enumerate()
+                .map(|(occurrence, (byte_idx, byte_end))| SearchMatch {
+                    line_idx,
+                    col_idx: safe_byte_to_char_col(line_text, byte_idx),
+                    occurrence_in_line: occurrence,
+                    match_char_len: q_char_len,
+                    byte_offset: byte_idx,
+                    byte_len: byte_end - byte_idx,
+                })
+                .collect()
+        }
+    }
 }
 
 /// The matches of every line, sorted by line, up to MAX_SEARCH_MATCHES. The lines are read

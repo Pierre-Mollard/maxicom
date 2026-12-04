@@ -586,6 +586,12 @@ Then the page's own content:
 | `history`, `history-since` | `entries`: each with `line` (number), `time` (a time, when known), `text` (string) |
 | `rows`, `rows-since` | `entries`: each with `row` (number), `text` (string), `wrapped` (boolean) |
 
+`matches` and `matches-bytes` aren't pages: they give `total` (number),
+`cut` (boolean) and `matches`, each with `line` (number, as `history-since`
+counts) in line mode or `row` (number, as `rows-since` counts) in terminal
+mode, `col` (number, in characters from 0) and `text` (string, the line or
+row it was found in).
+
 `raw-since <offset> [count]` gives up to `count` bytes from `offset` on,
 4096 by default and 65536 at most. When `offset` is older than `oldest`, it
 starts at `oldest` with `cut` true: the bytes between are gone. When it is
@@ -598,6 +604,30 @@ by default and 500 at most.
 [time](#times): the time of the read that brought it, so the bytes of one
 read share it. Reads less than a millisecond apart share the first one's
 time. A byte no longer kept, or not come yet, is an error.
+
+### The status
+
+`status` gives an object, its members in this order:
+
+| Field | Type | Is |
+| --- | --- | --- |
+| `link` | string | The link, as the status bar names it |
+| `kind` | string | `"serial"`, `"tcp"` or `"replay"` |
+| `state` | string | `"open"`, `"closed"` or `"replay"` |
+| `baud` | number | The baud rate. A replay gives the session's, when it was recorded from a serial port |
+| `framing` | string | Like `"8N1"`, as the `framing` command takes it. Present with `baud` |
+| `flow` | string | `"none"`, `"rtscts"` or `"xonxoff"`. Not on a replay |
+| `dtr`, `rts` | string | `"on"`, `"off"` or `"unset"`, see [DTR and RTS](command-line.md#dtr-and-rts). Not on a replay |
+| `mode` | string | `"line"` or `"terminal"` |
+| `encoding` | string | `"utf8"`, `"ascii"`, `"cp437"` or `"latin1"`, as `get encoding` gives it |
+| `rx`, `tx` | number | The bytes received and sent |
+| `recording` | string | `"text"`, `"full"` or `"none"` |
+| `session` | object or string | The session backup: `stem`, `folder`, `state` (`"running"`, or `"paused"` by a replay); `"none"` without one |
+| `transfer` | string | The file going through and how far, like `"fw.bin at 40%"`, or `"none"` |
+| `profiles` | array | The names of the profiles laid |
+| `jobs` | array | Each line running: `id`, `origin`, `name` (a trigger's, a profile's or a client's), `next` (its command due), `left`, `wait` |
+
+A raw or telnet TCP link has no `baud`, `framing`, `flow`, `dtr` or `rts`.
 
 ### The selection
 

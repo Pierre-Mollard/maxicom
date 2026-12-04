@@ -1219,6 +1219,27 @@ pub static COMMANDS: &[CommandSpec] = {
             "Show the terminal cursor's row and column, from 0, and whether it shows",
         ),
         CommandSpec::query(
+            "matches",
+            &[
+                arg("text", ArgKind::String),
+                MATCH_MODE,
+                MATCH_COUNT,
+            ],
+            query::matches,
+            "Show where a text is found, any case, as a search finds it: line mode's lines, or \
+             terminal mode's rows; the mode shown by default",
+        ),
+        CommandSpec::query(
+            "matches-bytes",
+            &[
+                arg("hex", ArgKind::String),
+                MATCH_MODE,
+                MATCH_COUNT,
+            ],
+            query::matches_bytes,
+            "Show where bytes written in hex (1b 5b) are found, as a search finds them",
+        ),
+        CommandSpec::query(
             "selection",
             &[],
             query::selection,
@@ -1961,6 +1982,24 @@ fn invocation(words: &[Word]) -> Result<Invocation, CommandError> {
         named: None,
     })
 }
+
+/// `matches`' mode: line mode's lines or terminal mode's rows (MAX-306)
+const MATCH_MODE: ArgSpec = ArgSpec {
+    name: "mode",
+    kind: ArgKind::Enum(&["line", "terminal"]),
+    optional: true,
+};
+
+/// How many matches `matches` gives at most, the newest (MAX-306)
+const MATCH_COUNT: ArgSpec = ArgSpec {
+    name: "count",
+    kind: ArgKind::Int {
+        min: 1,
+        max: query::MAX_COUNT,
+        suggestions: &[],
+    },
+    optional: true,
+};
 
 fn parse_args(spec: &'static CommandSpec, words: &[Word]) -> Result<Vec<ArgValue>, CommandError> {
     if words.len() > spec.args.len() && !spec.repeats {

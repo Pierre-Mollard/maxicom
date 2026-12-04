@@ -584,3 +584,43 @@ fn byte_search_caps_from_the_origin() {
     assert_eq!(s.matches.last().unwrap().line_idx, 1499);
     assert_eq!(s.current_match_position(), Some((699, 0)));
 }
+
+/// MAX-306 (step 2a): a query becomes a needle by the search's kind: its text as typed, or the
+/// bytes the raw panel's view writes; none for an empty query or bytes that don't parse. The
+/// per-line matchers give what the search finds.
+/// How: each kind on `41 42` in hex, an empty query, `zz` as bytes; `entry_matches` and
+/// `text_matches` against `update_matches_from_entries` on the same lines.
+#[test]
+fn needle_follows_the_kind() {
+    let hex = RawSideView::Hex;
+    assert_eq!(
+        Needle::new(SearchModeKind::Text, "41 42", hex),
+        Some(Needle::Text("41 42".to_string()))
+    );
+    assert_eq!(
+        Needle::new(SearchModeKind::RawBytes, "41 42", hex),
+        Some(Needle::Bytes(vec![0x41, 0x42]))
+    );
+    assert_eq!(Needle::new(SearchModeKind::Text, "", hex), None);
+    assert_eq!(Needle::new(SearchModeKind::RawBytes, "zz", hex), None);
+
+    let lines = history(&["Boot ok", "no", "boot BOOT"]);
+    let mut state = search("boot", SearchModeKind::Text);
+    state.update_matches_from_entries(&lines, LineDisplayMode::Pretty, hex);
+    let needle = Needle::Text("boot".to_string());
+    let per_line: Vec<SearchMatch> = (lines.iter().enumerate())
+        .flat_map(|(idx, entry)| entry_matches(entry, idx, &needle, LineDisplayMode::Pretty))
+        .collect();
+    assert_eq!(state.matches, per_line);
+    let texts = ["Boot ok", "no", "boot BOOT"];
+    let per_text: Vec<SearchMatch> = (texts.iter().enumerate())
+        .flat_map(|(idx, text)| text_matches(text, idx, &needle))
+        .collect();
+    assert_eq!(
+        per_text
+            .iter()
+            .map(|m| (m.line_idx, m.col_idx))
+            .collect::<Vec<_>>(),
+        [(0, 0), (2, 0), (2, 5)]
+    );
+}

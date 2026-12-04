@@ -264,7 +264,7 @@ scripts first, and you can run them too.
 
 | Command | Does |
 | --- | --- |
-| `status` | Shows the link (its name, kind, state and line settings), DTR and RTS, the mode, the encoding, the bytes received and sent, the recording, the session backup, the file being sent, the profiles laid and the lines running |
+| `status` | Shows the link (its name, kind, state, baud, framing and flow control), DTR and RTS, the mode, the encoding, the bytes received and sent, the recording, the session backup, the file being sent, the profiles laid and the lines running |
 | `get [setting]` | Shows a setting's value, or every setting's |
 | `raw [from] [count]` | Shows the last bytes received as hex and text, 4096 by default, skipping `from` newest |
 | `raw-since <offset> [count]` | Shows the bytes received from an offset on |
@@ -279,6 +279,8 @@ scripts first, and you can run them too.
 | `screen [text\|colors]` | Shows the terminal's screen, as text or with its colors |
 | `term-size` | Shows the terminal's rows and columns |
 | `cursor` | Shows the terminal cursor's row and column, and whether it shows |
+| `matches <text> [line\|terminal] [count]` | Shows where a text is found, any case, as a search finds it |
+| `matches-bytes <hex> [line\|terminal] [count]` | Shows where bytes are found, written in hex like `1b 5b` |
 | `selection` | Shows copy mode's selection: its ends and its text |
 | `commands [name]` | Lists every command with its help, or shows one in detail |
 
@@ -319,6 +321,28 @@ text escapes written the way `send` reads them (`\r`, `\x1b`). `history`
 gives its lines, each with its number, its time when known and its text.
 `rows` gives its rows, each with its number, its text, and `wrapped` when
 the terminal cut a long line there and went on in the next row.
+
+#### Finding a text
+
+`matches` finds a text the way a search does, any case, without opening
+the search: in line mode the lines as the display mode shows them, in
+terminal mode the rows, the scrollback's then the screen's. It reads the
+mode shown unless you name one, and is refused when that mode isn't fed.
+`matches-bytes` finds bytes in the bytes each line came with, written in
+hex as the search takes them (`1b 5b`, `1b5b` or `0x1b`); in terminal mode
+it finds them in the rows' text.
+
+It gives how many it found (`total`) and the newest `count` (50 by default,
+500 at most), oldest first, `cut` when older ones are left out. Each has its
+line number as `history-since` counts it (`line`) or its row number as
+`rows-since` counts it (`row`), its column in characters from 0 (`col`), and
+the text it was found in. The screen's rows are numbered after the
+scrollback's, so a match there may not be in `rows` yet:
+
+```text
+matches error
+matches-bytes '1b 5b 32 4a' terminal 5
+```
 
 #### Rows that scrolled up
 
@@ -378,10 +402,11 @@ profile's line, below.
 #### DTR and RTS
 
 `status` gives the level maxicom last set on each line since the link
-opened: `on` or `off`, from the link's `dtr` and `rts` settings or the `dtr`
-and `rts` commands. `unset` means maxicom hasn't touched it, so it's as the
-system left it. Under hardware flow control, RTS is the driver's and stays
-`unset`.
+opened: `on` or `off`, from the link's `dtr` and `rts` settings at the open,
+or the `dtr` and `rts` commands since. `unset` means maxicom hasn't touched
+it, so it's as the system left it. Under hardware flow control, RTS is the
+driver's and stays `unset`. A `dtr` or `rts` setting changed while the link
+is open counts from the next open.
 
 #### Popups that answer
 

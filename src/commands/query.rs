@@ -8,16 +8,24 @@ use super::{
     value::Value,
 };
 use crate::{
-    app::{App, marks::MarkOwner, selection::Selected, triggers::TriggerSource},
+    app::{
+        App,
+        data_processing::entry_display_text,
+        marks::MarkOwner,
+        search::{Needle, entry_matches, parse_raw_bytes_for_view, text_matches},
+        selection::Selected,
+        triggers::TriggerSource,
+    },
     comments::CommentSource,
-    configs::Mode,
+    configs::{Mode, settings::RawSideView},
     link::{LinkKind, serial::LineLevel},
     overlays::{MarkRow, SettingKey},
 };
 
-/// `status`: the link (its name, kind and state, its line settings, DTR and RTS), the mode, the encoding,
-/// the bytes received and sent, the recording, the session backup, the file going through,
-/// the profiles laid and the jobs running
+/// `status`: the link (its name, kind and state, its baud, framing and flow, DTR and RTS), the
+/// mode, the encoding as the settings file writes it, the bytes received and sent, the
+/// recording, the session backup, the file going through, the profiles laid and the jobs
+/// running
 pub fn status(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
     let kind = app.link_kind();
     let state = match (kind, app.is_link_open()) {
@@ -27,14 +35,16 @@ pub fn status(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
     };
     let mut entries = vec![
         ("link".to_string(), Value::text(app.link_label())),
-        ("kind".to_string(), Value::text(kind.name())),
+        ("kind".to_string(), Value::text(kind.word())),
         ("state".to_string(), Value::text(state)),
     ];
     if let Some(line) = app.line_settings() {
-        let line = format!("{} {}", line.baud, line.framing);
-        entries.push(("line".to_string(), Value::text(line)));
+        entries.push(("baud".to_string(), Value::Int(i64::from(line.baud))));
+        entries.push(("framing".to_string(), Value::text(line.framing.to_string())));
     }
     if kind.has_line_settings() {
+        let flow = app.link_config().line.flow_control;
+        entries.push(("flow".to_string(), config_word(flow)));
         let (dtr, rts) = app.line_levels();
         entries.push(("dtr".to_string(), Value::text(level(dtr))));
         entries.push(("rts".to_string(), Value::text(level(rts))));
@@ -48,10 +58,7 @@ pub fn status(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
     let profiles = app.profiles().iter().map(Value::text).collect();
     entries.extend([
         ("mode".to_string(), Value::text(settings.mode.as_str())),
-        (
-            "encoding".to_string(),
-            Value::text(settings.encoding.as_str()),
-        ),
+        ("encoding".to_string(), config_word(settings.encoding)),
         ("rx".to_string(), Value::Int(app.stats.rx() as i64)),
         ("tx".to_string(), Value::Int(app.stats.tx() as i64)),
         ("recording".to_string(), Value::text(recording)),
@@ -657,6 +664,95 @@ fn rows_value(app: &mut App, window: Window, styled: bool) -> Value {
     });
     let entries = ("entries".to_string(), Value::List(entries.collect()));
     stream_value(app.terminal_mode.rows_kept(), window.cut, [entries])
+}
+
+/// `matches <text> [line|terminal] [count]` (MAX-306): where a search finds `text`, any case,
+/// its matcher's own (`entry_matches`, `text_matches`): in line mode the text the display mode
+/// shows, in terminal mode the rows, the scrollback's then the screen's. The mode shown by
+/// default, refused when the mode isn't fed. See `matches_value`
+pub fn matches(app: &mut App, args: &[ArgValue]) -> Result<Value, String> {
+    let [ArgValue::String(text), rest @ ..] = args else {
+        unreachable!("matches takes a text");
+    };
+    if text.is_empty() {
+        return Err("no text to find".to_string());
+    }
+    matches_value(app, &Needle::Text(text.clone()), rest)
+}
+
+/// `matches-bytes <hex> [line|terminal] [count]` (MAX-306): `matches` for bytes, written as the
+/// search's hex (`1b 5b`, `1b5b`, `0x1b`), found in the bytes each line came with
+pub fn matches_bytes(app: &mut App, args: &[ArgValue]) -> Result<Value, String> {
+    let [ArgValue::String(hex), rest @ ..] = args else {
+        unreachable!("matches-bytes takes hex bytes");
+    };
+    let bytes = parse_raw_bytes_for_view(hex, RawSideView::Hex)
+        .ok_or_else(|| format!("'{hex}' isn't bytes in hex, like 1b 5b"))?;
+    matches_value(app, &Needle::Bytes(bytes), rest)
+}
+
+/// The matches of `needle` in `[line|terminal]`, the newest `[count]` (50 by default, 500 at
+/// most), oldest first: how many there are (`total`), `cut` when older ones were left out,
+/// and each with its line's number (`line`, as `history-since` counts) or its row's (`row`,
+/// as `rows-since` counts), its column in chars from 0, and the text it was found in
+fn matches_value(app: &mut App, needle: &Needle, args: &[ArgValue]) -> Result<Value, String> {
+    let (mode, args) = match args {
+        [ArgValue::Enum("line"), rest @ ..] => (Mode::Line, rest),
+        [ArgValue::Enum(_), rest @ ..] => (Mode::Terminal, rest),
+        _ => (app.settings().mode, args),
+    };
+    let count = match args {
+        [] => DEFAULT_COUNT,
+        [ArgValue::Int(count)] => usize::try_from(*count).unwrap_or(usize::MAX),
+        _ => unreachable!("[count] is a number"),
+    };
+    fed(app, mode)?;
+    let found: Vec<(u64, usize, String)> = match mode {
+        Mode::Line => {
+            let display_mode = app.settings().line_mode.display_mode;
+            let first = app.line_mode.first_line();
+            let history = app.line_mode.history().iter().enumerate();
+            (history.flat_map(|(idx, entry)| {
+                let found = entry_matches(entry, idx, needle, display_mode);
+                // the text only for a line found in
+                let text = (found.first())
+                    .map(|_| {
+                        let text = entry_display_text(entry, display_mode);
+                        text.trim_end_matches(['\r', '\n']).to_string()
+                    })
+                    .unwrap_or_default();
+                (found.into_iter()).map(move |hit| (first + idx as u64, hit.col_idx, text.clone()))
+            }))
+            .collect()
+        }
+        Mode::Terminal => {
+            let first = app.terminal_mode.first_row();
+            let lines = app.terminal_mode.all_text_lines();
+            (lines.iter().enumerate())
+                .flat_map(|(idx, text)| {
+                    (text_matches(text, idx, needle).into_iter())
+                        .map(move |hit| (first + idx as u64, hit.col_idx, text.clone()))
+                })
+                .collect()
+        }
+    };
+    let number = match mode {
+        Mode::Line => "line",
+        Mode::Terminal => "row",
+    };
+    let kept = &found[found.len().saturating_sub(count)..];
+    let entries = kept.iter().map(|(at, col, text)| {
+        Value::Map(vec![
+            (number.to_string(), int(*at)),
+            ("col".to_string(), Value::Int(*col as i64)),
+            ("text".to_string(), Value::text(text)),
+        ])
+    });
+    Ok(Value::Map(vec![
+        ("total".to_string(), Value::Int(found.len() as i64)),
+        ("cut".to_string(), Value::Bool(kept.len() < found.len())),
+        ("matches".to_string(), Value::List(entries.collect())),
+    ]))
 }
 
 /// `screen [text|colors]` (MAX-283): the terminal's live screen, its rows on lines, plain or

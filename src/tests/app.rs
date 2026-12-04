@@ -3799,6 +3799,8 @@ fn every_command_shows_what_it_did() {
         ("rows-since 0", "popup Query"),
         ("screen", "popup Query"),
         ("cursor", "popup Query"),
+        ("matches boot", "popup Query"),
+        ("matches-bytes 1b", "popup Query"),
         ("selection", "popup Query"),
         ("term-size", "popup Query"),
         ("raw", "popup Query"),
