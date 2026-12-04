@@ -1596,6 +1596,44 @@ pub static COMMANDS: &[CommandSpec] = {
         .reaching_device()
         .repeating(),
         CommandSpec::query(
+            "event-log",
+            &[
+                ArgSpec {
+                    name: "from",
+                    kind: ArgKind::Int {
+                        min: 0,
+                        max: i64::MAX,
+                        suggestions: &[],
+                    },
+                    optional: true,
+                },
+                EVENTS_COUNT,
+                EVENT_KIND,
+            ],
+            query::event_log,
+            "Show the last events, skipping [from] newest: event-log 0 20 link-lost trigger-fired",
+        )
+        .repeating(),
+        CommandSpec::query(
+            "event-log-since",
+            &[
+                ArgSpec {
+                    name: "seq",
+                    kind: ArgKind::Int {
+                        min: 0,
+                        max: i64::MAX,
+                        suggestions: &[],
+                    },
+                    optional: false,
+                },
+                EVENTS_COUNT,
+                EVENT_KIND,
+            ],
+            query::event_log_since,
+            "Show the events after number <seq>, for a script that polls",
+        )
+        .repeating(),
+        CommandSpec::query(
             "plots",
             &[],
             query::plots,
@@ -2006,6 +2044,24 @@ fn invocation(words: &[Word]) -> Result<Invocation, CommandError> {
         named: None,
     })
 }
+
+/// How many events `event-log` gives at most (MAX-288)
+const EVENTS_COUNT: ArgSpec = ArgSpec {
+    name: "count",
+    kind: ArgKind::Int {
+        min: 1,
+        max: query::MAX_EVENTS,
+        suggestions: &[],
+    },
+    optional: true,
+};
+
+/// The kinds `event-log` keeps, every one when none is named (MAX-288)
+const EVENT_KIND: ArgSpec = ArgSpec {
+    name: "kind",
+    kind: ArgKind::Enum(&crate::event::KINDS),
+    optional: true,
+};
 
 /// `matches`' mode: line mode's lines or terminal mode's rows (MAX-306)
 const MATCH_MODE: ArgSpec = ArgSpec {

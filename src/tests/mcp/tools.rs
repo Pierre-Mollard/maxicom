@@ -142,3 +142,66 @@ fn reset_failure_says_what_ran() {
         "no run line read"
     );
 }
+
+/// MAX-288 (step 1): `events` asks `event-log-since` from `since`, else `event-log`'s last
+/// ones, `max` kept within 1 to 500, the kinds after; a kind maxicom doesn't have is refused
+/// before anything reaches the command line.
+#[test]
+fn events_asks_the_event_log() {
+    assert_eq!(events_command(None, 20, &[]).unwrap(), "event-log 0 20");
+    assert_eq!(
+        events_command(Some(7), 9000, &["link-lost", "trigger-fired"]).unwrap(),
+        "event-log-since 7 500 link-lost trigger-fired"
+    );
+    assert_eq!(
+        events_command(Some(0), 0, &[]).unwrap(),
+        "event-log-since 0 1"
+    );
+    let refused = events_command(None, 20, &["x; quit"]).unwrap_err();
+    assert!(
+        refused.starts_with("'x; quit' isn't an event kind: link-opened"),
+        "{refused}"
+    );
+}
+
+/// MAX-288 (step 1): the events read one a line in a device-output block (their fields can
+/// hold the device's text), `next` the last one's `seq`, or `last` when none came; a cut
+/// page says so, as a poll's gap or as older ones left out.
+#[test]
+fn events_read_as_lines() {
+    let value = json!({
+        "oldest": 1, "last": 9, "cut": true,
+        "events": [
+            { "seq": 8, "time": "2026-12-04T10:00:00.000Z", "kind": "link-idle", "secs": 30 },
+            {
+                "seq": 9, "time": "2026-12-04T10:00:01.000Z", "kind": "link-warning",
+                "text": "bad ack",
+            },
+        ],
+    });
+    let (text, next) = events_text(&value, false);
+    assert_eq!(next, 9);
+    assert_eq!(
+        text,
+        format!(
+            "{DEVICE_OUTPUT}\n```\n\
+             #8 2026-12-04T10:00:00.000Z link-idle secs=30\n\
+             #9 2026-12-04T10:00:01.000Z link-warning text=bad ack\n```\n\
+             (older events left out: `max` for more)\n\
+             next: call with since=9 for what comes after."
+        )
+    );
+    let (text, _) = events_text(&value, true);
+    assert!(
+        text.contains("some events after `since` are gone"),
+        "{text}"
+    );
+    let none = json!({ "oldest": 1, "last": 4, "cut": false, "events": [] });
+    assert_eq!(
+        events_text(&none, true),
+        (
+            "No event.\nnext: call with since=4 for what comes after.".to_string(),
+            4
+        )
+    );
+}

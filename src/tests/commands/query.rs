@@ -182,6 +182,73 @@ fn get_gives_the_settings() {
     assert_eq!(one(&mut app, "local-echo"), Value::Bool(true));
 }
 
+/// MAX-288 (step 1): `event-log` gives the last events as the `event` notification does
+/// (`seq`, `time`, `kind`, its fields, a `null` one left out), only the kinds named; with
+/// `oldest`, `last`, and `cut` when older ones were left out. `event-log-since` pages forward
+/// from a `seq`, `cut` when some after it are gone from the log (1000 kept).
+/// How: three events (a `null` field in `open-failed`), the last two, `link-idle` only, since
+/// the first; then 1005 more events, from 0.
+#[test]
+fn event_log_gives_the_events() {
+    use crate::event::Event;
+    let mut app = app();
+    let first = app.events.last();
+    app.events.push(Event::LinkIdle { secs: 30 });
+    app.events.push(Event::OpenFailed {
+        error: "busy".to_string(),
+        back: None,
+    });
+    app.events.push(Event::LinkIdle { secs: 60 });
+    let seqs = |value: &Value| -> Vec<i64> {
+        let Value::List(events) = field(value, "events") else {
+            panic!("events isn't a list")
+        };
+        (events.iter())
+            .map(|event| match field(event, "seq") {
+                Value::Int(seq) => *seq,
+                other => panic!("seq {other:?}"),
+            })
+            .collect()
+    };
+    let first = first as i64;
+    let last_two = event_log(&mut app, &[ArgValue::Int(0), ArgValue::Int(2)]).unwrap();
+    assert_eq!(seqs(&last_two), [first + 2, first + 3]);
+    assert_eq!(field(&last_two, "cut"), &Value::Bool(true));
+    assert_eq!(field(&last_two, "last"), &Value::Int(first + 3));
+    let Value::List(events) = field(&last_two, "events") else {
+        panic!("events isn't a list")
+    };
+    let Value::Map(failed) = &events[0] else {
+        panic!("not a map")
+    };
+    let names: Vec<&str> = failed.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["seq", "time", "kind", "error"]);
+    assert_eq!(field(&events[0], "kind"), &Value::text("open-failed"));
+
+    let idle = [
+        ArgValue::Int(0),
+        ArgValue::Int(50),
+        ArgValue::Enum("link-idle"),
+    ];
+    let idle = event_log(&mut app, &idle).unwrap();
+    assert_eq!(seqs(&idle), [first + 1, first + 3]);
+    assert_eq!(field(&idle, "cut"), &Value::Bool(false));
+    let since = event_log_since(&mut app, &[ArgValue::Int(first + 1)]).unwrap();
+    assert_eq!(seqs(&since), [first + 2, first + 3]);
+    assert_eq!(field(&since, "cut"), &Value::Bool(false));
+
+    for secs in 0..1005 {
+        app.events.push(Event::LinkIdle { secs });
+    }
+    let gone = event_log_since(&mut app, &[ArgValue::Int(0), ArgValue::Int(3)]).unwrap();
+    let oldest = match field(&gone, "oldest") {
+        Value::Int(oldest) => *oldest,
+        other => panic!("oldest {other:?}"),
+    };
+    assert_eq!(seqs(&gone), [oldest, oldest + 1, oldest + 2]);
+    assert_eq!(field(&gone, "cut"), &Value::Bool(true));
+}
+
 /// MAX-306 (step 3d): `plots` gives the plots of `plots.toml` in its order and the one shown,
 /// `none` when off; with one shown, whether its chart is frozen and each series' newest value,
 /// a number with its fraction (`Value::Float`), a JSON number for a client.
@@ -225,7 +292,7 @@ fn plots_gives_the_series_last_values() {
         crate::api::json(field(&series[0], "last")),
         serde_json::json!(25.5)
     );
-    app.toggle_plot_freeze();
+    let _ = app.toggle_plot_freeze();
     let frozen = plots(&mut app, &[]).unwrap();
     assert_eq!(field(&frozen, "frozen"), &Value::Bool(true));
 }

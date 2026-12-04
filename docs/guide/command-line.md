@@ -283,6 +283,8 @@ scripts first, and you can run them too.
 | `matches-bytes <hex> [line\|terminal] [count]` | Shows where bytes are found, written in hex like `1b 5b` |
 | `selection` | Shows copy mode's selection: its ends and its text |
 | `commands [name]` | Lists every command with its help, or shows one in detail |
+| `event-log [from] [count] [kind]...` | Shows the last [events](protocol.md#events), skipping `from` newest, only the kinds named |
+| `event-log-since <seq> [count] [kind]...` | Shows the events after number `seq`, for a script that polls |
 
 The answer opens in a popup, one line each. Enter or `c` copies the selected
 line, `a` the whole answer. No key runs these by default: bind one in

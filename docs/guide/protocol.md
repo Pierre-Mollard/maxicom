@@ -464,6 +464,16 @@ Every event's params have these fields, then the kind's own:
 `seq` counts every event, whether a program follows its kind or not, so
 gaps in what a session gets are normal.
 
+A program that can't wait for notifications reads the same events with the
+getters `event-log [from] [count] [kind]...` (the last ones) and
+`event-log-since <seq> [count] [kind]...` (the ones after `seq`), through
+`query`: 50 by default, 500 at most, oldest first, only the kinds named
+when some are. Their value has `oldest` and `last` as `subscribe` gives
+them, `cut`, and `events`, each one as its `event` notification's params,
+a field that is `null` there left out. `event-log`'s `cut` says older ones
+were left out; `event-log-since`'s that some after `seq` are gone. Poll on
+from the last event's `seq`, or from `last` when none came.
+
 ### The cause
 
 The events of actions that reach the device or the link have a `cause`:

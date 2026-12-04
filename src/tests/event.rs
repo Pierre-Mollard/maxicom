@@ -510,3 +510,174 @@ fn log_numbers_and_keeps_the_last() {
     let last = log.after(1002).next().unwrap();
     assert_eq!(last.event, Event::LinkIdle { secs: 1003 });
 }
+
+/// What a client sees of an action or a setting (MAX-288 step 0): every one is decided here,
+/// so a new one can't be added without deciding
+#[derive(Debug, Clone, Copy)]
+enum Seen {
+    /// event kinds of `KINDS` it publishes
+    Events(&'static [&'static str]),
+    /// a stream it moves (`tx`), which its own notification says
+    Stream(&'static str),
+    /// kinds a step of MAX-288 adds: the step and the kinds, their names settled there
+    Planned(u8, &'static [&'static str]),
+    /// nothing, and why
+    No(&'static str),
+}
+
+use crate::inputs::{Action, AppAction, HistoryAction, LineInputAction, TerminalAction};
+use Seen::{Events, No, Planned, Stream};
+
+/// The match over every action and the list of its answers, both from one table: the match
+/// fails to build when an action is added, the list is what the test checks
+macro_rules! seen_table {
+    ($name:ident, $all:ident, $ty:ty, { $($pattern:pat => $seen:expr,)* }) => {
+        #[allow(dead_code)]
+        fn $name(action: &$ty) -> Seen {
+            match action {
+                $($pattern => $seen,)*
+            }
+        }
+        const $all: &[Seen] = &[$($seen,)*];
+    };
+}
+
+/// The view's state, chatty and the user's own: a client reads what it needs (`selection`,
+/// `rows`), the snapshot of step 5 says when the view changes mode
+const VIEW_ONLY: &str = "where the user looks: a client reads the numbered streams";
+
+seen_table!(app_action_seen, APP_ACTIONS, AppAction, {
+    AppAction::SetPrefix(_) => Planned(5, &["prefix"]),
+    AppAction::FocusGained(_) => Planned(5, &["focus"]),
+    AppAction::ToggleSetting(_) | AppAction::SetSetting(..) => Events(&["setting-changed"]),
+    AppAction::ToggleRecording | AppAction::StartRecording { .. } => {
+        Planned(2, &["recording-started"])
+    },
+    AppAction::ResizeTerminal { .. } => Planned(2, &["term-size"]),
+    AppAction::ScrollTo(_) => No(VIEW_ONLY),
+    AppAction::Select(..) | AppAction::SelectClear => Planned(5, &["selection"]),
+    AppAction::ToggleAttach | AppAction::SetAttached(_) => {
+        Events(&["link-opening", "link-detached"])
+    },
+    AppAction::ReloadConfig => Planned(3, &["config-reloaded"]),
+    AppAction::Redraw => No("draws the screen again: nothing changes"),
+    AppAction::DisconnectClients => No("the clients see their connection close"),
+    AppAction::OpenOverlay(_)
+    | AppAction::OpenSessions
+    | AppAction::ShowProfiles
+    | AppAction::OpenMarks
+    | AppAction::OpenNotices
+    | AppAction::OpenClients
+    | AppAction::Answer(_)
+    | AppAction::CloseOverlay => Planned(5, &["popup"]),
+    AppAction::SideView(_) | AppAction::ResizeSidePanel(_) => No(VIEW_ONLY),
+    AppAction::SideHandle(_)
+    | AppAction::Hover(..)
+    | AppAction::Scrollbar(_)
+    | AppAction::ClickHold(_) => No("a mouse gesture: what it ends in is an action of its own"),
+    AppAction::PasteBuffer => Stream("tx"),
+    AppAction::StartTransfer(_) => Events(&["transfer-started"]),
+    AppAction::CancelCommands => Planned(8, &["job-cancelled"]),
+    AppAction::Reconfigure(_) => Events(&["line-settings"]),
+    AppAction::LineControl(_) => Events(&["line-level", "break-sent"]),
+    AppAction::PauseCommands(_) => No("a job's sleep: the job's events say the job"),
+    AppAction::Open(_) | AppAction::OpenLink(_) => Events(&["link-opening"]),
+    AppAction::SaveLink(_) | AppAction::DeleteLink(_) => Planned(2, &["links-changed"]),
+    AppAction::NameSession(_) => Planned(2, &["session-named"]),
+    AppAction::Replay { .. } | AppAction::ReplayAt { .. } => Events(&["replay-started"]),
+    AppAction::StopReplay => Events(&["replay-stopped"]),
+    AppAction::ControlReplay(_) => Events(&["replay-control"]),
+    AppAction::SetEncoding(_) => Events(&["setting-changed"]),
+    AppAction::SaveScreenshot(_) => No("writes the file its command names, which it says"),
+    AppAction::QueueCommands(_) => Planned(8, &["job-started", "job-done", "job-failed"]),
+    AppAction::ToggleTriggers | AppAction::ArmTriggers { .. } => {
+        Planned(2, &["triggers-armed"])
+    },
+    AppAction::ResetTriggers(_) => Planned(2, &["triggers-reset"]),
+    AppAction::AddTrigger { .. } => Planned(2, &["trigger-added"]),
+    AppAction::RemoveTrigger(_) => Planned(2, &["trigger-removed"]),
+    AppAction::AddComment { .. } => Planned(2, &["comment-added"]),
+    AppAction::FoldComments(..) => Planned(5, &["comments-folded"]),
+    AppAction::ClearComments => Planned(2, &["comments-cleared"]),
+    AppAction::ShowPlot(_) | AppAction::StepPlot(_) => Events(&["setting-changed"]),
+    AppAction::TogglePlotFreeze => Planned(7, &["plot-frozen"]),
+    AppAction::LayProfiles(_) => Planned(2, &["profiles-laid"]),
+    AppAction::DismissToast(_) | AppAction::DismissToasts => {
+        No("the user's screen: a notice going away changes nothing")
+    },
+    AppAction::Notify(..) => Planned(7, &["notice"]),
+    AppAction::Work { .. } => Planned(2, &["work"]),
+    AppAction::Narrate(_) => Planned(2, &["narrate"]),
+    AppAction::StartMash(_) => Events(&["mash-started"]),
+    AppAction::WaitFor(_) => No("a step of its job: what came in is the job's answer"),
+    AppAction::SearchSessions(_) => No("its hits are its job's answer"),
+    AppAction::Mark(_) => Planned(6, &["mark-set", "mark-deleted"]),
+    AppAction::Quit => {
+        No("the clients see their connection close; `quitting` when one must tell a quit from a crash")
+    },
+});
+
+seen_table!(action_seen, ACTIONS, Action, {
+    Action::App(_) => No("decided by `app_action_seen`"),
+    Action::TransmitRaw(_) => Stream("tx"),
+    Action::LineInput(LineInputAction::Submit | LineInputAction::Interrupt) => Stream("tx"),
+    Action::LineInput(LineInputAction::AutoResizeRemoteToWidth) => Planned(2, &["term-size"]),
+    Action::LineInput(_) => No("the line being typed: maxicom's own until it is sent"),
+    Action::Terminal(
+        TerminalAction::Key(_) | TerminalAction::Paste(_) | TerminalAction::MouseReport(_),
+    ) => Stream("tx"),
+    Action::Terminal(
+        TerminalAction::AutoResizeRemoteToEmulator | TerminalAction::AutoResizeEmulatorToViewer,
+    ) => Planned(2, &["term-size"]),
+    Action::Terminal(TerminalAction::Screenshot(_)) => {
+        No("writes a screenshot file, which it says")
+    },
+    Action::History(HistoryAction::Clear) => {
+        No("the numbers go on: `history-size` counts the lines cleared")
+    },
+    Action::History(_) => No(VIEW_ONLY),
+    Action::CopyMode(_) => Planned(5, &["copy-mode"]),
+    Action::Search(_) => Planned(5, &["search"]),
+    Action::Overlay(_) => No("inside a popup: what it does on Enter is an action of its own"),
+    Action::Redraw | Action::Ignore => No("nothing changes"),
+});
+
+/// MAX-288 (step 0): every action is decided: the kinds it publishes are kinds that exist, the
+/// ones a step adds don't exist yet (moved to `Events` with their step) and come from a step
+/// of the plan (1 to 11), every "no" says why. Every setting publishes `setting-changed`
+/// when toggling it changes `get`'s value, nothing when it doesn't.
+/// How: the tables' answers; then each `SettingKey` toggled by the user on the test app.
+#[test]
+fn every_action_and_setting_is_decided() {
+    for seen in APP_ACTIONS.iter().chain(ACTIONS) {
+        match *seen {
+            Events(kinds) => {
+                for kind in kinds {
+                    assert!(KINDS.contains(kind), "{kind} isn't an event kind");
+                }
+            }
+            Stream(stream) => assert_eq!(stream, "tx"),
+            Planned(step, kinds) => {
+                assert!((1..=11).contains(&step), "{step} isn't a step of MAX-288");
+                for kind in kinds {
+                    assert!(!KINDS.contains(kind), "{kind} exists: say Events");
+                }
+            }
+            No(why) => assert!(!why.is_empty()),
+        }
+    }
+
+    use crate::{commands::query, overlays::SettingKey};
+    let mut app = crate::app::tests::app();
+    for key in SettingKey::ALL {
+        let before = query::setting(&app, key);
+        let since = app.events.last();
+        let toggle = Action::App(AppAction::ToggleSetting(key));
+        let _ = app.update_from(&crate::commands::Origin::Input, toggle);
+        let changed = query::setting(&app, key) != before;
+        let published = (app.events.after(since)).any(|logged| {
+            matches!(&logged.event, Event::SettingChanged { setting, .. } if *setting == key.name())
+        });
+        assert_eq!(published, changed, "{}", key.name());
+    }
+}

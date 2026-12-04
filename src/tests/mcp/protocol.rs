@@ -112,6 +112,7 @@ fn tools_list_and_call() {
             "get_screen",
             "read_output",
             "wait_for",
+            "events",
             "query",
             "run",
             "send",

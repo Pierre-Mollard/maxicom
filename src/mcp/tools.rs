@@ -77,6 +77,11 @@ const TOOLS: &[Tool] = &[
         run: wait_for,
     },
     Tool {
+        name: "events",
+        definition: events_tool,
+        run: events,
+    },
+    Tool {
         name: "query",
         definition: query_tool,
         run: query,
@@ -991,6 +996,143 @@ fn with_last_lines(call: &Call, maxicom: &Maxicom, why: &str) -> String {
         true => format!("{why}. Nothing came in."),
         false => format!("{why}. The last lines:\n{}", device_block(&last.join("\n"))),
     }
+}
+
+/// The events `events` gives by default, and at most: the getters'
+const EVENTS: u64 = 50;
+const MAX_EVENTS: u64 = 500;
+
+/// `events`, what happened in a maxicom (MAX-288): the event log polled, as agents get no
+/// notifications
+fn events_tool() -> Json {
+    json!({
+        "name": "events",
+        "title": "maxicom events",
+        "description": "What happened in a maxicom (the link opened, lost or detached, a \
+            trigger fired, a setting changed, a file sent, a replay started...), the oldest \
+            first. Without `since`, the last ones. With `since`, the ones after that `seq`: call \
+            again with the `next` it gives to follow what happens. `kinds` keeps only some, \
+            e.g. [\"link-lost\", \"trigger-fired\"].",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "since": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The `seq` to give the events after: a `next` from before",
+                },
+                "kinds": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "The event kinds to keep; every kind when left out",
+                },
+                "max": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_EVENTS,
+                    "description": "How many events at most, 50 by default",
+                },
+                "instance": instance_property(),
+            },
+            "additionalProperties": false,
+        },
+        "annotations": { "readOnlyHint": true, "openWorldHint": false },
+    })
+}
+
+fn events(call: &Call) -> Json {
+    let since = call.argument("since").and_then(Json::as_u64);
+    let max = (call.argument("max").and_then(Json::as_u64)).unwrap_or(EVENTS);
+    let kinds: Vec<&str> = (call.argument("kinds").and_then(Json::as_array))
+        .into_iter()
+        .flatten()
+        .filter_map(Json::as_str)
+        .collect();
+    let command = match events_command(since, max, &kinds) {
+        Ok(command) => command,
+        Err(why) => return tool_error(&why),
+    };
+    let found = match call.maxicom() {
+        Ok(found) => found,
+        Err(why) => return tool_error(&why),
+    };
+    match call.query(&found.connection, &command) {
+        Ok(value) => {
+            let (text, next) = events_text(&value, since.is_some());
+            let mut value = value;
+            value["next"] = json!(next);
+            text_result(text, value)
+        }
+        Err(why) => tool_error(&why),
+    }
+}
+
+/// The getter `events` asks: `event-log-since` from `since`, else `event-log`'s last ones,
+/// `max` clamped; refused, a kind maxicom doesn't have, so a word can't reach the command line
+pub fn events_command(since: Option<u64>, max: u64, kinds: &[&str]) -> Result<String, String> {
+    let max = max.clamp(1, MAX_EVENTS);
+    if let Some(kind) = kinds
+        .iter()
+        .find(|kind| !crate::event::KINDS.contains(kind))
+    {
+        return Err(format!(
+            "'{kind}' isn't an event kind: {}",
+            crate::event::KINDS.join(", ")
+        ));
+    }
+    let mut command = match since {
+        Some(since) => format!("event-log-since {since} {max}"),
+        None => format!("event-log 0 {max}"),
+    };
+    for kind in kinds {
+        command += &format!(" {kind}");
+    }
+    Ok(command)
+}
+
+/// An `event-log` value for the model: an event a line (`#seq time kind name=value...`) in a
+/// device-output block, as fields can hold the device's text; what was cut; and the `since`
+/// to call with next, the last event's `seq`, or `last` when none came
+pub fn events_text(value: &Json, after: bool) -> (String, u64) {
+    let events = value["events"].as_array().map_or(&[][..], Vec::as_slice);
+    let last = value["last"].as_u64().unwrap_or_default();
+    let next = (events.last())
+        .and_then(|event| event["seq"].as_u64())
+        .unwrap_or(last);
+    let lines: Vec<String> = events.iter().map(event_line).collect();
+    let mut text = match lines.is_empty() {
+        true => "No event.".to_string(),
+        false => device_block(&lines.join("\n")),
+    };
+    if value["cut"] == true {
+        text += match after {
+            true => "\n(some events after `since` are gone: maxicom keeps the last 1000)",
+            false => "\n(older events left out: `max` for more)",
+        };
+    }
+    text += &format!("\nnext: call with since={next} for what comes after.");
+    (text, next)
+}
+
+/// An event on one line: `#12 2026-12-04T10:00:00.000Z link-lost link=serial`, a text field
+/// as it is, the others as JSON
+fn event_line(event: &Json) -> String {
+    let mut line = format!(
+        "#{} {} {}",
+        event["seq"],
+        event["time"].as_str().unwrap_or("?"),
+        event["kind"].as_str().unwrap_or("?")
+    );
+    let fields = event.as_object().into_iter().flatten();
+    for (name, value) in
+        fields.filter(|(name, _)| !matches!(name.as_str(), "seq" | "time" | "kind"))
+    {
+        match value {
+            Json::String(text) => line += &format!(" {name}={text}"),
+            other => line += &format!(" {name}={other}"),
+        }
+    }
+    line
 }
 
 /// `query`, a getter's value

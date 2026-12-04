@@ -136,6 +136,7 @@ The tools that read:
 | `get_screen` | The terminal screen as text |
 | `read_output` | What the device sent, as lines: the escape sequences taken out, a run of the same line given once with `… ×N`, a `filter` keeping the lines that hold one of its texts |
 | `wait_for` | Waits until one of its texts comes in, and gives the lines around it, when it came and how long after it started. A timeout (10 seconds by default) is an error with the last lines |
+| `events` | What happened in maxicom, one event a line: the link opened or lost, a trigger fired, a setting changed... The last ones, or with `since` the ones after it, `kinds` keeping only some. Its `next` is the `since` of the next call |
 | `query` | One value, as a [getter](command-line.md#reading-the-state) gives it: `status`, `history`, `get local-echo`... |
 
 The tools that act, which your `[api]` levels hold:
@@ -249,6 +250,7 @@ allow the reads in its settings:
       "mcp__maxicom__get_screen",
       "mcp__maxicom__read_output",
       "mcp__maxicom__wait_for",
+      "mcp__maxicom__events",
       "mcp__maxicom__query"
     ]
   }

@@ -27,6 +27,27 @@ impl Value {
         Self::Text(text.into())
     }
 
+    /// The value of `json` (MAX-288), for what the API writes as JSON first (an event): none
+    /// for `null`, left out of the map or the list that holds it
+    pub fn from_json(json: &serde_json::Value) -> Option<Self> {
+        use serde_json::Value as Json;
+        Some(match json {
+            Json::Null => return None,
+            Json::Bool(yes) => Self::Bool(*yes),
+            Json::Number(n) => match n.as_i64() {
+                Some(n) => Self::Int(n),
+                None => Self::Float(n.as_f64()?),
+            },
+            Json::String(text) => Self::text(text),
+            Json::Array(items) => Self::List(items.iter().filter_map(Self::from_json).collect()),
+            Json::Object(map) => Self::Map(
+                (map.iter())
+                    .filter_map(|(name, value)| Some((name.clone(), Self::from_json(value)?)))
+                    .collect(),
+            ),
+        })
+    }
+
     /// The lines the TUI shows: `name: value` for a map's scalars, a list of scalars on one
     /// line (`none` when empty, a map too), what is nested below its name, indented; a text
     /// on several lines one line each. Control characters show as their pictures (`␛`): an

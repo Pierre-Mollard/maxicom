@@ -346,8 +346,8 @@ impl Waiting {
 
 /// The reader thread of one maxicom: each reply from it handed to the call waiting for it,
 /// and each `job` notification to the call that announced it, until the connection ends,
-/// which leaves every waiting call `Lost::Gone`
-// TODO: (MAX-296) the other notifications, for the event tools
+/// which leaves every waiting call `Lost::Gone`. The events aren't followed: the `events`
+/// tool polls the log (MAX-288)
 fn read_from_maxicom(mut from_maxicom: impl BufRead, waiting: &Waiting) {
     let mut line = Vec::new();
     loop {

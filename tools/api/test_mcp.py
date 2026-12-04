@@ -163,10 +163,13 @@ class McpTest(unittest.TestCase):
                 "get_screen",
                 "read_output",
                 "wait_for",
+                "events",
                 "query",
                 "run",
                 "send",
                 "reset",
+                "work",
+                "narrate",
             ],
         )
         self.assertEqual(self.agent.instances(), [])
@@ -238,6 +241,35 @@ class McpTest(unittest.TestCase):
         )
         self.assertTrue(text.endswith("\n````"), text)
         self.assertIn("hello from the board", value["screen"])
+
+    def test_events_follow_what_happens(self):
+        """MAX-288: `events` gives the last events (the link opened at the start); from
+        its `next`, only what happened since (a setting the agent changed), the kinds kept;
+        a kind maxicom doesn't have is refused"""
+        self.initialize()
+        device = Device()
+        self.start_maxicom(device)
+        until(device.connected, "maxicom connected to the device")
+        text, value, failed = self.agent.tool("events")
+        self.assertFalse(failed, text)
+        kinds = [event["kind"] for event in value["events"]]
+        self.assertIn("link-opened", kinds)
+        self.assertIn("next: call with since=", text)
+        since = value["next"]
+        _, _, failed = self.agent.tool("run", line="set local-echo on")
+        self.assertFalse(failed)
+        text, value, failed = self.agent.tool(
+            "events", since=since, kinds=["setting-changed"]
+        )
+        self.assertFalse(failed, text)
+        [changed] = value["events"]
+        self.assertEqual((changed["setting"], changed["value"]), ("local-echo", True))
+        self.assertEqual(changed["cause"]["kind"], "client")
+        self.assertEqual(value["next"], changed["seq"])
+        self.assertIn("setting-changed setting=local-echo value=true", text)
+        text, _, failed = self.agent.tool("events", kinds=["nope"])
+        self.assertTrue(failed)
+        self.assertTrue(text.startswith("'nope' isn't an event kind"), text)
 
     def test_read_output_follows_the_device(self):
         """`read_output`: colors taken out, a run of the same line collapsed, the prompt not

@@ -8,6 +8,7 @@ use super::{
     value::Value,
 };
 use crate::{
+    api::event_json,
     app::{
         App,
         data_processing::entry_display_text,
@@ -19,6 +20,7 @@ use crate::{
     capture::{Session, SessionFilter, list_sessions},
     comments::CommentSource,
     configs::{Mode, settings::RawSideView},
+    event::Logged,
     link::{
         Address, LinkKind,
         probe::{ProbeState, probe_port},
@@ -531,6 +533,78 @@ pub fn plots(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
         ("series".to_string(), Value::List(series.collect())),
     ]);
     Ok(Value::Map(entries))
+}
+
+/// How many events `event-log` gives by default, and at most (MAX-288): the log keeps 1000
+pub const EVENTS_COUNT: usize = 50;
+pub const MAX_EVENTS: i64 = 500;
+
+/// `event-log [from] [count] [kind]...` (MAX-288): the last events kept, `count` (50 by default,
+/// 500 at most) after skipping `from` newest, oldest first, only the kinds named when some
+/// are: each as the API's `event` notification gives it (`seq`, `time`, `kind`, its fields,
+/// a field without a value left out). `cut` when older ones kept were left out
+pub fn event_log(app: &mut App, args: &[ArgValue]) -> Result<Value, String> {
+    let (numbers, kinds) = event_args(args);
+    let (from, count) = back_args(numbers, EVENTS_COUNT);
+    let kept: Vec<&Logged> = app
+        .events
+        .after(0)
+        .filter(|logged| kinds.wants(logged))
+        .collect();
+    let end = kept.len().saturating_sub(from as usize);
+    let start = end.saturating_sub(count as usize);
+    Ok(events_value(app, &kept[start..end], start > 0))
+}
+
+/// `event-log-since <seq> [count] [kind]...` (MAX-288): the events kept after number `seq`, a
+/// client's poll, `count` at most (50 by default, 500 at most), only the kinds named when some
+/// are. `cut` when some after `seq` are gone already: the log keeps the last 1000. Polls go on
+/// from the last one's `seq`, or from `last` when none came
+pub fn event_log_since(app: &mut App, args: &[ArgValue]) -> Result<Value, String> {
+    let (numbers, kinds) = event_args(args);
+    let (since, count) = since_args(numbers, EVENTS_COUNT);
+    let page: Vec<&Logged> = (app.events.after(since))
+        .filter(|logged| kinds.wants(logged))
+        .take(count as usize)
+        .collect();
+    let gone = since.saturating_add(1) < app.events.oldest();
+    Ok(events_value(app, &page, gone))
+}
+
+/// The kinds an `event-log` getter names, every kind when none
+struct EventKinds<'a>(Vec<&'a str>);
+
+impl EventKinds<'_> {
+    fn wants(&self, logged: &Logged) -> bool {
+        self.0.is_empty() || self.0.contains(&logged.event.kind())
+    }
+}
+
+/// An `event-log` getter's numbers, then its kinds
+fn event_args(args: &[ArgValue]) -> (&[ArgValue], EventKinds<'_>) {
+    let numbers = args
+        .iter()
+        .take_while(|arg| matches!(arg, ArgValue::Int(_)));
+    let numbers = &args[..numbers.count()];
+    let kinds = args[numbers.len()..].iter().map(|arg| match arg {
+        ArgValue::Enum(kind) => *kind,
+        _ => unreachable!("an event's kind is one of KINDS"),
+    });
+    (numbers, EventKinds(kinds.collect()))
+}
+
+/// The page of events in the shape both `event-log` getters answer with: the oldest `seq` kept
+/// (past `last` when none is), the `last` one so far, `cut`, the events
+fn events_value(app: &App, page: &[&Logged], cut: bool) -> Value {
+    let events = page
+        .iter()
+        .filter_map(|logged| Value::from_json(&event_json(logged)));
+    Value::Map(vec![
+        ("oldest".to_string(), int(app.events.oldest())),
+        ("last".to_string(), int(app.events.last())),
+        ("cut".to_string(), Value::Bool(cut)),
+        ("events".to_string(), Value::List(events.collect())),
+    ])
 }
 
 /// `marks` (MAX-283), for a trigger, a profile or a client (the user gets the popup): each
