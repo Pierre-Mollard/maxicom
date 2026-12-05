@@ -1415,7 +1415,8 @@ fn start_with_nothing_waits_on_the_no_device_popup() {
     let Some(Overlay::Directory(directory)) = app.overlay() else {
         panic!("no directory");
     };
-    assert!(directory.is_empty());
+    // the ports are the machine's own (a CI runner has some): only no link is the test's
+    assert!(matches!(&directory.links, Ok(links) if links.is_empty()));
 
     // MAX-307 (step 2): `j` there opens the past sessions, closing them brings it back
     app.close_overlay();

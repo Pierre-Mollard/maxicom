@@ -1,8 +1,6 @@
-<p align="center">
-  <img src="docs/images/icon.png" alt="maxicom icon" width="160">
-</p>
-
-<h1 align="center">maxicom</h1>
+<h1 align="center">
+  <img src="docs/brand/maxicom-logo@4x.png" alt="maxicom" width="336">
+</h1>
 
 <p align="center">
   <b>A serial terminal for the console, in the spirit of minicom, written in Rust.</b>

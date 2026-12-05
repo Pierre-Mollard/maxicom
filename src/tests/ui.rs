@@ -2487,9 +2487,9 @@ fn long_names_scroll_in_their_field() {
     check(&mut h, Overlay::Screenshot(shot), "zzzz.txt");
 }
 
-/// MAX-12: the command line is a centered bordered popup of one row, or with `layout =
-/// "status_bar"` takes the status bar's row, inside its box; the popup again when the
-/// status bar is hidden. The cursor follows the text.
+/// MAX-12: the command line is a bordered popup of one row, its input a third of the way
+/// down (MAX-311), or with `layout = "status_bar"` takes the status bar's row, inside its
+/// box; the popup again when the status bar is hidden. The cursor follows the text.
 /// How: the command line open with `help` typed, drawn in each case.
 #[test]
 fn command_line_layouts() {
@@ -2505,11 +2505,12 @@ fn command_line_layouts() {
             Box::new(command_line),
         ))));
 
-    // 64 wide, 3 high, centered: the row inside the border and the padding column
+    // 64 wide, 3 high, the input row at a third of the height (MAX-311): inside the
+    // border and the padding column
     let rows = h.draw();
-    assert_eq!(cell_of(&rows, ":help"), (10, 11));
-    assert_eq!(cursor_cell(&mut h), (15, 11));
-    assert!(rows[10].contains(" Command "), "{:?}", rows[10]);
+    assert_eq!(cell_of(&rows, ":help"), (10, 8));
+    assert_eq!(cursor_cell(&mut h), (15, 8));
+    assert!(rows[7].contains(" Command "), "{:?}", rows[7]);
     assert!(has(&rows, "Enter Run · Esc Cancel"), "{rows:#?}");
     assert!(rows[22].starts_with("│ LINE "), "{:?}", rows[22]);
 
@@ -2522,7 +2523,7 @@ fn command_line_layouts() {
 
     h.app.settings_mut().ui.show_status_bar = false;
     let rows = h.draw();
-    assert_eq!(cell_of(&rows, ":help"), (10, 11));
+    assert_eq!(cell_of(&rows, ":help"), (10, 8));
 }
 
 /// MAX-12: the command line scrolls as the TX input, a mark on the edge hiding text, and a
@@ -2544,21 +2545,21 @@ fn command_line_scroll_and_click() {
 
     // the text starts after the `:` at column 11: 22 columns hidden on the left
     let rows = h.draw();
-    let row: Vec<char> = rows[11].chars().collect();
-    assert_eq!(row[10..13], [':', '◀', '3'], "{:?}", rows[11]);
-    assert_eq!(row[68], '9', "{:?}", rows[11]);
-    assert_eq!(cursor_cell(&mut h), (69, 11));
+    let row: Vec<char> = rows[8].chars().collect();
+    assert_eq!(row[10..13], [':', '◀', '3'], "{:?}", rows[8]);
+    assert_eq!(row[68], '9', "{:?}", rows[8]);
+    assert_eq!(cursor_cell(&mut h), (69, 8));
 
-    click(&mut h, (16, 11));
+    click(&mut h, (16, 8));
     assert_eq!(input_cursor(&h), 27);
     let rows = h.draw();
-    assert_eq!(cursor_cell(&mut h), (16, 11), "{:?}", rows[11]);
+    assert_eq!(cursor_cell(&mut h), (16, 8), "{:?}", rows[8]);
 
     // the `:` puts it at the text's first column shown
-    click(&mut h, (10, 11));
+    click(&mut h, (10, 8));
     assert_eq!(input_cursor(&h), 22);
 
-    click(&mut h, (2, 11));
+    click(&mut h, (2, 8));
     assert!(h.app.overlay().is_none());
 }
 
@@ -2583,36 +2584,36 @@ fn command_line_completion_list() {
         h.draw()
     };
 
-    // the popup on columns 8 to 71 and rows 10 to 12, the list on columns 9 to 70 from row 13
+    // the popup on columns 8 to 71 and rows 7 to 9, the list on columns 9 to 70 from row 10
     let rows = open(&mut h, "help; toggle-d");
-    let row: Vec<char> = rows[13].chars().collect();
-    assert_eq!((row[9], row[70]), ('┌', '┐'), "{:?}", rows[13]);
-    assert_eq!(cell_of(&rows, "toggle-display-mode"), (11, 14));
+    let row: Vec<char> = rows[10].chars().collect();
+    assert_eq!((row[9], row[70]), ('┌', '┐'), "{:?}", rows[10]);
+    assert_eq!(cell_of(&rows, "toggle-display-mode"), (11, 11));
     assert!(
-        rows[14].contains("Cycle the display mode"),
+        rows[11].contains("Cycle the display mode"),
         "{:?}",
-        rows[14]
+        rows[11]
     );
-    assert_eq!(cell_of(&rows, "toggle-display-timestamp"), (11, 16));
+    assert_eq!(cell_of(&rows, "toggle-display-timestamp"), (11, 13));
     assert!(has(&rows, "Tab Complete"), "{rows:#?}");
 
     h.app.update(Action::Overlay(DialogAction::CycleNext));
     let rows = h.draw();
     assert!(
-        rows[11].contains(":help; toggle-display-mode"),
+        rows[8].contains(":help; toggle-display-mode"),
         "{:?}",
-        rows[11]
+        rows[8]
     );
     let selected = h.theme.command_line.selected.bg;
-    assert_eq!(bg_at(&h, (17, 14)), selected);
-    assert_ne!(bg_at(&h, (17, 15)), selected);
+    assert_eq!(bg_at(&h, (17, 11)), selected);
+    assert_ne!(bg_at(&h, (17, 12)), selected);
 
-    click(&mut h, (17, 15));
+    click(&mut h, (17, 12));
     let rows = h.draw();
     assert!(
-        rows[11].contains(":help; toggle-display-raw "),
+        rows[8].contains(":help; toggle-display-raw "),
         "{:?}",
-        rows[11]
+        rows[8]
     );
     assert!(!has(&rows, "toggle-display-mode"), "{rows:#?}");
 

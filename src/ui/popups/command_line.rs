@@ -72,8 +72,8 @@ pub fn render_command_line(
     (area, prompt)
 }
 
-/// The command line in a centered popup of one row, always bordered, its key hints in the
-/// bottom border. `marks` are the line mode's marks of hidden text, left and right
+/// The command line in a popup of one row, centered across and its input row a third of the
+/// way down, always bordered, its key hints in the bottom border. `marks` are the line mode's marks of hidden text, left and right
 fn render_command_line_popup(
     command_line: &CommandLine,
     resolver: &KeyResolver,
@@ -92,7 +92,14 @@ fn render_command_line_popup(
         .border_style(*theme.command_line.border)
         .padding(Padding::horizontal(1));
 
-    let area = popup_area(frame.area(), COMMAND_LINE_WIDTH, 3);
+    // the input row a third of the way down, not centered: the list hangs under it, and the
+    // two look centered together, as a launcher's input does (MAX-311)
+    let screen = frame.area();
+    let mut area = popup_area(screen, COMMAND_LINE_WIDTH, 3);
+    area.y = screen.y
+        + (screen.height / 3)
+            .saturating_sub(1)
+            .min(screen.height - area.height);
     frame.render_widget(Clear, area);
     let row = block.inner(area);
     frame.render_widget(block, area);

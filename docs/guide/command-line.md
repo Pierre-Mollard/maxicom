@@ -715,7 +715,8 @@ line each one runs.
 
 `layout` in `[command_line]` sets where the prompt shows:
 
-- `"popup"` (default): a centered popup, one row high;
+- `"popup"` (default): a popup one row high, a third of the way down the
+  window, so it and its completion list sit in the middle together;
 - `"status_bar"`: over the status bar's row, or in the popup when the status
   bar is hidden.
 
