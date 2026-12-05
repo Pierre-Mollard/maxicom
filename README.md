@@ -32,6 +32,7 @@
 <p align="center">
   <a href="https://pierre-mollard.github.io/maxicom/"><b>User guide</b></a> ·
   <a href="#a-tour">A tour</a> ·
+  <a href="#ai-agents">AI agents</a> ·
   <a href="#features">Features</a> ·
   <a href="#install">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
@@ -62,11 +63,11 @@ Every screenshot below comes from the [user guide](https://pierre-mollard.github
     <td colspan="2"><img src="docs/guide/images/terminal-dump.png" alt="Terminal mode with the dump in hex: an address selected on the screen, its bytes and the color sequences around them lit in the dump" width="100%"><p align="center"><sub><b><a href="docs/guide/raw-side-panel.md">Raw side panel</a>.</b> The bytes in hex, octal or binary beside the text. In terminal mode, select something on the screen and the bytes that drew it light up in the dump.</sub></p></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/guide/images/plots.png" alt="A heater's PID loop: the log on top, the setpoint, the temperature and the heater output charted under it" width="100%"><p align="center"><sub><b><a href="docs/guide/plots.md">Plots</a>.</b> The numbers your device prints (<code>temp=23.4</code>, the serial plotter format) charted live under the log.</sub></p></td>
+    <td colspan="2"><img src="docs/guide/images/plots-live.gif" alt="A heater's PID loop logging: the setpoint, the temperature and the heater output charted live under the log as the lines come in" width="100%"><p align="center"><sub><b><a href="docs/guide/plots.md">Plots</a>.</b> The numbers your device prints (<code>temp=23.4</code>, the serial plotter format) charted live under the log.</sub></p></td>
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/guide/images/search.png" alt="A search for temp in line mode, its matches lit, the count in the search bar" width="100%"><p align="center"><sub><b><a href="docs/guide/search.md">Search</a>.</b> Every match lit, the count in the bar, forward and back through the history.</sub></p></td>
-    <td width="50%" valign="top"><img src="docs/guide/images/copy-mode.png" alt="Copy mode in line mode: two lines selected, the mode badge in magenta" width="100%"><p align="center"><sub><b><a href="docs/guide/copy-mode-and-mouse.md">Copy mode</a>.</b> Move with vi keys, select and copy, or use the mouse.</sub></p></td>
+    <td width="50%" valign="top"><img src="docs/guide/images/copy-mode-tour.gif" alt="Copy mode on a boot log: a search for temp stepping through its matches, a search for timeout landing on the I2C error, the line marked e, then selected whole and copied" width="100%"><p align="center"><sub><b><a href="docs/guide/copy-mode-and-mouse.md">Copy mode</a>.</b> Move with vi keys, search, mark a line, select and copy, or use the mouse.</sub></p></td>
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/guide/images/directory.png" alt="The directory on the Saved links tab, after a test: in use, free, reachable, refused, not found" width="100%"><p align="center"><sub><b><a href="docs/guide/directory.md">Directory</a>.</b> Saved links and the system's ports in one table, each one tested: in use, free, reachable.</sub></p></td>
@@ -74,12 +75,30 @@ Every screenshot below comes from the [user guide](https://pierre-mollard.github
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/guide/images/command-line.png" alt="The command line after typing re, with the matching commands and their help listed" width="100%"><p align="center"><sub><b><a href="docs/guide/command-line.md">Command line</a>.</b> <code>send</code>, <code>dtr</code>, <code>break</code>, <code>mash</code> and more, with completion and help; name a command line and bind it to a key.</sub></p></td>
-    <td width="50%" valign="top"><img src="docs/guide/images/triggers.png" alt="The trigger browser: login armed, the selected u-boot rule on the side" width="100%"><p align="center"><sub><b><a href="docs/guide/triggers.md">Triggers</a>.</b> Rules that watch what comes in and answer: stop at a boot prompt, log in, mark a crash.</sub></p></td>
+    <td width="50%" valign="top"><img src="docs/guide/images/triggers-firing.gif" alt="A bootloader booting: one trigger stops the autoboot and marks the line a, another marks the fatal line k and shows an error, then the trigger browser with each rule's count" width="100%"><p align="center"><sub><b><a href="docs/guide/triggers.md">Triggers</a>.</b> Rules that watch what comes in and answer: stop at a boot prompt, log in, mark a crash.</sub></p></td>
   </tr>
   <tr>
     <td colspan="2"><img src="docs/guide/images/status-bar.png" alt="The default status bar with one trigger armed and a recording running" width="100%"><p align="center"><sub><b><a href="docs/guide/status-bar.md">Status bar</a>.</b> The link, its settings and what runs, in segments you pick and order.</sub></p></td>
   </tr>
 </table>
+
+## AI agents
+
+An AI agent can work on your board through maxicom while you watch: it reads
+the output, sends commands, marks lines and leaves comments under the ones it
+explains. Below, OpenCode is asked why a board doesn't boot. The board is
+U-Boot in QEMU. The agent restarts it, stops the autoboot, reads how it tries
+to boot, and explains each line that matters, right where it is in the log.
+
+<p align="center">
+  <a href="https://pierre-mollard.github.io/maxicom/mcp.html"><img src="docs/guide/images/mcp-demo.gif" alt="OpenCode on the left, maxicom on the right on a U-Boot board in QEMU: the agent restarts the board, stops the autoboot, reads the boot environment and devices, runs the boot command, marks the fatal no kernel line, adds a trigger, and leaves a comment under each line it interprets, then sums up that the board needs a kernel" width="100%"></a>
+  <br>
+  <sub>A real session, four times faster. <a href="https://pierre-mollard.github.io/maxicom/mcp.html">The full video</a> is in the guide, with how to set up <a href="docs/guide/mcp.md">Claude Code, OpenCode, Codex CLI or Pi</a>.</sub>
+</p>
+
+`maxicom mcp` is the MCP server the agent starts. Your `[api]` settings decide
+what it may do: read only, change the view, or reach the device, with a popup
+asking you when you want one. The status bar shows when an agent is at work.
 
 ## Features
 

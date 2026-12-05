@@ -1,0 +1,110 @@
+# The demo's highlights, for U-Boot: copied into maxicom's config by demo.py.
+# Tokyo Night colors, soft: no white on red. Whole lines first, words drawn over them.
+
+# ---- whole lines ----
+
+# early messages before the banner, noise
+[early]
+line_start = ["Bloblist", "alloc space", "using memory"]
+fg = "#565f89"
+
+[banner]
+line_start = ["U-Boot "]
+fg = "#7aa2f7"
+bold = true
+
+# the prompt, and the command typed after it
+[prompt]
+line_start = ["=> "]
+fg = "#bb9af7"
+bold = true
+
+[scanning]
+line_start = ["Scanning", "scanning"]
+fg = "#7dcfff"
+italic = true
+
+[table-rules]
+line_start = ["---  ", "Seq  Method"]
+fg = "#565f89"
+
+[failure-lines]
+line_start = ["(0 bootflows", "fatal:", "No more bootdevs", "Unknown command", "## Error"]
+fg = "#f7768e"
+bold = true
+
+[bootflows]
+line_start = ["(1 bootflow", "(2 bootflow", "(3 bootflow"]
+fg = "#9ece6a"
+bold = true
+
+# printenv: every variable's name, then how it boots
+[env-vars]
+line_start = ["arch=", "baudrate=", "board=", "board_name=", "cpu=", "vendor=", "soc=",
+              "fdt_addr=", "fdt_high=", "fdtcontroladdr=", "initrd_high=", "kernel_addr_r=",
+              "loadaddr=", "pxefile_addr_r=", "ramdisk_addr_r=", "scriptaddr=", "stderr=",
+              "stdin=", "stdout=", "usb_ignorelist=", "ethaddr=", "ipaddr=", "serverip="]
+fg = "#a9b1d6"
+
+[boot-vars]
+line_start = ["bootcmd=", "bootdelay=", "boot_targets=", "bootargs=", "preboot="]
+fg = "#e0af68"
+
+[environment-size]
+line_start = ["Environment size"]
+fg = "#565f89"
+italic = true
+
+# ---- words ----
+
+[board-labels]
+words = ["DRAM:", "Core:", "Flash:", "MMC:", "In:", "Out:", "Err:", "Net:", "Model:", "Board:"]
+fg = "#2ac3de"
+bold = true
+
+# the names before = in printenv, and the hex numbers' 0x
+[env-names]
+words = ["arch", "baudrate", "board_name", "board", "cpu", "vendor", "fdt_addr", "fdt_high",
+         "fdtcontroladdr", "initrd_high", "kernel_addr_r", "loadaddr", "pxefile_addr_r",
+         "ramdisk_addr_r", "scriptaddr", "stderr", "stdin", "stdout", "usb_ignorelist"]
+whole_word = true
+fg = "#7aa2f7"
+
+[hex-prefix]
+words = ["0x"]
+fg = "#565f89"
+
+[sizes]
+words = ["MiB", "GiB", "KiB", "bytes", "bps", "64-bit"]
+whole_word = true
+fg = "#73daca"
+
+[devices]
+words = ["serial", "vidconsole", "usbkbd", "virtio", "usb", "scsi", "nvme", "dhcp", "qfw",
+         "mmc", "pxe", "efi_mgr", "fw-cfg", "ethernet", "devicetree"]
+whole_word = true
+fg = "#7dcfff"
+
+[autoboot]
+words = ["Hit any key to stop autoboot"]
+fg = "#ff9e64"
+bold = true
+
+# warnings, and what U-Boot does without, harmless here: red stays for what fails
+[warnings]
+words = ["*** Warning", "Warning", "bad CRC", "using default environment", "not set", "<NULL>",
+         "unknown", "Missing", "Cannot", "No ethernet found", "No USB controllers found",
+         "not found", "exhausted"]
+fg = "#e0af68"
+
+
+[errors]
+words = ["fatal:", "error", "failed", "panic", "Synchronous Abort", "## Error", "resetting"]
+ignore_case = true
+fg = "#f7768e"
+bold = true
+
+[ok]
+words = ["OK", "done", "Starting kernel", "Booting"]
+whole_word = true
+fg = "#9ece6a"

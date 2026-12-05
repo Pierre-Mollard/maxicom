@@ -58,7 +58,8 @@ def text(literal):
 # ---- fake devices ----
 
 class Pty:
-    """A fake serial port: its feed is written once `start` is called, what comes in is read"""
+    """A fake serial port: its feed is written once `start` is called, what comes in is read.
+    A number in the feed is a pause, in seconds"""
 
     def __init__(self, feed=(), every=0.08):
         self.master, slave = pty.openpty()
@@ -73,6 +74,9 @@ class Pty:
 
     def _write(self):
         for chunk in self.feed:
+            if isinstance(chunk, (int, float)):
+                time.sleep(chunk)
+                continue
             data = chunk if isinstance(chunk, bytes) else (chunk + "\r\n").encode()
             os.write(self.master, data)
             time.sleep(self.every)
@@ -312,7 +316,7 @@ def set_key(toml, section, key, value):
     return "\n".join(lines)
 
 
-def prepare(run, config, links, triggers, plots=None, theme=None):
+def prepare(run, config, links, triggers, plots=None, theme=None, highlights=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
     env["HOME"] = run
     # the first start writes the default files
@@ -332,6 +336,8 @@ def prepare(run, config, links, triggers, plots=None, theme=None):
         open(f"{run}/.config/maxicom/plots.toml", "w").write(plots)
     if theme:
         open(f"{run}/.config/maxicom/theme.toml", "w").write(theme)
+    if highlights:
+        open(f"{run}/.config/maxicom/highlights.toml", "w").write(highlights)
     return env
 
 
@@ -625,14 +631,15 @@ def esp_link(devices):
 
 def scenario(name, devices, steps, *, config=None, links=None, triggers=None, plots=None,
              args=None, restore=False, rows=None, fixtures=None, size=(COLS, ROWS),
-             braille=False, theme=None, out=None, grid=False, host=NIGHT):
+             braille=False, theme=None, out=None, grid=False, host=NIGHT, highlights=None):
     run = f"{WORK}/{name}"
     if not os.path.isabs(run) or not run.startswith(f"{REPO}/target/"):
         sys.exit(f"refusing: {run} isn't under target/")  # it becomes HOME
     shutil.rmtree(run, ignore_errors=True)
     os.makedirs(f"{run}/rec")
+    SNAPS.clear()
     env = prepare(run, config or {}, links(devices) if callable(links) else links, triggers,
-                  plots, theme)
+                  plots, theme, highlights)
     if fixtures:
         fixtures(f"{run}/.cache", devices)
     argv = [BIN, *(args(devices) if callable(args) else args or ["esp32"])]
@@ -659,10 +666,58 @@ def scenario(name, devices, steps, *, config=None, links=None, triggers=None, pl
         tmux("send-keys", "-t", "=shots:", "C-q", check=False)
         time.sleep(0.3)
         tmux("kill-server", check=False)
-    render(name, ansi, run, rows, braille, out, size if grid else None, host)
+    if SNAPS:
+        film_gif(name, run, braille, size if grid else None, host)
+    else:
+        render(name, ansi, run, rows, braille, out, size if grid else None, host)
     plain = re.sub(r"\x1b\[[0-9;]*m", "", ansi)
     open(f"{run}/{name}.txt", "w").write(plain)
     print(f"{name}: done")
+
+
+SNAPS = []  # the frames the running scenario's `snap` steps took: (capture, seconds shown)
+
+
+def palette_gif(pngs, holds, gif):
+    """`gif` of `pngs` (all the same size), each shown its `holds` seconds, looping. One
+    palette for all frames, no dithering: a flat UI keeps its edges"""
+    # next to the frames, under target/
+    listing = f"{os.path.dirname(pngs[0])}/{os.path.basename(gif)}.frames.txt"
+    # the last frame's delay comes from the next one's time: the file once more, which stays
+    # as a last frame of 40 ms, the same picture
+    with open(listing, "w") as f:
+        for png, hold in zip(pngs + pngs[-1:], holds + holds[-1:]):
+            f.write(f"file '{png}'\nduration {hold}\n")
+    shape = ("split[a][b];[a]palettegen=stats_mode=full:reserve_transparent=0[p];"
+             "[b][p]paletteuse=dither=none")
+    subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "concat", "-safe",
+                    "0", "-i", listing, "-vf", shape, "-loop", "0", gif], check=True)
+
+
+def film_gif(name, run, braille, grid, host, width=1000):
+    """docs/guide/images/<name>.gif of the scenario's SNAPS: each rendered as a screenshot,
+    padded at the bottom to the tallest in the first one's corner color (braille frames are
+    sized by their text), scaled to `width`"""
+    pngs = []
+    for i, (ansi, _) in enumerate(SNAPS):
+        pngs.append(f"{run}/frame-{i:03d}.out.png")
+        render(f"frame-{i:03d}", ansi, run, None, braille, pngs[-1], grid, host)
+    heights = [int(subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=height",
+         "-of", "csv=p=0", png], capture_output=True, text=True, check=True).stdout)
+        for png in pngs]
+    corner = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-i", pngs[0], "-vf",
+                             "crop=1:1:0:0", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                            capture_output=True, check=True).stdout.hex()
+    sized = []
+    for png in pngs:
+        sized.append(png.replace(".out.png", ".sized.png"))
+        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", png, "-vf",
+                        f"pad=iw:{max(heights)}:0:0:0x{corner},scale={width}:-1", sized[-1]],
+                       check=True)
+    gif = f"{IMAGES}/{name}.gif"
+    palette_gif(sized, [hold for _, hold in SNAPS], gif)
+    print(f"{name}: {len(sized)} frames, {os.path.getsize(gif) // 1024} KiB")
 
 
 # the caption band under each frame of a GIF
@@ -724,18 +779,8 @@ def animate(name, frames, hold=2.0, width=1400):
             padded.append(f"{stem}{suffix}.png")
             subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", png, "-vf",
                             band, padded[-1]], check=True)
-        listing = f"{folder}/frames{suffix}.txt"
-        # the last frame's delay comes from the next one's time: the file once more, which
-        # stays as a last frame of 40 ms, the same picture
-        with open(listing, "w") as f:
-            for png in padded + padded[-1:]:
-                f.write(f"file '{png}'\nduration {hold}\n")
         gif = f"{IMAGES}/{name}{suffix}.gif"
-        shape = ("split[a][b];[a]palettegen=stats_mode=full:reserve_transparent=0[p];"
-                 "[b][p]paletteuse=dither=none")
-        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "concat",
-                        "-safe", "0", "-i", listing, "-vf", shape, "-loop", "0", gif],
-                       check=True)
+        palette_gif(padded, [hold] * len(padded), gif)
         print(f"{name}{suffix}: {len(pngs)} frames, {os.path.getsize(gif) // 1024} KiB")
 
 
@@ -757,6 +802,22 @@ def press(*names):
 
 def typed(literal):
     return lambda devices: text(literal)
+
+
+def snap(hold):
+    """A step: the screen as it is now, a frame of the scenario's GIF shown `hold` seconds"""
+    return lambda devices: SNAPS.append(
+        (tmux("capture-pane", "-e", "-p", "-t", "=shots:").stdout, hold))
+
+
+def film(seconds, every):
+    """Steps: a frame every `every` seconds for `seconds`, each shown as long: real time"""
+    return [snap(every), wait(every)] * round(seconds / every)
+
+
+def keyed(hold, *names):
+    """Steps: `names` pressed one by one, a frame after each"""
+    return [step for name in names for step in (press(name), snap(hold))]
 
 
 def agent_comment(command):
@@ -831,6 +892,59 @@ armed = true
 match = "Haven't to connect to a suitable AP"
 run = "send 'wifi reconnect\\r'"
 """
+
+# a bootloader's boot, stopped by a trigger, then a boot that finds no kernel (MAX-308)
+UBOOT = [
+    0.6, "U-Boot 2025.10 (Oct 07 2026 - 20:58:59 +0000)", "", "DRAM:  256 MiB",
+    "Core:  51 devices, 14 uclasses, devicetree: board", "Flash: 64 MiB",
+    "Loading Environment from Flash... OK", "Net:   eth0: ethernet@9000000", 0.4,
+    "Hit any key to stop autoboot:  2", 1.0, "=> ", 1.2,
+    "=> printenv bootcmd", "bootcmd=bootflow scan -lb", 0.6, "=> boot",
+    "Scanning for bootflows in all bootdevs", "Scanning bootdev 'mmc@0.bootdev':",
+    "fatal: no kernel available", "No more bootdevs", "(0 bootflows, 0 valid)", "=> ",
+]
+# the default highlights, errors in red text instead of white on red: for the animated ones
+SOFT_HIGHLIGHTS = """INFO = "Cyan"
+
+[errors]
+words = ["ERROR", "ERR", "FAIL", "FAILED", "FAILURE", "FATAL", "PANIC"]
+ignore_case = true
+whole_word = true
+fg = "#f7768e"
+bold = true
+
+[warnings]
+words = ["WARN", "WARNING"]
+ignore_case = true
+whole_word = true
+fg = "Yellow"
+bold = true
+
+[ok]
+words = ["OK", "SUCCESS", "PASS", "PASSED"]
+ignore_case = true
+whole_word = true
+fg = "Green"
+
+[TIMEOUT]
+fg = "Magenta"
+bold = true
+"""
+
+UBOOT_TRIGGERS = """[autoboot]
+match = "Hit any key to stop autoboot"
+run = "send ' '"
+mark = "a"
+armed = true
+
+[no-kernel]
+match = "no kernel available"
+run = 'notify error "no kernel: check the boot device"'
+mark = "k"
+armed = true
+silent = true
+"""
+
 
 def look(name, title, setting, **options):
     """One frame of the looks GIF (MAX-309): the board's shell, the same in every frame, under
@@ -1109,6 +1223,25 @@ SCENARIOS = {
                        '\\nCheck the SDA and SCL wiring and the 4.7k pull-ups."'),
          press("C-a", "n"), wait(0.4), press("C-a", "b"), wait(0.4)],
         config={("api", "enabled"): "true"}, links=esp_link, size=(COLS, 32)),
+    # the animated ones (MAX-308): docs/guide/images/<name>.gif
+    "plots-live": lambda: scenario(
+        "plots-live", [Pty(pid_feed(), 0.02)], [wait(0.6), *film(6.0, 0.25), snap(2.0)],
+        config={("plot_side", "split_percent"): "50"}, links=esp_link, plots=PLOTS,
+        args=["esp32", "--plot", "pid"], size=(110, 32), braille=True,
+        highlights=SOFT_HIGHLIGHTS),
+    "copy-mode-tour": lambda: scenario(
+        "copy-mode-tour", [esp()],
+        # searched backward from the live end, never wrapping: the I2C error marked `e`, then
+        # copied whole
+        [fed(), snap(1.2), press("C-a", "b"), snap(0.8), press("?"), snap(0.5), typed("temp"),
+         snap(0.8), press("Enter"), snap(0.9), *keyed(0.8, "n", "N"), press("?"),
+         typed("timeout"), snap(0.8), press("Enter"), snap(0.9), press("C-a", ","), snap(0.6),
+         press("e"), snap(1.0), press("V"), snap(0.9), press("y"), snap(2.2)],
+        config=LINE, links=esp_link, highlights=SOFT_HIGHLIGHTS),
+    "triggers-firing": lambda: scenario(
+        "triggers-firing", [Pty(UBOOT, 0.12)],
+        [*film(7.5, 0.3), snap(1.5), press("C-a", "T"), snap(1.2), press("Down"), snap(2.5)],
+        config=LINE, links=esp_link, triggers=UBOOT_TRIGGERS, highlights=SOFT_HIGHLIGHTS),
     "plots": lambda: scenario(
         "plots", [Pty(pid_feed(), 0.02)], [fed(0.8)],
         config={("plot_side", "split_percent"): "50"},

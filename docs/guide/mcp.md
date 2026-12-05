@@ -10,10 +10,44 @@ maxicom itself starts nothing: the agent starts `maxicom mcp`, and you
 start maxicom as usual, with its `[api]` enabled. They can start in any
 order, and maxicoms can come and go while the agent runs.
 
+## An agent at work
+
+<video src="images/mcp-demo.mp4" poster="images/mcp-demo-poster.png" controls muted playsinline preload="none" width="100%">
+  <a href="images/mcp-demo.mp4">The video of OpenCode working on a U-Boot board through maxicom</a>
+</video>
+
+In this session, OpenCode is on the left and maxicom on the right, on U-Boot
+running in QEMU. It's a real session, in real time, about two minutes long.
+OpenCode was asked why the board doesn't boot, and to comment each line that
+mattered as it went. It:
+
+- restarts the board and stops the autoboot at U-Boot's prompt, saying in
+  maxicom what it is doing
+- reads the boot command, the boot devices and the boot methods
+- runs the boot command, and finds that QEMU supplies no kernel
+- marks the `fatal: no kernel available` line `f`, and adds a trigger that
+  marks it again next time
+- leaves a comment under each line it interpreted, in its own color
+  ([Comments](comments.md))
+
+It ends with its answer in OpenCode: the board needs a kernel, through QEMU's
+`-kernel` option, or a bootable disk.
+
 ## Setting it up
 
 Each agent keeps a list of its MCP servers. Add `maxicom mcp` to it once;
-the agent starts it with each session.
+the agent starts it with each session. Each agent has a command for it:
+
+| Agent | Command | To check it |
+| --- | --- | --- |
+| Claude Code | `claude mcp add --scope user maxicom -- maxicom mcp` | `claude mcp list`, or `/mcp` in a session |
+| OpenCode | `opencode mcp add --global maxicom -- maxicom mcp` | `opencode mcp list` |
+| Codex CLI | `codex mcp add maxicom -- maxicom mcp` | `codex mcp list`, or `/mcp` in a session |
+| Pi | `pi mcp add maxicom -- maxicom mcp` | `pi mcp list` |
+
+Everything after `--` is the command the agent runs: `maxicom` with the
+argument `mcp`. The sections below say where each command writes, and how to
+add it by hand in the agent's config file instead.
 
 ### Claude Code
 
@@ -27,7 +61,18 @@ it and its tools.
 
 ### OpenCode
 
-In `~/.config/opencode/opencode.json`, or a project's `opencode.json`:
+```sh
+opencode mcp add --global maxicom -- maxicom mcp
+```
+
+`--global` writes it to your own config, `~/.config/opencode/opencode.json`,
+for every project. Without it, OpenCode adds it to the current project's
+`opencode.json`.
+
+`opencode mcp list` should then show `maxicom` connected. If it says no
+server is configured, your OpenCode wrote the server in a shape it doesn't
+read itself (seen with OpenCode 2.3). Write it by hand instead, in the same
+file:
 
 ```json
 {
@@ -41,11 +86,14 @@ In `~/.config/opencode/opencode.json`, or a project's `opencode.json`:
 }
 ```
 
-`opencode mcp list` checks that it connects.
-
 ### Codex CLI
 
-In `~/.codex/config.toml`:
+```sh
+codex mcp add maxicom -- maxicom mcp
+```
+
+It writes the server to `~/.codex/config.toml`, for every project. By hand,
+in the same file:
 
 ```toml
 [mcp_servers.maxicom]
@@ -59,7 +107,9 @@ args = ["mcp"]
 pi mcp add maxicom -- maxicom mcp
 ```
 
-`pi mcp list` checks that it connects and shows its tools.
+It writes the server to `~/.pi/agent/mcp.json`, for every project; `-l`
+writes it to the current project's `.pi/mcp.json` instead. `pi mcp list`
+checks that it connects and shows its tools.
 
 ### Another agent
 

@@ -4,6 +4,7 @@
 tools/screenshots/__pycache__/
 tools/perf/__pycache__/
 tools/api/__pycache__/
+tools/demo/__pycache__/
 examples/python/__pycache__/
 /docs/book
 tools/widths/target

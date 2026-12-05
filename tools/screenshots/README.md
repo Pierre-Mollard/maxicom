@@ -110,6 +110,12 @@ image.
 | `status-bar` | The status bar alone, with a recording and a trigger armed | Status bar |
 | `plots` | A heater's PID loop plotted next to its log, at 130 columns | Plots |
 | `looks` | The animation: the board's shell in 17 looks, see [The looks animation](#the-looks-animation) | README, Introduction |
+| `plots-live` | `plots` animated: the curves filling in as the log comes, a GIF | README's tour |
+| `copy-mode-tour` | Copy mode animated: a search backward, its matches, a mark, a whole line copied, a GIF | README's tour |
+| `triggers-firing` | A bootloader's boot: one trigger stops the autoboot, another marks the failure and shows an error, then the trigger browser, a GIF | README's tour |
+
+The README's MCP demo isn't one of them: it's a real agent session,
+recorded once by [tools/demo](../demo/README.md).
 
 ## Adding a scenario
 
@@ -122,14 +128,15 @@ Add an entry to `SCENARIOS` at the end of `shots.py`:
 ```
 
 - The devices: `esp()` for the boot log, `Pty(lines, every)` for your own feed
-  (each line is sent with CR LF; `bytes` are sent as they are).
+  (each line is sent with CR LF; `bytes` are sent as they are; a number is a
+  pause, in seconds).
 - The steps run in order: `fed()` waits for every device to finish its feed,
   `press(...)` sends tmux key names (`C-a`, `Enter`, `PPage`), `typed("text")`
   types text, and `wait(seconds)` waits.
 - The options: `config` sets keys of `config.toml` as
   `{(section, key): "toml value"}`, with `None` for the top level. There are
   also `links`, `triggers`, `plots` (the text of `plots.toml`), `theme` (the text of
-  `theme.toml`), `args` (in place of `esp32`), `fixtures` (past sessions), `size`, `rows`
+  `theme.toml`), `highlights` (the text of `highlights.toml`), `args` (in place of `esp32`), `fixtures` (past sessions), `size`, `rows`
   (a slice of the screen's rows, like `(-1, None)` for the bottom row only),
   `restore=True` to let maxicom restore, and `braille=True` for a screen with a plot
   (see below). The animation's frames use three more: `out` (where the PNG goes, in
@@ -144,6 +151,37 @@ Then reference the image in the guide:
 ```markdown
 ![What it shows, in a sentence](images/my-shot.png)
 ```
+
+## Animated scenarios
+
+A scenario becomes a GIF when its steps take frames: `docs/guide/images/<name>.gif`
+in place of the PNG, 1000 px wide, dark only. There's no caption band, so the
+same GIF suits every page, like the PNGs.
+
+| Step | Takes |
+| --- | --- |
+| `snap(hold)` | The screen as it is now, a frame shown `hold` seconds |
+| `film(seconds, every)` | A frame every `every` seconds for `seconds`, each shown as long: the GIF plays in real time |
+| `keyed(hold, *keys)` | The keys pressed one by one, a frame after each |
+
+```python
+"my-film": lambda: scenario(
+    "my-film", [esp()], [fed(), snap(1.2), press("C-a", "b"), snap(0.8),
+                         *keyed(0.4, "k", "k"), snap(2.0)],
+    config=LINE, links=esp_link, highlights=SOFT_HIGHLIGHTS),
+```
+
+- **Frames.** Each one is rendered as a screenshot, then padded at the
+  bottom to the tallest (a braille frame is as tall as its text), and
+  scaled. `palette_gif` puts them together, as for the looks.
+- **The highlights.** The three in the README pass `SOFT_HIGHLIGHTS`: the
+  default highlights with the errors in red text, not white on red.
+- **Timing.** Keep a frame up long enough to read what changed. The last
+  one is held longer, as the GIF loops on it.
+- **The clock.** On WSL2 the system clock can step back about 1.6 s now and
+  then. A line-mode frame taken across one shows a time going backwards.
+  Check that the times in `target/screenshots/<name>/.cache/maxicom/sessions/*/*.times`
+  only go up, and run the scenario again if not.
 
 ## The looks animation
 

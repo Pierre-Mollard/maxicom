@@ -1,0 +1,6 @@
+The board on maxicom doesn't boot. Restart it, stop at the U-Boot prompt before the
+autoboot, and find out how it tries to boot and why it fails. Each time you read something
+in the output that matters, add a comment in maxicom on that line saying what it means, so I
+can follow your reasoning there. Mark the line where the boot fails, and add a trigger that
+marks it again next time. Say in maxicom what you are doing as you go, then tell me what the
+board is missing.
