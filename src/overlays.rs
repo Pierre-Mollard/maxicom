@@ -256,6 +256,38 @@ pub enum OverlayResponse {
 }
 
 impl Overlay {
+    /// Its name for the API's `popup` event (MAX-288)
+    pub fn name(&self) -> &'static str {
+        match self {
+            Overlay::Help(_) => "help",
+            Overlay::Settings(_) => "settings",
+            Overlay::TerminalSize(_) => "terminal-size",
+            Overlay::LinkSettings(_) => "line-settings",
+            Overlay::FilePath(_) => "file-path",
+            Overlay::Screenshot(_) => "screenshot",
+            Overlay::DeviceDisconnected => "device-disconnected",
+            Overlay::DeviceDetached => "device-detached",
+            Overlay::NoDevice => "no-device",
+            Overlay::Error(_) => "error",
+            Overlay::ConfirmQuit => "confirm-quit",
+            Overlay::ActionMenu(_) => "menu",
+            Overlay::RestoreSession(_) => "restore",
+            Overlay::Sessions(_) => "sessions",
+            Overlay::CommandLine(_) => "command-line",
+            Overlay::Triggers(_) => "triggers",
+            Overlay::Profiles(_) => "profiles",
+            Overlay::Marks(_) => "marks",
+            Overlay::Notices(_) => "notices",
+            Overlay::Clients(_) => "clients",
+            Overlay::Query(_) => "query",
+            Overlay::Directory(_) => "directory",
+            Overlay::LinkForm(_) => "link-form",
+            Overlay::DeleteLink(_) => "delete-link",
+            Overlay::Loading => "loading",
+            Overlay::ClientAsk(_) => "client-ask",
+        }
+    }
+
     pub fn is_text_input(&self) -> bool {
         matches!(
             self,

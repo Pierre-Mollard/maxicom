@@ -197,6 +197,7 @@ fn event_log_gives_the_events() {
     app.events.push(Event::OpenFailed {
         error: "busy".to_string(),
         back: None,
+        cause: None,
     });
     app.events.push(Event::LinkIdle { secs: 60 });
     let seqs = |value: &Value| -> Vec<i64> {

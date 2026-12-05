@@ -1204,7 +1204,8 @@ fn mash_on_the_wire() {
 
 /// MAX-12: `send-file` starts a paced transfer and the chain goes on at once; its chunks
 /// come from `transfer_step` until the end of the file, with a notice. A second
-/// `send-file`, a missing file or a replay refuse; `cancel` stops it.
+/// `send-file`, a missing file or a replay refuse; `cancel` stops it. MAX-288: both a cancel
+/// and a failure publish `transfer-stopped`, how far it got, the cancel with its cause.
 /// How: a 300-byte file at 9600 baud (96 bytes per 100 ms at most).
 #[test]
 fn command_line_send_file() {
@@ -1283,7 +1284,25 @@ fn command_line_send_file() {
     // `cancel` doesn't wait behind the chain: it stops the file and drops the rest
     run_line(&mut app, &format!("send-file {file}; send z"));
     app.transfer_step(&[], start + Duration::from_secs(1));
+    let since = app.events.last();
     run_line(&mut app, "cancel");
+    let stopped = |app: &App, since| -> Vec<serde_json::Value> {
+        (app.events.after(since))
+            .filter(|logged| logged.event.kind() == "transfer-stopped")
+            .map(|logged| serde_json::to_value(&logged.event).unwrap())
+            .collect()
+    };
+    let name = std::path::Path::new(&file)
+        .file_name()
+        .unwrap()
+        .to_string_lossy();
+    assert_eq!(
+        stopped(&app, since),
+        [serde_json::json!({
+            "kind": "transfer-stopped", "direction": "send", "name": name, "percent": 32,
+            "why": "cancelled", "cause": {"kind": "command-line"}
+        })]
+    );
     assert!(app.transfer().is_none());
     assert!(
         transfer_toast(&app).ends_with(" at 32%"),
@@ -1295,7 +1314,15 @@ fn command_line_send_file() {
 
     // a stop on an error fails the chain, quietly: the transfer's toast says why
     run_line(&mut app, &format!("send-file {file}; send w"));
+    let since = app.events.last();
     app.stop_transfer("the link closed");
+    assert_eq!(
+        stopped(&app, since),
+        [serde_json::json!({
+            "kind": "transfer-stopped", "direction": "send", "name": name, "percent": 0,
+            "why": "the link closed"
+        })]
+    );
     assert!(drain(&mut app).is_empty());
     assert!(
         transfer_toast(&app).ends_with(": the link closed"),
@@ -2263,8 +2290,9 @@ fn reload_takes_the_files_settings() {
 
 /// MAX-288 (step 4): what the device sets of the terminal is published as it changes, once:
 /// each switch on then off, the title set then cleared; the size, whoever changed it; a chunk
-/// that changes nothing publishes nothing.
-/// How: the switches' sequences fed on, a title, then all off and the title cleared, a plain
+/// that changes nothing publishes nothing. Mouse reporting, bracketed paste, focus and size
+/// reports publish nothing (step 6: shells switch bracketed paste at each prompt).
+/// How: every mode's sequence fed on, a title, then all off and the title cleared, a plain
 /// line; then `resize`.
 #[test]
 fn terminal_modes_are_published() {
@@ -2283,14 +2311,7 @@ fn terminal_modes_are_published() {
         all.concat()
     };
     let mode = |mode: &str, on: bool| serde_json::json!({ "kind": "terminal-mode", "mode": mode, "on": on });
-    let names = [
-        "cursor-keys",
-        "mouse",
-        "bracketed-paste",
-        "focus-reports",
-        "size-reports",
-        "alternate-screen",
-    ];
+    let names = ["cursor-keys", "alternate-screen"];
 
     let since = app.events.last();
     app.feed_rx(format!("{}\x1b]2;build 42\x07", set('h')).as_bytes());
@@ -2320,6 +2341,50 @@ fn terminal_modes_are_published() {
         published(&mut app, since),
         [serde_json::json!({ "kind": "term-size", "rows": 30, "cols": 100 })]
     );
+}
+
+/// MAX-288 (step 5): the popup shown is published as it changes, after the action that
+/// changed it, by its name and its close; `status` names it, `none` without one. An action
+/// that leaves it as it was publishes nothing.
+/// How: the help opened, a prefix pressed over it, the help closed.
+#[test]
+fn popup_is_published() {
+    use crate::{commands::query::status, overlays::help::HelpDialog};
+    let mut app = app();
+    let publish = |app: &mut App, action: Action| -> Vec<serde_json::Value> {
+        let since = app.events.last();
+        app.update(action);
+        (app.events.after(since))
+            .map(|logged| serde_json::to_value(&logged.event).unwrap())
+            .collect()
+    };
+    let popup = |app: &mut App| {
+        let Value::Map(fields) = status(app, &[]).unwrap() else {
+            panic!("status is a map");
+        };
+        let (_, popup) = fields
+            .into_iter()
+            .find(|(name, _)| name == "popup")
+            .unwrap();
+        popup
+    };
+    assert_eq!(popup(&mut app), Value::text("none"));
+    let help = Overlay::Help(HelpDialog::new());
+    assert_eq!(
+        publish(&mut app, Action::App(AppAction::OpenOverlay(help))),
+        [serde_json::json!({ "kind": "popup", "popup": "help" })]
+    );
+    assert_eq!(popup(&mut app), Value::text("help"));
+    assert_eq!(
+        publish(&mut app, Action::App(AppAction::SetPrefix(true))),
+        Vec::<serde_json::Value>::new(),
+        "the help still shows"
+    );
+    assert_eq!(
+        publish(&mut app, Action::App(AppAction::CloseOverlay)),
+        [serde_json::json!({ "kind": "popup" })]
+    );
+    assert_eq!(popup(&mut app), Value::text("none"));
 }
 
 /// MAX-288 (step 3): a reload publishes each setting the files changed, its cause `config`,

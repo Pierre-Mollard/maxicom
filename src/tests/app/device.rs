@@ -798,6 +798,9 @@ fn device_actions_are_published() {
                 cause: user()
             },
             Event::LinkDetached { cause: user() },
+            Event::Popup {
+                popup: Some("device-detached"),
+            },
             settings(57600),
             Event::LinkOpening {
                 label: address.clone(),
@@ -823,9 +826,10 @@ fn events_of(app: &App, since: u64, kinds: &[&str]) -> Vec<Event> {
 /// MAX-284 (step 2c): the DTR and RTS levels a line asks are set by the open itself and
 /// published with the link as their cause, after `link-opened`; a line that keeps them
 /// publishes none. An `open` that fails publishes `open-failed`, its error naming what it
-/// tried, `back` the link it went back to.
+/// tried, `back` the link it went back to. MAX-288: the start's open has no cause, the
+/// `open`'s result has the open's.
 /// How: an RFC 2217 link with `dtr = on`, `rts = off`, opened; then `open` of a listener
-/// gone.
+/// gone; then `open` of one listening.
 #[test]
 fn open_sets_levels_and_failed_open_is_published() {
     use crate::{event::Cause, link::serial::LineLevel};
@@ -856,6 +860,7 @@ fn open_sets_levels_and_failed_open_is_published() {
     let opened = Event::LinkOpened {
         label: address.clone(),
         how: Opened::Connected,
+        cause: None,
     };
     assert_eq!(
         events_of(&app, since, &kinds),
@@ -869,14 +874,32 @@ fn open_sets_levels_and_failed_open_is_published() {
     poll_until(&mut app, "open failed", |app| {
         !events_of(app, since, &["open-failed"]).is_empty()
     });
-    let [Event::OpenFailed { error, back }] = &events_of(&app, since, &["open-failed"])[..] else {
+    let [Event::OpenFailed { error, back, cause }] = &events_of(&app, since, &["open-failed"])[..]
+    else {
         panic!("one open-failed");
     };
+    assert_eq!(cause, &Some(Cause::from(&Origin::Input)), "the open's");
     assert!(
         error.contains(other.trim_start_matches("tcp://")),
         "{error}"
     );
     assert_eq!(back.as_deref(), Some(address.as_str()));
+
+    let (next, next_address) = listener();
+    let since = app.events.last();
+    app.dispatch(Action::App(AppAction::Open(next_address.parse().unwrap())));
+    let _peer = next.accept().unwrap();
+    poll_until(&mut app, "switched", |app| {
+        !events_of(app, since, &["link-opened"]).is_empty()
+    });
+    assert_eq!(
+        events_of(&app, since, &["link-opened"]),
+        [Event::LinkOpened {
+            label: next_address,
+            how: Opened::Switched,
+            cause: Some(Cause::from(&Origin::Input)),
+        }]
+    );
 }
 
 /// MAX-284 (step 2c): a replay started, controlled and stopped is published with who did

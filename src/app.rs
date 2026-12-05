@@ -197,6 +197,8 @@ pub struct App {
     pub events: EventLog,
     /// The terminal's modes last published (MAX-288)
     terminal_seen: TerminalModes,
+    /// The popup last published, by its name (MAX-288)
+    popup_seen: Option<&'static str>,
     pub viewport: ViewportSize,
     frame_areas: FrameAreas,
     frame_map: FrameMap,
@@ -278,6 +280,8 @@ pub struct App {
     /// for the loop to lay once that link opened, when it isn't the same (MAX-240)
     profiles: Vec<String>,
     opening_profiles: Option<Vec<String>>,
+    /// Who asked for the open that runs, for its result's event (MAX-288)
+    opening_cause: Option<Cause>,
     profiles_due: Option<Vec<String>>,
     /// The stack's `on_open` line, the later profile's (MAX-9), and whether a link opened
     /// since, for the loop to run it once the stack is laid
@@ -439,6 +443,7 @@ impl App {
             notifications: NotificationManager::new(),
             events: EventLog::default(),
             terminal_seen: TerminalModes::default(),
+            popup_seen: None,
             viewport: ViewportSize::default(),
             frame_areas: FrameAreas::default(),
             frame_map: FrameMap::default(),
@@ -481,6 +486,7 @@ impl App {
             host: crate::configs::links::this_host(),
             profiles: Vec::new(),
             opening_profiles: None,
+            opening_cause: None,
             profiles_due: None,
             on_open: None,
             on_open_due: false,
@@ -514,6 +520,7 @@ impl App {
         app.fit_mode_to_link();
         app.warn_shadowed_keys();
         app.terminal_seen = app.terminal_mode.modes();
+        app.popup_seen = app.popup_name();
         app
     }
 
@@ -591,11 +598,10 @@ impl App {
     /// Ends the file going through, the link can't take it (`why`)
     pub fn stop_transfer(&mut self, why: &str) {
         if let Some(transfer) = self.transfer.take() {
-            let stopped = stopped_text(&transfer);
+            let stopped = stopped_event(&transfer, why.to_string(), None);
             // the job waiting for it fails quietly: the event's toast says it
-            let failed = Report::shown(format!("{stopped}: {why}"));
-            let why = why.to_string();
-            self.emit(Event::TransferStopped { stopped, why });
+            let failed = Report::shown(stopped.note().map(|note| note.text).unwrap_or_default());
+            self.emit(stopped);
             self.complete_waiting(|wait| *wait == Wait::Transfer, failed);
         }
     }
@@ -1006,6 +1012,13 @@ impl App {
     /// only the user's input acts as typing, so a trigger's command neither ends a prefix the
     /// user pressed nor stops a mash
     pub fn update_from(&mut self, origin: &Origin, action: Action) -> (UpdateEffect, Report) {
+        let done = self.apply(origin, action);
+        self.publish_popup();
+        done
+    }
+
+    /// `update_from` before the popup is published
+    fn apply(&mut self, origin: &Origin, action: Action) -> (UpdateEffect, Report) {
         if *origin == Origin::Input {
             self.input_takes_over(&action);
         }
@@ -1402,6 +1415,21 @@ impl App {
         if now.size != before.size {
             let (rows, cols) = now.size;
             self.emit(Event::TermSize { rows, cols });
+        }
+    }
+
+    /// The popup shown, by its name (MAX-288)
+    pub fn popup_name(&self) -> Option<&'static str> {
+        self.overlay.as_ref().map(Overlay::name)
+    }
+
+    /// The popup shown if it changed since it was last published (MAX-288): after each action
+    /// and each tick, for the ones the loop opens on its own (a link's popup, a restore question)
+    fn publish_popup(&mut self) {
+        let popup = self.popup_name();
+        if popup != self.popup_seen {
+            self.popup_seen = popup;
+            self.emit(Event::Popup { popup });
         }
     }
 
@@ -1848,6 +1876,7 @@ impl App {
     /// Returns true when something on screen changed with time alone (needs a redraw)
     pub fn tick(&mut self) -> bool {
         self.publish_terminal_modes();
+        self.publish_popup();
         self.follow_device();
         self.recorder.flush_if_due();
         self.save_comments(CommentsSave::Due);
@@ -3996,8 +4025,20 @@ fn cancelled_text(transfer: &FileTransfer) -> String {
     }
 }
 
-/// What a transfer stopped by a failure says, before why: how far a send got, the partial
-/// file a download keeps
+/// A transfer that stopped before its end (MAX-288): how far a send got, the partial file a
+/// download keeps, `why`; `cause` the one who cancelled it
+fn stopped_event(transfer: &FileTransfer, why: String, cause: Option<Cause>) -> Event {
+    let download = transfer.is_download();
+    Event::TransferStopped {
+        direction: if download { "receive" } else { "send" },
+        name: transfer.name(),
+        percent: (!download).then(|| transfer.percent()),
+        kept: transfer.partial().map(|part| part.display().to_string()),
+        why,
+        cause,
+    }
+}
+
 /// The end of a download (MAX-228): the file or how many, and the folder once. A YMODEM
 /// batch can hold none
 fn received_event(transfer: &FileTransfer) -> Event {
@@ -4015,24 +4056,6 @@ fn received_event(transfer: &FileTransfer) -> Event {
             size: transfer.received_total(),
             folder,
         },
-    }
-}
-
-fn stopped_text(transfer: &FileTransfer) -> String {
-    if !transfer.is_download() {
-        return format!(
-            "Stopped sending {} at {}%",
-            transfer.name(),
-            transfer.percent()
-        );
-    }
-    match transfer.partial() {
-        Some(part) => format!(
-            "Stopped receiving {}, kept as {}",
-            transfer.name(),
-            part.display()
-        ),
-        None => "Stopped receiving".to_string(),
     }
 }
 

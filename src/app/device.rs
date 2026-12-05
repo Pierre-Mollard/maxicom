@@ -746,7 +746,7 @@ impl App {
     /// or the link opens again (MAX-199)
     fn write_failed(&mut self, e: &LinkError) {
         if !std::mem::replace(&mut self.write_failing, true) {
-            let link = self.link_kind().name();
+            let link = self.link_kind();
             self.emit(Event::WriteFailed {
                 link,
                 error: e.to_string(),
@@ -757,10 +757,10 @@ impl App {
     /// The link closed under a read or a write: its popup, with the error that closed it when
     /// it isn't a plain close, and a notice (MAX-199)
     fn lose_link(&mut self, reason: Option<String>) {
-        self.lost_reason = reason;
+        self.lost_reason.clone_from(&reason);
         self.show_disconnected();
-        let link = self.link_kind().name();
-        self.emit(Event::LinkLost { link });
+        let link = self.link_kind();
+        self.emit(Event::LinkLost { link, reason });
     }
 
     /// Everything already waiting, instead of one buffer per frame, for `RX_DRAIN_BUDGET` at
@@ -786,8 +786,9 @@ impl App {
                     break;
                 }
                 Err(e) => {
-                    let link = self.link_kind().name();
-                    self.emit(Event::ReadFailed { link });
+                    let link = self.link_kind();
+                    let error = e.to_string();
+                    self.emit(Event::ReadFailed { link, error });
                     return Err(e);
                 }
             }
@@ -903,7 +904,8 @@ impl App {
             OpenFor::Attach | OpenFor::Retry => Opened::Reconnected,
             OpenFor::Open { .. } => Opened::Switched,
         };
-        self.emit(Event::LinkOpened { label, how });
+        let cause = self.opening_cause.take();
+        self.emit(Event::LinkOpened { label, how, cause });
         // the levels its line asks, set by the open itself (MAX-9)
         if self.link_kind().has_line_settings() {
             let (dtr, rts) = self.link.levels();
@@ -946,6 +948,7 @@ impl App {
     }
 
     fn open_failed(&mut self, why: OpenFor, e: LinkError) {
+        let cause = self.opening_cause.take();
         // the directory that asked shows why, on the port's row (MAX-181)
         if let (OpenFor::Open { .. }, Some(Overlay::Directory(directory))) =
             (&why, &mut self.overlay)
@@ -962,6 +965,7 @@ impl App {
             OpenFor::Start => {
                 self.emit(Event::LinkNotOpened {
                     error: e.to_string(),
+                    cause,
                 });
                 if matches!(self.overlay(), Some(Overlay::RestoreSession(_))) {
                     self.disconnected_after_restore = true;
@@ -973,6 +977,7 @@ impl App {
             OpenFor::Attach => {
                 self.emit(Event::ReattachFailed {
                     error: e.to_string(),
+                    cause,
                 });
                 self.link.detach();
                 if self.overlay.is_none() {
@@ -986,7 +991,11 @@ impl App {
             // nothing was open before the first pick: the link waits again (MAX-181)
             OpenFor::Open { .. } if self.device_unpicked => {
                 let error = e.to_string();
-                self.emit(Event::OpenFailed { error, back: None });
+                self.emit(Event::OpenFailed {
+                    error,
+                    back: None,
+                    cause,
+                });
                 self.link.detach();
                 let failed = Report::failed(format!("open: {e}"));
                 self.complete_waiting(|wait| matches!(wait, Wait::LinkOpen { .. }), failed);
@@ -999,6 +1008,7 @@ impl App {
                 self.emit(Event::OpenFailed {
                     error,
                     back: Some(label),
+                    cause,
                 });
                 let failed = Report::failed(format!("open: {e}, back to {back}"));
                 self.complete_waiting(|wait| matches!(wait, Wait::LinkOpen { .. }), failed);
@@ -1008,9 +1018,18 @@ impl App {
 
     /// Starts opening the link for `why`; a TCP link says it connects, which takes a while
     fn begin_open(&mut self, why: OpenFor) -> Option<Note> {
+        self.opening_cause = None;
         self.link.begin_open(why);
         let connecting = || format!("Connecting to {}", self.link_label());
         (self.link_kind().is_tcp()).then(|| link_note(ToastLevel::Info, connecting()))
+    }
+
+    /// `link-opening` for the open just started by `origin`, kept to name it in the open's
+    /// result (MAX-288)
+    fn publish_opening(&mut self, origin: &Origin) {
+        let (label, cause) = (self.link_label(), Cause::from(origin));
+        self.opening_cause = Some(cause.clone());
+        self.emit(Event::LinkOpening { label, cause });
     }
 
     /// The current link closes and the new one opens as a reconnect does, without waiting: the rest
@@ -1032,9 +1051,7 @@ impl App {
         }
         self.opening_profiles = Some(profiles);
         self.link.switch_to(config);
-        let label = self.link_label();
-        let cause = Cause::from(origin);
-        self.emit(Event::LinkOpening { label, cause });
+        self.publish_opening(origin);
         let message = format!("Opening {}", self.link_label());
         self.close_link_popups();
         // the rest of the chain waits for the open's result, a reconnect's time at most
@@ -1165,8 +1182,7 @@ impl App {
         });
         if self.stop_replay() {
             notes.extend(self.begin_open(OpenFor::Start));
-            let (label, cause) = (self.link_label(), Cause::from(origin));
-            self.emit(Event::LinkOpening { label, cause });
+            self.publish_opening(origin);
         } else {
             notes.push(Note::info("Replay stopped"));
         }
@@ -1213,8 +1229,7 @@ impl App {
     /// The link opens again, the rest of the chain waiting for its result as `open`'s does
     fn attach_link(&mut self, origin: &Origin) -> Report {
         let opening = self.begin_open(OpenFor::Attach);
-        let (label, cause) = (self.link_label(), Cause::from(origin));
-        self.emit(Event::LinkOpening { label, cause });
+        self.publish_opening(origin);
         let until = Instant::now() + CONNECT_TIMEOUT * 2;
         Report {
             wait: Some(Wait::LinkOpen { until }),

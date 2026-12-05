@@ -163,7 +163,8 @@ class ApiTest(unittest.TestCase):
         self.subscribe("link-lost")
         self.device.hang_up()
         lost = self.client.event("link-lost")
-        self.assertTrue(lost["link"])
+        self.assertEqual(lost["link"], "tcp")
+        self.assertNotIn("reason", lost)
 
     def test_unsubscribe_one_kind(self):
         """Unsubscribed from one kind, the others stay"""

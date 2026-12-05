@@ -177,7 +177,10 @@ fn subscription_params() {
             streams: vec!["rx"],
         }
     );
-    assert!(some.wants(&Event::LinkLost { link: "Serial" }));
+    assert!(some.wants(&Event::LinkLost {
+        link: crate::link::LinkKind::Serial,
+        reason: None,
+    }));
     assert!(!some.wants(&Event::ReplayFinished));
     for params in [
         json!({"events": ["nope"]}),
@@ -221,6 +224,7 @@ fn event_as_json() {
     log.push(Event::LinkOpened {
         label: "/dev/ttyUSB0".to_string(),
         how: crate::event::Opened::Connected,
+        cause: None,
     });
     let logged = log.after(0).next().unwrap();
     assert_eq!(
@@ -642,7 +646,10 @@ mod socket {
         assert_eq!(lost.reply()["result"]["oldest"], json!(app.events.oldest()));
 
         app.emit(Event::ReplayFinished);
-        app.emit(Event::LinkLost { link: "Serial" });
+        app.emit(Event::LinkLost {
+            link: crate::link::LinkKind::Serial,
+            reason: None,
+        });
         serve_requests(&mut server, &mut app, 0);
         let first = all.reply();
         assert_eq!(first["method"], json!("event"));
@@ -651,12 +658,15 @@ mod socket {
         assert_eq!(all.reply()["params"]["kind"], json!("link-lost"));
         let only = lost.reply();
         assert_eq!(only["params"]["kind"], json!("link-lost"));
-        assert_eq!(only["params"]["link"], json!("Serial"));
+        assert_eq!(only["params"]["link"], json!("serial"));
 
         all.send(r#"{"jsonrpc":"2.0","id":3,"method":"unsubscribe"}"#);
         serve_requests(&mut server, &mut app, 1);
         assert_eq!(all.reply()["result"], json!({ "events": [] }));
-        app.emit(Event::LinkLost { link: "Serial" });
+        app.emit(Event::LinkLost {
+            link: crate::link::LinkKind::Serial,
+            reason: None,
+        });
         serve_requests(&mut server, &mut app, 0);
         assert_eq!(lost.reply()["params"]["seq"], json!(last + 3));
         // nothing more for the one gone: its next line is the answer to a new request
@@ -681,7 +691,10 @@ mod socket {
         assert!(client.reply()["result"].is_object());
 
         app.settings_mut().api.read = ReadLevel::Off;
-        app.emit(Event::LinkLost { link: "Serial" });
+        app.emit(Event::LinkLost {
+            link: crate::link::LinkKind::Serial,
+            reason: None,
+        });
         client.send(r#"{"jsonrpc":"2.0","id":2,"method":"query","params":{"command":"status"}}"#);
         client.send(r#"{"jsonrpc":"2.0","id":3,"method":"subscribe"}"#);
         client.send(r#"{"jsonrpc":"2.0","id":4,"method":"unsubscribe"}"#);
@@ -1014,7 +1027,10 @@ mod socket {
         serve_requests(&mut server, &mut app, 1);
         assert_eq!(client.reply()["result"]["events"], json!(["link-lost"]));
         let since = app.events.last();
-        app.emit(Event::LinkLost { link: "Serial" });
+        app.emit(Event::LinkLost {
+            link: crate::link::LinkKind::Serial,
+            reason: None,
+        });
         app.emit(Event::LinkIdle { secs: 1 });
         serve_requests(&mut server, &mut app, 0);
         assert_eq!(client.reply()["params"]["kind"], json!("link-lost"));
@@ -1035,7 +1051,10 @@ mod socket {
             client.reply()["result"]["events"],
             json!(["link-idle", "rx"])
         );
-        app.emit(Event::LinkLost { link: "Serial" });
+        app.emit(Event::LinkLost {
+            link: crate::link::LinkKind::Serial,
+            reason: None,
+        });
         app.emit(Event::LinkIdle { secs: 2 });
         serve_requests(&mut server, &mut app, 0);
         assert_eq!(client.reply()["params"]["secs"], json!(2));

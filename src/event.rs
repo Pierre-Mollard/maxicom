@@ -6,12 +6,13 @@
 use std::collections::VecDeque;
 
 use jiff::Timestamp;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 
 use crate::{
     commands::{Origin, report::Note},
-    link::serial::FlowControl,
+    link::{LinkKind, serial::FlowControl},
     notification::ToastLevel,
+    overlays::sessions,
 };
 
 /// Something that happened in the session on its own, with what its note says. In JSON its
@@ -19,22 +20,51 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Event {
-    /// The link opened, `label` its name or address
-    LinkOpened { label: String, how: Opened },
+    /// The link opened, `label` its name or address; `cause` who asked for this open, none for
+    /// a retry or the start
+    LinkOpened {
+        label: String,
+        how: Opened,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cause: Option<Cause>,
+    },
     /// The link opened while another program holds it too (a server taking several clients)
     LinkShared { label: String, holder: String },
-    /// The link didn't open at start, `error` why
-    LinkNotOpened { error: String },
-    /// A detached link didn't attach again, `error` why
-    ReattachFailed { error: String },
-    /// The link closed under a read or a write, `link` its kind's name
-    LinkLost { link: &'static str },
+    /// The link didn't open at start, or after a replay, `error` why; `cause` who stopped the
+    /// replay
+    LinkNotOpened {
+        error: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cause: Option<Cause>,
+    },
+    /// A detached link didn't attach again, `error` why; `cause` who asked
+    ReattachFailed {
+        error: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cause: Option<Cause>,
+    },
+    /// The link closed under a read or a write, `link` its kind, `reason` the error that
+    /// closed it when it isn't a plain close
+    LinkLost {
+        #[serde(serialize_with = "kind_word")]
+        link: LinkKind,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     /// The link was quiet for its inactivity timeout and got detached
     LinkIdle { secs: u64 },
     /// A write failed, the link kept: said once until it writes again
-    WriteFailed { link: &'static str, error: String },
+    WriteFailed {
+        #[serde(serialize_with = "kind_word")]
+        link: LinkKind,
+        error: String,
+    },
     /// A read failed with an error nothing handles: the loop ends
-    ReadFailed { link: &'static str },
+    ReadFailed {
+        #[serde(serialize_with = "kind_word")]
+        link: LinkKind,
+        error: String,
+    },
     /// A break failed at its end
     BreakFailed { error: String },
     /// The far end said something wrong (an RFC 2217 server's answer)
@@ -61,8 +91,20 @@ pub enum Event {
         size: u64,
         folder: String,
     },
-    /// A transfer stopped before its end: `stopped` says which and where, `why` the cause
-    TransferStopped { stopped: String, why: String },
+    /// A transfer stopped before its end: its `direction` (`send`, `receive`) and file, how far
+    /// a send got, the partial file a download keeps, `why`. Cancelled by someone (`cause`,
+    /// silent: they were told), `why` is `cancelled`
+    TransferStopped {
+        direction: &'static str,
+        name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        percent: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        kept: Option<String>,
+        why: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cause: Option<Cause>,
+    },
     /// A trigger's text came in and its command line runs; a silent one says nothing
     TriggerFired {
         name: String,
@@ -82,8 +124,14 @@ pub enum Event {
     ShellSeen { key: String },
     /// A replay read its whole file
     ReplayFinished,
-    /// The session folder was full: its oldest sessions removed, `message` says which
-    SessionsPruned { message: String },
+    /// The session folder was full: its `removed` oldest sessions removed, `size` bytes, the
+    /// newest of them from the day `up_to` (`2026-10-12`)
+    SessionsPruned {
+        removed: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        up_to: Option<String>,
+        size: u64,
+    },
     /// The session backup didn't start, `error` why: the app runs on without it
     BackupOff { error: String },
     /// A past session restored into the history, `span` when it ran
@@ -98,9 +146,18 @@ pub enum Event {
         #[serde(skip_serializing_if = "Option::is_none")]
         cause: Option<Cause>,
     },
-    /// A group of sessions loaded (MAX-202), `message` saying what didn't fit, a warning when
-    /// line mode misses something too
-    GroupLoaded { message: String, warn: bool },
+    /// A group of sessions loaded (MAX-202): `sessions` asked, `unreadable` of them not read,
+    /// `kept` with lines still in line mode's history of `lines`, whether line mode misses
+    /// anything (`line_cut`), and whether terminal mode, with its `terminal_rows`, does
+    GroupLoaded {
+        sessions: usize,
+        unreadable: usize,
+        kept: usize,
+        lines: usize,
+        line_cut: bool,
+        terminal_rows: usize,
+        terminal_cut: bool,
+    },
     /// A config file read with something wrong in it: at start, on a reload, a profile laid,
     /// `links.toml`, a key no one can reach, a hook that doesn't parse
     ConfigWarning { text: String },
@@ -139,8 +196,13 @@ pub enum Event {
         cause: Cause,
     },
     /// An `open` (or a pick in the directory) failed: `error` says why, naming what it tried;
-    /// `back` the link it went back to, none before the first pick
-    OpenFailed { error: String, back: Option<String> },
+    /// `back` the link it went back to, none before the first pick; `cause` who asked
+    OpenFailed {
+        error: String,
+        back: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cause: Option<Cause>,
+    },
     /// A replay in place of the link: a file, or a group of `sessions` loaded at once, `path`
     /// the newest's
     ReplayStarted {
@@ -224,6 +286,11 @@ pub enum Event {
     },
     /// The terminal's size changed: by the window, the auto size, a `resize`, a restore
     TermSize { rows: u16, cols: u16 },
+    /// The popup shown now by its name, none when it closed (MAX-288): silent, no cause
+    Popup {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        popup: Option<&'static str>,
+    },
 }
 
 /// A setting's value in an event (MAX-284): on or off, or its word
@@ -286,7 +353,7 @@ pub enum Opened {
 }
 
 /// Every event's kind, as `kind()` names it: what a subscriber may ask for (MAX-284)
-pub const KINDS: [&str; 62] = [
+pub const KINDS: [&str; 63] = [
     "link-opened",
     "link-shared",
     "link-not-opened",
@@ -349,6 +416,7 @@ pub const KINDS: [&str; 62] = [
     "terminal-mode",
     "title",
     "term-size",
+    "popup",
 ];
 
 impl Event {
@@ -417,6 +485,7 @@ impl Event {
             Self::TerminalMode { .. } => "terminal-mode",
             Self::Title { .. } => "title",
             Self::TermSize { .. } => "term-size",
+            Self::Popup { .. } => "popup",
         }
     }
 
@@ -426,7 +495,7 @@ impl Event {
         let link = |level, text: String| Note::new(level, text).in_slot("link");
         let transfer = |level, text: String| Note::new(level, text).in_slot("transfer");
         let note = match self {
-            Self::LinkOpened { label, how } => {
+            Self::LinkOpened { label, how, .. } => {
                 let done = match how {
                     Opened::Connected => "Connected to",
                     Opened::Reconnected => "Reconnected to",
@@ -438,21 +507,24 @@ impl Event {
             Self::LinkShared { label, holder } => {
                 Note::warn(format!("{label} is open in {holder} too"))
             }
-            Self::LinkNotOpened { error } => link(ToastLevel::Warn, error.clone()),
-            Self::ReattachFailed { error } => {
+            Self::LinkNotOpened { error, .. } => link(ToastLevel::Warn, error.clone()),
+            Self::ReattachFailed { error, .. } => {
                 link(ToastLevel::Error, format!("Failed to reattach: {error}"))
             }
-            Self::LinkLost { link: kind } => link(ToastLevel::Warn, format!("{kind} lost")),
+            Self::LinkLost { link: kind, .. } => {
+                link(ToastLevel::Warn, format!("{} lost", kind.name()))
+            }
             Self::LinkIdle { secs } => link(
                 ToastLevel::Warn,
                 format!("Device idle for {secs}s: port detached"),
             ),
             Self::WriteFailed { link: kind, error } => {
-                link(ToastLevel::Error, format!("{kind}: {error}"))
+                link(ToastLevel::Error, format!("{}: {error}", kind.name()))
             }
-            Self::ReadFailed { link: kind } => {
-                link(ToastLevel::Error, format!("{kind} read error"))
-            }
+            Self::ReadFailed { link: kind, error } => link(
+                ToastLevel::Error,
+                format!("{} read error: {error}", kind.name()),
+            ),
             Self::BreakFailed { error } => Note::new(ToastLevel::Error, format!("break: {error}")),
             Self::LinkWarning { text } => Note::warn(text.clone()),
             Self::Sent {
@@ -487,7 +559,19 @@ impl Event {
                 ToastLevel::Success,
                 format!("Received {count} files ({size} bytes) into {folder}"),
             ),
-            Self::TransferStopped { stopped, why } => {
+            Self::TransferStopped {
+                name,
+                percent,
+                kept,
+                why,
+                cause: None,
+                ..
+            } => {
+                let stopped = match (percent, kept) {
+                    (Some(percent), _) => format!("Stopped sending {name} at {percent}%"),
+                    (None, Some(kept)) => format!("Stopped receiving {name}, kept as {kept}"),
+                    (None, None) => "Stopped receiving".to_string(),
+                };
                 transfer(ToastLevel::Error, format!("{stopped}: {why}"))
             }
             // a silent one leaves it to its command line (`notify`, MAX-228)
@@ -521,7 +605,23 @@ impl Event {
             ))
             .in_slot("shell"),
             Self::ReplayFinished => Note::info("Replay finished"),
-            Self::SessionsPruned { message } => Note::info(message.clone()),
+            Self::SessionsPruned {
+                removed,
+                up_to,
+                size,
+            } => {
+                let what = match removed {
+                    1 => "the oldest session".to_string(),
+                    n => format!("the {n} oldest sessions"),
+                };
+                let up_to = (up_to.as_ref())
+                    .map(|day| format!("up to {day}, "))
+                    .unwrap_or_default();
+                Note::info(format!(
+                    "Session folder full: removed {what} ({up_to}{})",
+                    sessions::size(*size)
+                ))
+            }
             Self::BackupOff { error } => Note::warn(format!("Session backup off: {error}")),
             Self::SessionRestored { span } => Note::info(format!("Restored the session of {span}")),
             Self::RestoreFailed { error } => Note::warn(format!("Session not restored: {error}")),
@@ -531,10 +631,42 @@ impl Event {
             Self::RecordingStopped { cause: None } => {
                 Note::warn("Full recording stopped: the device changed")
             }
-            Self::GroupLoaded { message, warn } => match warn {
-                true => Note::warn(message.clone()),
-                false => Note::info(message.clone()),
-            },
+            Self::GroupLoaded {
+                sessions,
+                unreadable,
+                kept,
+                lines,
+                line_cut,
+                terminal_rows,
+                terminal_cut,
+            } => {
+                let count = sessions::sessions(*sessions);
+                let mut message = if !line_cut {
+                    format!("Loaded {count}")
+                } else if kept == sessions {
+                    format!(
+                        "Loaded {count} without the start of the oldest: line mode holds {lines} lines"
+                    )
+                } else {
+                    format!("Loaded the last {kept} of {count}: line mode holds {lines} lines")
+                };
+                if *unreadable > 0 {
+                    message.push_str(&format!(", {unreadable} unreadable"));
+                }
+                if *terminal_cut {
+                    message.push_str(&format!(
+                        ". Terminal mode keeps the last {terminal_rows} rows"
+                    ));
+                    if !line_cut {
+                        message.push_str(", line mode has them all");
+                    }
+                }
+                // a warning when line mode misses something too
+                match *line_cut || *unreadable > 0 {
+                    true => Note::warn(message),
+                    false => Note::info(message),
+                }
+            }
             Self::ConfigWarning { text } | Self::ScreenWarning { text } => Note::warn(text.clone()),
             Self::DeviceCopyFailed { error } => {
                 Note::new(ToastLevel::Error, format!("Clipboard error: {error}")).in_slot("copy")
@@ -554,6 +686,7 @@ impl Event {
             | Self::MashDone { .. }
             | Self::MashStopped { .. }
             | Self::RecordingStopped { cause: Some(_) }
+            | Self::TransferStopped { cause: Some(_), .. }
             | Self::RecordingStarted { .. }
             | Self::TriggersArmed { .. }
             | Self::TriggersReset { .. }
@@ -570,7 +703,8 @@ impl Event {
             | Self::ConfigReloaded { .. }
             | Self::TerminalMode { .. }
             | Self::Title { .. }
-            | Self::TermSize { .. } => return None,
+            | Self::TermSize { .. }
+            | Self::Popup { .. } => return None,
         };
         Some(note)
     }
@@ -627,6 +761,11 @@ impl EventLog {
             .iter()
             .skip(usize::try_from(skip).unwrap_or(usize::MAX))
     }
+}
+
+/// A link's kind in an event as `status` gives it (MAX-288): `serial`, `tcp` or `replay`
+fn kind_word<S: Serializer>(kind: &LinkKind, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(kind.word())
 }
 
 #[cfg(test)]

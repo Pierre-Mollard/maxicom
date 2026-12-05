@@ -429,7 +429,7 @@ An event happened in the session. Its `params` are the event, see
 [Events](#events):
 
 ```json
-{"jsonrpc":"2.0","method":"event","params":{"seq":5,"time":"2026-11-28T09:14:02.551Z","kind":"link-lost","link":"Serial port"}}
+{"jsonrpc":"2.0","method":"event","params":{"seq":5,"time":"2026-11-28T09:14:02.551Z","kind":"link-lost","link":"serial"}}
 ```
 
 ### Streams
@@ -492,7 +492,7 @@ who did it.
 | `line-level` | `line` (`"dtr"` or `"rts"`), `on` (boolean) |
 | `break-sent` | `ms` (number): how long the break is held |
 | `link-detached` | None |
-| `link-opening` | `label` (string): the link being opened. What comes of it is its own event |
+| `link-opening` | `label` (string): the link being opened. What comes of it is its own event, with this `cause` |
 | `setting-changed` | `setting` (string, as `get` names it), `value` (boolean or string, as `get` gives it) |
 | `replay-started` | `path` (string), `sessions` (number): sessions loaded at once, `path` the newest's |
 | `replay-stopped` | None |
@@ -521,15 +521,15 @@ link that couldn't be saved publish nothing.
 
 | Kind | Fields |
 | --- | --- |
-| `link-opened` | `label` (string), `how` (`"connected"`, `"reconnected"` or `"switched"`) |
+| `link-opened` | `label` (string), `how` (`"connected"`, `"reconnected"` or `"switched"`); `cause`, as above: the `link-opening`'s, left out for the start and the retries after a loss |
 | `link-shared` | `label` (string), `holder` (string): who else holds it |
-| `link-not-opened` | `error` (string) |
-| `reattach-failed` | `error` (string) |
-| `open-failed` | `error` (string), `back` (string or `null`): the link it went back to |
-| `link-lost` | `link` (string): its kind, `"Serial port"`, `"TCP connection"` or `"Replay"` |
+| `link-not-opened` | `error` (string); `cause` when someone's replay stop reopened the link |
+| `reattach-failed` | `error` (string); `cause`: who attached |
+| `open-failed` | `error` (string), `back` (string or `null`): the link it went back to; `cause`: who opened |
+| `link-lost` | `link` (string): its kind, `"serial"`, `"tcp"` or `"replay"`, as `status` gives it; `reason` (string): the error that closed it, left out for a plain close (the device or the server hung up) |
 | `link-idle` | `secs` (number): how long nothing came in |
-| `write-failed` | `link` (string), `error` (string) |
-| `read-failed` | `link` (string) |
+| `write-failed` | `link` (string): its kind, as `link-lost`; `error` (string) |
+| `read-failed` | `link` (string): its kind, as `link-lost`; `error` (string) |
 | `break-failed` | `error` (string) |
 | `link-warning` | `text` (string): what the far end said wrong |
 
@@ -542,7 +542,7 @@ link that couldn't be saved publish nothing.
 | `received-file` | `name` (string), `size` (number), `folder` (string): a download ended with one file |
 | `received-files` | `count` (number), `size` (number), `folder` (string): it ended with several |
 | `nothing-received` | None |
-| `transfer-stopped` | `stopped` (string): what stopped and where, `why` (string) |
+| `transfer-stopped` | `direction` (`"send"` or `"receive"`), `name` (string, empty for a YMODEM download stopped before its first file), `percent` (number): how far a send got, `kept` (string): the partial file a download keeps, left out when there is none; `why` (string). A user's `cancel` gives `why` `"cancelled"` and its `cause` |
 | `mash-done` | `until` (string) |
 | `mash-stopped` | `why` (string) |
 
@@ -559,10 +559,10 @@ link that couldn't be saved publish nothing.
 | `session-restored` | `span` (string): when the session ran |
 | `restore-failed` | `error` (string) |
 | `restore-overflowed` | None |
-| `sessions-pruned` | `message` (string) |
+| `sessions-pruned` | `removed` (number): the oldest sessions removed; `up_to` (string): the day the newest of them started, like `"2026-10-12"`, left out when its name doesn't say it; `size` (number): the bytes they took |
 | `backup-off` | `error` (string) |
 | `recording-stopped` | `cause`, as above, when someone stopped it; left out when a full recording stopped as the device changed |
-| `group-loaded` | `message` (string), `warn` (boolean) |
+| `group-loaded` | `sessions` (number): the sessions asked; `unreadable` (number): the ones not read; `kept` (number): the ones with lines still in line mode's history; `lines` (number): what line mode's history holds; `line_cut` (boolean): line mode misses something; `terminal_rows` (number): what terminal mode keeps; `terminal_cut` (boolean): terminal mode misses something. Its toast warns when `line_cut` or `unreadable` |
 | `config-warning` | `text` (string) |
 | `screen-warning` | `text` (string) |
 
@@ -574,9 +574,28 @@ off within one chunk says nothing. They have no `cause`.
 
 | Kind | Fields |
 | --- | --- |
-| `terminal-mode` | `mode` (string), `on` (boolean). The modes: `cursor-keys` (the application cursor keys, `APP` in the status bar), `mouse` (the device asked for mouse reports), `bracketed-paste`, `focus-reports`, `size-reports` (in-band resize reports, mode 2048), `alternate-screen` (a full-screen program runs) |
+| `terminal-mode` | `mode` (string), `on` (boolean). The modes: `cursor-keys` (the application cursor keys, `APP` in the status bar), `alternate-screen` (a full-screen program runs: its output doesn't come as lines). Mouse reporting, bracketed paste, focus and size reports have none: shells switch bracketed paste at each prompt |
 | `title` | `title` (string): the window title the device set, left out when it cleared it |
 | `term-size` | `rows` (number), `cols` (number): the terminal's new size, from the window, the auto size, `resize` or a restore |
+
+### The popup
+
+The popup shown comes as it changes: compared after each action and each
+tick, so one opened and closed within one action says nothing. It has no
+`cause`. What the user looks at otherwise (scrolling, copy mode, the
+selection, the search bar) has no event: read the numbered streams, or ask
+`selection`.
+
+| Kind | Fields |
+| --- | --- |
+| `popup` | `popup` (string): the popup shown, left out when it closed. A popup replacing another comes as one event. `restore` (the restore question) and `client-ask` (a program's command waiting for the user's answer) hold the jobs until the user answers |
+
+The popups by name: `help`, `settings`, `terminal-size`, `line-settings`,
+`file-path`, `screenshot`, `device-disconnected`, `device-detached`,
+`no-device`, `error`, `confirm-quit`, `menu`, `restore`, `sessions`,
+`command-line`, `triggers`, `profiles`, `marks`, `notices`, `clients`,
+`query`, `directory`, `link-form`, `delete-link`, `loading`, `client-ask`.
+`status` gives the one shown too.
 
 A future version can add kinds and fields within the same `api` version:
 ignore the ones you don't know.
@@ -662,6 +681,7 @@ time. A byte no longer kept, or not come yet, is an error.
 | `session` | object or string | The session backup: `stem`, `folder`, `state` (`"running"`, or `"paused"` by a replay); `"none"` without one |
 | `transfer` | string | The file going through and how far, like `"fw.bin at 40%"`, or `"none"` |
 | `profiles` | array | The names of the profiles laid |
+| `popup` | string | The popup shown by its name, see [The popup](#the-popup), or `"none"` |
 | `jobs` | array | Each line running: `id`, `origin`, `name` (a trigger's, a profile's or a client's), `next` (its command due), `left`, `wait` |
 
 A raw or telnet TCP link has no `baud`, `framing`, `flow`, `dtr` or `rts`.

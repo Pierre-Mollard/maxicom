@@ -31,8 +31,8 @@ use crate::{
 
 /// `status`: the link (its name, kind and state, its baud, framing and flow, DTR and RTS), the
 /// mode, the encoding as the settings file writes it, the bytes received and sent, the
-/// recording, the session backup, the file going through, the profiles laid and the jobs
-/// running
+/// recording, the session backup, the file going through, the profiles laid, the popup shown
+/// (MAX-288, one can hold the jobs) and the jobs running
 pub fn status(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
     let kind = app.link_kind();
     let state = match (kind, app.is_link_open()) {
@@ -63,6 +63,7 @@ pub fn status(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
         None => "none".to_string(),
     };
     let profiles = app.profiles().iter().map(Value::text).collect();
+    let popup = app.popup_name().unwrap_or("none");
     entries.extend([
         ("mode".to_string(), Value::text(settings.mode.as_str())),
         ("encoding".to_string(), config_word(settings.encoding)),
@@ -72,6 +73,7 @@ pub fn status(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
         ("session".to_string(), session(app)),
         ("transfer".to_string(), Value::text(transfer)),
         ("profiles".to_string(), Value::List(profiles)),
+        ("popup".to_string(), Value::text(popup)),
         (
             "jobs".to_string(),
             Value::List(app.jobs().running().map(job).collect()),

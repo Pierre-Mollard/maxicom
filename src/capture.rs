@@ -19,7 +19,7 @@ pub use restore::{
 pub use screenshot::{Screenshot, ScreenshotFormat};
 pub use search::{Direction, SearchReport, SessionFilter, line_end, spawn_search};
 pub use session::{
-    CaptureDevice, CaptureFormat, CaptureLine, CaptureSource, PruneReport, RecordingMeta, Session,
+    CaptureDevice, CaptureFormat, CaptureLine, CaptureSource, RecordingMeta, Session,
     SessionLimits, TerminalSize, clean_session_name, delete_sessions, find_last_session, hostname,
     list_sessions, name_finished_session, recording_raw, session_name_notice,
 };

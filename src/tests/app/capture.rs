@@ -1230,9 +1230,10 @@ fn ask_dialog_never_keeps_rx_stuck() {
 }
 
 /// MAX-202: a session start that prunes sessions says what went, once; one that removes
-/// nothing says nothing.
+/// nothing says nothing. MAX-288: its event gives how many, the newest's day and the size,
+/// the toast built from them.
 /// How: 2 past sessions; a start with no size limit, then one with a 1 byte limit; the
-/// message of fixed reports.
+/// toast of fixed events.
 #[test]
 fn pruning_is_told_in_a_toast() {
     let dir = crate::capture::tests::temp_dir("prune_toast");
@@ -1257,19 +1258,29 @@ fn pruning_is_told_in_a_toast() {
         toasts[0].starts_with("Session folder full: removed the 2 oldest sessions (up to "),
         "{toasts:?}"
     );
+    let published = tiny.events.after(0).last().unwrap();
+    assert!(
+        matches!(
+            &published.event,
+            Event::SessionsPruned { removed: 2, up_to: Some(_), size } if *size > 0
+        ),
+        "{:?}",
+        published.event
+    );
     drop(tiny);
 
-    let report = |removed| PruneReport {
+    let pruned = |removed| Event::SessionsPruned {
         removed,
+        up_to: Some("2026-10-12".to_string()),
         size: 14 << 20,
-        newest: Some("20261012_093000123_ttyUSB0".to_string()),
     };
+    let text = |event: Event| event.note().unwrap().text;
     assert_eq!(
-        pruned_message(&report(1)),
+        text(pruned(1)),
         "Session folder full: removed the oldest session (up to 2026-10-12, 14MB)"
     );
     assert_eq!(
-        pruned_message(&report(3)),
+        text(pruned(3)),
         "Session folder full: removed the 3 oldest sessions (up to 2026-10-12, 14MB)"
     );
     let _ = std::fs::remove_dir_all(&dir);

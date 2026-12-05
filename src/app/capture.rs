@@ -16,7 +16,7 @@ use crate::{
         types::{FlashOrigin, LogEntry},
     },
     capture::{
-        CaptureDevice, CaptureFormat, CaptureSource, CommentsSave, PruneReport, RESTORE_RAW_TAIL,
+        CaptureDevice, CaptureFormat, CaptureSource, CommentsSave, RESTORE_RAW_TAIL,
         RecordingWriter, Session, Stream, TerminalSize, TimedChunk, clean_session_name,
         find_last_session, group_separator, read_tail_bytes, read_times, restore_separator,
         session_name_notice, tail_lines_len, tail_start, timed_chunks, timed_ranges,
@@ -29,10 +29,7 @@ use crate::{
     configs::{Mode, settings::RestoreMode},
     event::{Cause, Event},
     notification::ToastLevel,
-    overlays::{
-        ErrorDialog, FilePathDialog, Overlay, SessionBrowser,
-        sessions::{sessions as session_count, size},
-    },
+    overlays::{ErrorDialog, FilePathDialog, Overlay, SessionBrowser},
     paths::expand_home,
 };
 
@@ -76,8 +73,11 @@ impl App {
         };
         match result {
             Ok(report) if report.removed > 0 => {
-                let message = pruned_message(&report);
-                self.emit(Event::SessionsPruned { message });
+                self.emit(Event::SessionsPruned {
+                    removed: report.removed,
+                    up_to: report.newest_day(),
+                    size: report.size,
+                });
             }
             Ok(_) => {}
             Err(err) => {
@@ -644,15 +644,15 @@ impl App {
         let dropped = self.line_mode.dropped_lines();
         let (sessions, ends) = (&load.sessions, &load.ends);
         let rows = self.settings.terminal_mode.history_size;
-        let fit = GroupFit {
+        let loaded = Event::GroupLoaded {
             sessions: sessions.len(),
             unreadable: load.line_tail.len() - ends.len(),
             kept: ends.iter().filter(|&&end| end > dropped).count(),
-            cut: dropped > 0 || tail_is_cut(sessions, &load.line_tail),
             lines: load.lines,
+            line_cut: dropped > 0 || tail_is_cut(sessions, &load.line_tail),
+            terminal_rows: rows,
             terminal_cut: rows < ends.last().copied().unwrap_or(0)
                 || tail_is_cut(sessions, &load.terminal_tail),
-            terminal_rows: rows,
         };
         self.terminal_mode.show_restored_end();
         // a hit replay's last line, the hit's, flashes above its separator (MAX-221)
@@ -666,8 +666,7 @@ impl App {
             }
         }
 
-        let (message, warn) = fit.message();
-        self.emit(Event::GroupLoaded { message, warn });
+        self.emit(loaded);
     }
 
     /// Stops the recording, or opens the recording dialog on the mode's stream when none runs
@@ -1021,66 +1020,6 @@ fn session_times(session: &Session, start: u64) -> Vec<(u64, Timestamp)> {
     (session.times_path())
         .and_then(|path| read_times(path, start).ok())
         .unwrap_or_default()
-}
-
-/// What a group replay could load (MAX-202): `sessions` asked, `unreadable` of them not read,
-/// `kept` with lines still in line mode's history of `lines`, whether line mode misses anything
-/// (`cut`), and whether terminal mode, with its `terminal_rows`, does
-struct GroupFit {
-    sessions: usize,
-    unreadable: usize,
-    kept: usize,
-    cut: bool,
-    lines: usize,
-    terminal_cut: bool,
-    terminal_rows: usize,
-}
-
-impl GroupFit {
-    /// The toast, and whether it warns: something is missing from line mode too
-    fn message(&self) -> (String, bool) {
-        let count = session_count(self.sessions);
-        let lines = self.lines;
-        let mut message = if !self.cut {
-            format!("Loaded {count}")
-        } else if self.kept == self.sessions {
-            format!("Loaded {count} without the start of the oldest: line mode holds {lines} lines")
-        } else {
-            format!(
-                "Loaded the last {} of {count}: line mode holds {lines} lines",
-                self.kept
-            )
-        };
-        if self.unreadable > 0 {
-            message.push_str(&format!(", {} unreadable", self.unreadable));
-        }
-        if self.terminal_cut {
-            message.push_str(&format!(
-                ". Terminal mode keeps the last {} rows",
-                self.terminal_rows
-            ));
-            if !self.cut {
-                message.push_str(", line mode has them all");
-            }
-        }
-        (message, self.cut || self.unreadable > 0)
-    }
-}
-
-/// The toast for the sessions pruning removed (MAX-202): `Session folder full: removed the 3
-/// oldest sessions (up to 2026-10-12, 14MB)`
-pub fn pruned_message(report: &PruneReport) -> String {
-    let what = match report.removed {
-        1 => "the oldest session".to_string(),
-        n => format!("the {n} oldest sessions"),
-    };
-    let up_to = (report.newest_day())
-        .map(|day| format!("up to {day}, "))
-        .unwrap_or_default();
-    format!(
-        "Session folder full: removed {what} ({up_to}{})",
-        size(report.size)
-    )
 }
 
 #[cfg(test)]

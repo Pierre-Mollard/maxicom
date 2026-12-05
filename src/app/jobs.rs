@@ -4,7 +4,7 @@
 //! the jobs, `commands` parses and builds their commands, the loop applies their effects
 use std::time::Instant;
 
-use super::{App, RECANCEL_FOR, cancelled_text};
+use super::{App, RECANCEL_FOR, cancelled_text, stopped_event};
 use crate::link::CONNECT_TIMEOUT;
 use crate::{
     api::READING_OFF,
@@ -15,6 +15,7 @@ use crate::{
         report::{Answer, Failure, Report},
     },
     configs::{KeyBindingAction, Level, ReadLevel},
+    event::Cause,
     inputs::{Action, AppAction},
     overlays::{AskAnswer, Overlay, QueryView},
 };
@@ -487,6 +488,8 @@ impl App {
                 self.recancel_until = Some(Instant::now() + RECANCEL_FOR);
             }
             notes.push(Note::warn(cancelled_text(&transfer)).in_slot("transfer"));
+            let cause = Some(Cause::from(origin));
+            self.emit(stopped_event(&transfer, "cancelled".to_string(), cause));
         }
         let cancelled = self.jobs.cancel(origin);
         let mut stopped = Vec::new();

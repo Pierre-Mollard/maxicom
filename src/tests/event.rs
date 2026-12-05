@@ -11,6 +11,7 @@ fn link_events_say_their_notes() {
     let opened = |how| Event::LinkOpened {
         label: label.clone(),
         how,
+        cause: None,
     };
     let cases = [
         (
@@ -35,18 +36,21 @@ fn link_events_say_their_notes() {
         (
             Event::LinkNotOpened {
                 error: "no such port".to_string(),
+                cause: None,
             },
             link(ToastLevel::Warn, "no such port"),
         ),
         (
             Event::ReattachFailed {
                 error: "busy".to_string(),
+                cause: Some(Cause::from(&Origin::Input)),
             },
             link(ToastLevel::Error, "Failed to reattach: busy"),
         ),
         (
             Event::LinkLost {
-                link: "Serial port",
+                link: LinkKind::Serial,
+                reason: Some("EIO".to_string()),
             },
             link(ToastLevel::Warn, "Serial port lost"),
         ),
@@ -56,14 +60,17 @@ fn link_events_say_their_notes() {
         ),
         (
             Event::WriteFailed {
-                link: "Serial port",
+                link: LinkKind::Serial,
                 error: "EIO".to_string(),
             },
             link(ToastLevel::Error, "Serial port: EIO"),
         ),
         (
-            Event::ReadFailed { link: "TCP link" },
-            link(ToastLevel::Error, "TCP link read error"),
+            Event::ReadFailed {
+                link: LinkKind::Tcp(crate::link::Protocol::Raw),
+                error: "EIO".to_string(),
+            },
+            link(ToastLevel::Error, "TCP connection read error: EIO"),
         ),
         (
             Event::BreakFailed {
@@ -85,11 +92,21 @@ fn link_events_say_their_notes() {
 
 /// MAX-165 (E2): the transfer, trigger, terminal and replay events say the notes the user saw
 /// before events, a silent trigger none; the transfer's in its box, the unhandled bytes, the
-/// device's copy and the shell hint each in theirs.
-/// How: one event of each kind.
+/// device's copy and the shell hint each in theirs. MAX-288: a stopped transfer's note is
+/// built from its fields, a cancelled one (with its cause) has none.
+/// How: one event of each kind, a stopped send, download with and without its partial file,
+/// and a cancelled send.
 #[test]
 fn session_events_say_their_notes() {
     let transfer = |level, text: &str| Some(Note::new(level, text).in_slot("transfer"));
+    let stopped = |percent: Option<u64>, kept: Option<&str>, cause| Event::TransferStopped {
+        direction: if percent.is_some() { "send" } else { "receive" },
+        name: "fw.bin".to_string(),
+        percent,
+        kept: kept.map(str::to_string),
+        why: "the link closed".to_string(),
+        cause,
+    };
     let fired = |silent| Event::TriggerFired {
         name: "uboot".to_string(),
         run: "send ' '".to_string(),
@@ -143,14 +160,26 @@ fn session_events_say_their_notes() {
             transfer(ToastLevel::Success, "Received 2 files (7 bytes) into /tmp"),
         ),
         (
-            Event::TransferStopped {
-                stopped: "Stopped sending fw.bin at 40%".to_string(),
-                why: "the link closed".to_string(),
-            },
+            stopped(Some(40), None, None),
             transfer(
                 ToastLevel::Error,
                 "Stopped sending fw.bin at 40%: the link closed",
             ),
+        ),
+        (
+            stopped(None, Some("/tmp/fw.bin.part"), None),
+            transfer(
+                ToastLevel::Error,
+                "Stopped receiving fw.bin, kept as /tmp/fw.bin.part: the link closed",
+            ),
+        ),
+        (
+            stopped(None, None, None),
+            transfer(ToastLevel::Error, "Stopped receiving: the link closed"),
+        ),
+        (
+            stopped(Some(40), None, Some(Cause::from(&Origin::Input))),
+            None,
         ),
         (fired(false), Some(Note::info("Trigger uboot: send ' '"))),
         (fired(true), None),
@@ -185,20 +214,29 @@ fn session_events_say_their_notes() {
 }
 
 /// MAX-165 (E3): the capture events say the notes the user saw before events; a group load
-/// warns only when line mode misses something too.
-/// How: one event of each kind, the group's both ways.
+/// warns only when line mode misses something too. MAX-288: the pruning's and the group's
+/// notes are built from their fields.
+/// How: one event of each kind, the group's whole, cut in terminal mode, missing the oldest's
+/// start, missing sessions with one unreadable.
 #[test]
 fn capture_events_say_their_notes() {
-    let group = |warn| Event::GroupLoaded {
-        message: "Loaded 3 sessions".to_string(),
-        warn,
+    let group = |kept, line_cut, unreadable, terminal_cut| Event::GroupLoaded {
+        sessions: 3,
+        unreadable,
+        kept,
+        lines: 500,
+        line_cut,
+        terminal_rows: 1000,
+        terminal_cut,
     };
     let cases = [
         (
             Event::SessionsPruned {
-                message: "Session folder full: removed the oldest session (1 KB)".to_string(),
+                removed: 1,
+                up_to: None,
+                size: 1024,
             },
-            Note::info("Session folder full: removed the oldest session (1 KB)"),
+            Note::info("Session folder full: removed the oldest session (1.0KB)"),
         ),
         (
             Event::BackupOff {
@@ -226,8 +264,26 @@ fn capture_events_say_their_notes() {
             Event::RecordingStopped { cause: None },
             Note::warn("Full recording stopped: the device changed"),
         ),
-        (group(false), Note::info("Loaded 3 sessions")),
-        (group(true), Note::warn("Loaded 3 sessions")),
+        (group(3, false, 0, false), Note::info("Loaded 3 sessions")),
+        (
+            group(3, false, 0, true),
+            Note::info(
+                "Loaded 3 sessions. Terminal mode keeps the last 1000 rows, line mode has them all",
+            ),
+        ),
+        (
+            group(3, true, 0, false),
+            Note::warn(
+                "Loaded 3 sessions without the start of the oldest: line mode holds 500 lines",
+            ),
+        ),
+        (
+            group(2, true, 1, true),
+            Note::warn(
+                "Loaded the last 2 of 3 sessions: line mode holds 500 lines, 1 unreadable. \
+                 Terminal mode keeps the last 1000 rows",
+            ),
+        ),
     ];
     for (event, note) in cases {
         assert_eq!(event.note(), Some(note), "{event:?}");
@@ -272,20 +328,33 @@ fn one_of_each() -> Vec<Event> {
         Event::LinkOpened {
             label: text(),
             how: Opened::Switched,
+            cause: Some(cause()),
         },
         Event::LinkShared {
             label: text(),
             holder: text(),
         },
-        Event::LinkNotOpened { error: text() },
-        Event::ReattachFailed { error: text() },
-        Event::LinkLost { link: "Serial" },
+        Event::LinkNotOpened {
+            error: text(),
+            cause: None,
+        },
+        Event::ReattachFailed {
+            error: text(),
+            cause: Some(cause()),
+        },
+        Event::LinkLost {
+            link: LinkKind::Serial,
+            reason: None,
+        },
         Event::LinkIdle { secs: 5 },
         Event::WriteFailed {
-            link: "Serial",
+            link: LinkKind::Serial,
             error: text(),
         },
-        Event::ReadFailed { link: "Serial" },
+        Event::ReadFailed {
+            link: LinkKind::Serial,
+            error: text(),
+        },
         Event::BreakFailed { error: text() },
         Event::LinkWarning { text: text() },
         Event::Sent {
@@ -309,8 +378,12 @@ fn one_of_each() -> Vec<Event> {
             folder: text(),
         },
         Event::TransferStopped {
-            stopped: text(),
+            direction: "send",
+            name: text(),
+            percent: Some(40),
+            kept: None,
             why: text(),
+            cause: None,
         },
         Event::TriggerFired {
             name: text(),
@@ -324,15 +397,24 @@ fn one_of_each() -> Vec<Event> {
         Event::DeviceCopied { base64_len: 8 },
         Event::ShellSeen { key: text() },
         Event::ReplayFinished,
-        Event::SessionsPruned { message: text() },
+        Event::SessionsPruned {
+            removed: 2,
+            up_to: Some(text()),
+            size: 1,
+        },
         Event::BackupOff { error: text() },
         Event::SessionRestored { span: text() },
         Event::RestoreFailed { error: text() },
         Event::RestoreOverflowed,
         Event::RecordingStopped { cause: None },
         Event::GroupLoaded {
-            message: text(),
-            warn: false,
+            sessions: 3,
+            unreadable: 0,
+            kept: 3,
+            lines: 9,
+            line_cut: false,
+            terminal_rows: 9,
+            terminal_cut: false,
         },
         Event::ConfigWarning { text: text() },
         Event::DeviceCopyFailed { error: text() },
@@ -367,6 +449,7 @@ fn one_of_each() -> Vec<Event> {
         Event::OpenFailed {
             error: text(),
             back: Some(text()),
+            cause: Some(cause()),
         },
         Event::ReplayStarted {
             path: text(),
@@ -458,6 +541,9 @@ fn one_of_each() -> Vec<Event> {
         },
         Event::Title { title: None },
         Event::TermSize { rows: 24, cols: 80 },
+        Event::Popup {
+            popup: Some("restore"),
+        },
     ]
 }
 
@@ -475,7 +561,7 @@ fn device_actions_are_silent_with_their_cause() {
         .iter()
         .position(|kind| *kind == "line-settings")
         .unwrap()..];
-    assert_eq!(actions.len(), 31);
+    assert_eq!(actions.len(), 32);
     for event in actions {
         assert_eq!(event.note(), None, "{event:?}");
     }
@@ -530,6 +616,7 @@ fn device_actions_are_silent_with_their_cause() {
     let failed = Event::OpenFailed {
         error: "no such port".to_string(),
         back: None,
+        cause: None,
     };
     assert_eq!(
         json(&failed),
@@ -538,7 +625,8 @@ fn device_actions_are_silent_with_their_cause() {
 }
 
 /// MAX-284 (step 2b): every event's kind is named once in `KINDS`, the same as its JSON's
-/// `kind`, its fields beside it by their names; `Opened` in lowercase.
+/// `kind`, its fields beside it by their names; `Opened` in lowercase; a link's kind as
+/// `status` gives it (MAX-288), `link-lost`'s reason left out for a plain close.
 /// How: one event of each kind, serialized.
 #[test]
 fn every_kind_named_as_in_its_json() {
@@ -553,10 +641,25 @@ fn every_kind_named_as_in_its_json() {
     let opened = serde_json::to_value(&events[0]).unwrap();
     assert_eq!(
         opened,
-        serde_json::json!({"kind": "link-opened", "label": "x", "how": "switched"})
+        serde_json::json!({
+            "kind": "link-opened", "label": "x", "how": "switched", "cause": {"kind": "input"}
+        })
     );
     let unit = serde_json::to_value(Event::ReplayFinished).unwrap();
     assert_eq!(unit, serde_json::json!({"kind": "replay-finished"}));
+    let lost = |reason: Option<&str>| Event::LinkLost {
+        link: LinkKind::Tcp(crate::link::Protocol::Rfc2217),
+        reason: reason.map(str::to_string),
+    };
+    assert_eq!(
+        serde_json::to_value(lost(Some("EIO"))).unwrap(),
+        serde_json::json!({"kind": "link-lost", "link": "tcp", "reason": "EIO"})
+    );
+    assert_eq!(
+        serde_json::to_value(lost(None)).unwrap(),
+        serde_json::json!({"kind": "link-lost", "link": "tcp"}),
+        "a plain close"
+    );
 }
 
 /// MAX-284 (step 2b): the log numbers its events from 1 and keeps the last 1000: `after`
@@ -590,14 +693,12 @@ enum Seen {
     Events(&'static [&'static str]),
     /// a stream it moves (`tx`), which its own notification says
     Stream(&'static str),
-    /// kinds a step of MAX-288 adds: the step and the kinds, their names settled there
-    Planned(u8, &'static [&'static str]),
     /// nothing, and why
     No(&'static str),
 }
 
 use crate::inputs::{Action, AppAction, HistoryAction, LineInputAction, TerminalAction};
-use Seen::{Events, No, Planned, Stream};
+use Seen::{Events, No, Stream};
 
 /// The match over every action and the list of its answers, both from one table: the match
 /// fails to build when an action is added, the list is what the test checks
@@ -616,17 +717,19 @@ macro_rules! seen_table {
 /// The view's state, chatty and the user's own: a client reads what it needs (`selection`,
 /// `rows`), the snapshot of step 5 says when the view changes mode
 const VIEW_ONLY: &str = "where the user looks: a client reads the numbered streams";
+const JOBS: &str = "`status` lists the jobs running, the asking session has its `job` notification";
 
 seen_table!(app_action_seen, APP_ACTIONS, AppAction, {
-    AppAction::SetPrefix(_) => Planned(5, &["prefix"]),
-    AppAction::FocusGained(_) => Planned(5, &["focus"]),
+    AppAction::SetPrefix(_) | AppAction::FocusGained(_) => No(VIEW_ONLY),
     AppAction::ToggleSetting(_) | AppAction::SetSetting(..) => Events(&["setting-changed"]),
     AppAction::ToggleRecording | AppAction::StartRecording { .. } => {
         Events(&["recording-started", "recording-stopped"])
     },
     AppAction::ResizeTerminal { .. } => Events(&["term-size"]),
     AppAction::ScrollTo(_) => No(VIEW_ONLY),
-    AppAction::Select(..) | AppAction::SelectClear => Planned(5, &["selection"]),
+    AppAction::Select(..) | AppAction::SelectClear => {
+        No("where the user looks: a client asks `selection` when it needs it")
+    },
     AppAction::ToggleAttach | AppAction::SetAttached(_) => {
         Events(&["link-opening", "link-detached"])
     },
@@ -640,7 +743,7 @@ seen_table!(app_action_seen, APP_ACTIONS, AppAction, {
     | AppAction::OpenNotices
     | AppAction::OpenClients
     | AppAction::Answer(_)
-    | AppAction::CloseOverlay => Planned(5, &["popup"]),
+    | AppAction::CloseOverlay => Events(&["popup"]),
     AppAction::SideView(_) | AppAction::ResizeSidePanel(_) => No(VIEW_ONLY),
     AppAction::SideHandle(_)
     | AppAction::Hover(..)
@@ -648,7 +751,7 @@ seen_table!(app_action_seen, APP_ACTIONS, AppAction, {
     | AppAction::ClickHold(_) => No("a mouse gesture: what it ends in is an action of its own"),
     AppAction::PasteBuffer => Stream("tx"),
     AppAction::StartTransfer(_) => Events(&["transfer-started"]),
-    AppAction::CancelCommands => Planned(8, &["job-cancelled"]),
+    AppAction::CancelCommands => Events(&["transfer-stopped"]),
     AppAction::Reconfigure(_) => Events(&["line-settings"]),
     AppAction::LineControl(_) => Events(&["line-level", "break-sent"]),
     AppAction::PauseCommands(_) => No("a job's sleep: the job's events say the job"),
@@ -660,7 +763,7 @@ seen_table!(app_action_seen, APP_ACTIONS, AppAction, {
     AppAction::ControlReplay(_) => Events(&["replay-control"]),
     AppAction::SetEncoding(_) => Events(&["setting-changed"]),
     AppAction::SaveScreenshot(_) => No("writes the file its command names, which it says"),
-    AppAction::QueueCommands(_) => Planned(8, &["job-started", "job-done", "job-failed"]),
+    AppAction::QueueCommands(_) => No(JOBS),
     AppAction::ToggleTriggers | AppAction::ArmTriggers { .. } => {
         Events(&["triggers-armed"])
     },
@@ -668,21 +771,21 @@ seen_table!(app_action_seen, APP_ACTIONS, AppAction, {
     AppAction::AddTrigger { .. } => Events(&["trigger-added"]),
     AppAction::RemoveTrigger(_) => Events(&["trigger-removed"]),
     AppAction::AddComment { .. } => Events(&["comment-added"]),
-    AppAction::FoldComments(..) => Planned(5, &["comments-folded"]),
+    AppAction::FoldComments(..) => No(VIEW_ONLY),
     AppAction::ClearComments => Events(&["comments-cleared"]),
     AppAction::ShowPlot(_) | AppAction::StepPlot(_) => Events(&["setting-changed"]),
-    AppAction::TogglePlotFreeze => Planned(7, &["plot-frozen"]),
+    AppAction::TogglePlotFreeze => No(VIEW_ONLY),
     AppAction::LayProfiles(_) => Events(&["profiles-laid"]),
     AppAction::DismissToast(_) | AppAction::DismissToasts => {
         No("the user's screen: a notice going away changes nothing")
     },
-    AppAction::Notify(..) => Planned(7, &["notice"]),
+    AppAction::Notify(..) => No("the `notifications` getter gives the history"),
     AppAction::Work { .. } => Events(&["work"]),
     AppAction::Narrate(_) => Events(&["narrate"]),
     AppAction::StartMash(_) => Events(&["mash-started"]),
     AppAction::WaitFor(_) => No("a step of its job: what came in is the job's answer"),
     AppAction::SearchSessions(_) => No("its hits are its job's answer"),
-    AppAction::Mark(_) => Planned(6, &["mark-set", "mark-deleted"]),
+    AppAction::Mark(_) => No("a place to go back to for the user: `marks` lists them"),
     AppAction::Quit => {
         No("the clients see their connection close; `quitting` when one must tell a quit from a crash")
     },
@@ -707,15 +810,13 @@ seen_table!(action_seen, ACTIONS, Action, {
         No("the numbers go on: `history-size` counts the lines cleared")
     },
     Action::History(_) => No(VIEW_ONLY),
-    Action::CopyMode(_) => Planned(5, &["copy-mode"]),
-    Action::Search(_) => Planned(5, &["search"]),
+    Action::CopyMode(_) | Action::Search(_) => No(VIEW_ONLY),
     Action::Overlay(_) => No("inside a popup: what it does on Enter is an action of its own"),
     Action::Redraw | Action::Ignore => No("nothing changes"),
 });
 
-/// MAX-288 (step 0): every action is decided: the kinds it publishes are kinds that exist, the
-/// ones a step adds don't exist yet (moved to `Events` with their step) and come from a step
-/// of the plan (1 to 11), every "no" says why. Every setting publishes `setting-changed`
+/// MAX-288 (step 0): every action is decided: the kinds it publishes are kinds that exist,
+/// every "no" says why. Every setting publishes `setting-changed`
 /// when toggling it changes `get`'s value, nothing when it doesn't.
 /// How: the tables' answers; then each `SettingKey` toggled by the user on the test app.
 #[test]
@@ -728,12 +829,6 @@ fn every_action_and_setting_is_decided() {
                 }
             }
             Stream(stream) => assert_eq!(stream, "tx"),
-            Planned(step, kinds) => {
-                assert!((1..=11).contains(&step), "{step} isn't a step of MAX-288");
-                for kind in kinds {
-                    assert!(!KINDS.contains(kind), "{kind} exists: say Events");
-                }
-            }
             No(why) => assert!(!why.is_empty()),
         }
     }

@@ -605,20 +605,12 @@ impl TerminalMode {
     /// publish what changed (MAX-288)
     pub fn modes(&self) -> TerminalModes {
         let screen = self.vt100_parser.screen();
-        let events = self.vt100_parser.callbacks();
         TerminalModes {
             switches: [
                 ("cursor-keys", screen.application_cursor()),
-                (
-                    "mouse",
-                    screen.mouse_protocol_mode() != vt100::MouseProtocolMode::None,
-                ),
-                ("bracketed-paste", screen.bracketed_paste()),
-                ("focus-reports", events.focus_reports),
-                ("size-reports", events.size_reports),
                 ("alternate-screen", screen.alternate_screen()),
             ],
-            title: events.title.clone(),
+            title: self.vt100_parser.callbacks().title.clone(),
             size: self.get_vt100_size(),
         }
     }
@@ -3537,11 +3529,12 @@ impl SearchHost for TerminalSearch<'_> {
 }
 
 /// The terminal's state as the device sets it (MAX-288): its switches by name (`cursor-keys`
-/// application or normal, mouse reporting asked, bracketed paste, focus and size reports
-/// asked, the alternate screen), the title it set last, its rows and columns
+/// application or normal, the alternate screen), the title it set last, its rows and
+/// columns. Mouse reporting, bracketed paste, focus and size reports aren't in it: shells
+/// switch bracketed paste at each prompt, and a client does nothing with them
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TerminalModes {
-    pub switches: [(&'static str, bool); 6],
+    pub switches: [(&'static str, bool); 2],
     pub title: Option<String>,
     pub size: (u16, u16),
 }
