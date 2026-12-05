@@ -25,7 +25,10 @@ IMAGES = f"{REPO}/docs/guide/images"
 BIN = f"{REPO}/target/debug/maxicom"
 SERVER = "maxicom-shots"  # a tmux server of its own: nothing reaches the user's sessions
 COLS, ROWS = 100, 28
+# the past sessions are this machine's, as restore and the browser's groups need: its name
+# is shown as SHOWN_HOST in the images (`as_bench`)
 HOST = socket.gethostname()
+SHOWN_HOST = "bench"
 
 
 # ---- tmux, only ever on the SERVER server, exact targets ----
@@ -279,21 +282,37 @@ def session(cache, started, port, lines, ended=None, meta=True, baud=115200):
 # ---- config ----
 
 def set_key(toml, section, key, value):
-    """`key = value` in `[section]` (None: the top level), replaced or added"""
+    """`key = value` in `[section]` (None: the top level), replaced or added. A value written
+    over several lines (between ''') is replaced whole, and its lines, which can start with
+    `[` (a status bar template), are never read as a section"""
     lines = toml.split("\n")
-    start = 0
-    if section:
-        start = lines.index(f"[{section}]") + 1
-    end = next((i for i in range(start, len(lines)) if lines[i].startswith("[")), len(lines))
-    for i in range(start, end):
-        if re.match(rf"{re.escape(key)}\s*=", lines[i]):
-            lines[i] = f"{key} = {value}"
+    # each key's first and last line, and where each section starts, outside the long values
+    keys, sections, i = [], {None: 0}, 0
+    while i < len(lines):
+        line = lines[i]
+        last = i
+        if line.count("'''") == 1:
+            last = next(j for j in range(i + 1, len(lines)) if "'''" in lines[j])
+        if re.match(r"\[[^\]]+\]\s*$", line):
+            sections[line.strip()[1:-1]] = i + 1
+            keys.append((None, i, i))
+        else:
+            keys.append((line, i, last))
+        i = last + 1
+    start = sections[section]
+    for line, first, last in keys:
+        if first < start:
+            continue
+        if line is None:  # the next section
+            break
+        if re.match(rf"{re.escape(key)}\s*=", line):
+            lines[first:last + 1] = [f"{key} = {value}"]
             return "\n".join(lines)
     lines.insert(start, f"{key} = {value}")
     return "\n".join(lines)
 
 
-def prepare(run, config, links, triggers, plots=None):
+def prepare(run, config, links, triggers, plots=None, theme=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
     env["HOME"] = run
     # the first start writes the default files
@@ -311,20 +330,38 @@ def prepare(run, config, links, triggers, plots=None):
         open(f"{run}/.config/maxicom/triggers.toml", "w").write(triggers)
     if plots:
         open(f"{run}/.config/maxicom/plots.toml", "w").write(plots)
+    if theme:
+        open(f"{run}/.config/maxicom/theme.toml", "w").write(theme)
     return env
 
 
 # ---- render ----
 
-PALETTE = ["15161e", "f7768e", "9ece6a", "e0af68", "7aa2f7", "bb9af7", "7dcfff", "a9b1d6",
-           "414868", "ff899d", "9fe044", "faba4a", "8db0ff", "c7a9ff", "a4daff", "c0caf5"]
-FG = ["38", "2", "192", "202", "245"]
-BG = ["48", "2", "26", "27", "38"]
+class Host:
+    """The terminal maxicom runs in, as a picture draws it: its 16 colors, its default text and
+    background, as RRGGBB"""
+
+    def __init__(self, palette, fg, bg):
+        self.palette, self.bg_hex = palette, bg
+        self.fg, self.bg = ["2", *channels(fg)], ["2", *channels(bg)]
 
 
-def rgb(n, ground):
-    h = PALETTE[n]
-    return [ground, "2", str(int(h[0:2], 16)), str(int(h[2:4], 16)), str(int(h[4:6], 16))]
+def channels(h):
+    return [str(int(h[0:2], 16)), str(int(h[2:4], 16)), str(int(h[4:6], 16))]
+
+
+# tokyonight-night's, every picture's but a light theme's
+NIGHT = Host(["15161e", "f7768e", "9ece6a", "e0af68", "7aa2f7", "bb9af7", "7dcfff", "a9b1d6",
+              "414868", "ff899d", "9fe044", "faba4a", "8db0ff", "c7a9ff", "a4daff", "c0caf5"],
+             "c0caf5", "1a1b26")
+# tokyonight-day's colors on a cream background, for a light theme (MAX-309)
+DAY = Host(["e9e9ed", "f52a65", "587539", "8c6c3e", "2e7de9", "9854f1", "007197", "6172b0",
+            "a1a6c5", "f52a65", "587539", "8c6c3e", "2e7de9", "9854f1", "007197", "3760bf"],
+           "3760bf", "fdf6e3")
+
+
+def rgb(n, ground, host):
+    return [ground, "2", *channels(host.palette[n])]
 
 
 def state_sgr(state):
@@ -335,7 +372,7 @@ def state_sgr(state):
     fg, bg = state["fg"], state["bg"]
     if state["reverse"]:
         fg, bg = bg, fg
-    background = [] if bg == BG[1:] else ["48"] + bg
+    background = [] if bg == state["host"].bg else ["48"] + bg
     return "\x1b[" + ";".join(["0", *state["attrs"], "38", *fg, *background]) + "m"
 
 
@@ -347,7 +384,7 @@ def recolor_sgr(match, state):
         v = p[i]
         ground = {"38": "fg", "48": "bg"}.get(v)
         if ground and i + 2 < len(p) and p[i + 1] == "5" and int(p[i + 2]) < 16:
-            state[ground] = rgb(int(p[i + 2]), v)[1:]
+            state[ground] = rgb(int(p[i + 2]), v, state["host"])[1:]
             i += 3
             continue
         if ground and i + 1 < len(p) and p[i + 1] in ("2", "5"):
@@ -356,13 +393,14 @@ def recolor_sgr(match, state):
             i += n
             continue
         if v.isdigit() and (30 <= int(v) <= 37 or 40 <= int(v) <= 47):
-            state["fg" if int(v) < 40 else "bg"] = rgb(int(v) % 10, "")[1:]
+            state["fg" if int(v) < 40 else "bg"] = rgb(int(v) % 10, "", state["host"])[1:]
         elif v.isdigit() and (90 <= int(v) <= 97 or 100 <= int(v) <= 107):
-            state["fg" if int(v) < 100 else "bg"] = rgb(int(v) % 10 + 8, "")[1:]
+            state["fg" if int(v) < 100 else "bg"] = rgb(int(v) % 10 + 8, "",
+                                                        state["host"])[1:]
         elif v == "39":
-            state["fg"] = FG[1:]
+            state["fg"] = state["host"].fg
         elif v == "49":
-            state["bg"] = BG[1:]
+            state["bg"] = state["host"].bg
         elif v == "7":
             state["reverse"] = True
         elif v == "27":
@@ -370,17 +408,17 @@ def recolor_sgr(match, state):
         elif v in undone:
             state["attrs"] = [a for a in state["attrs"] if a not in undone[v]]
         elif v in ("", "0"):
-            state.update(fg=FG[1:], bg=BG[1:], reverse=False, attrs=[])
+            state.update(fg=state["host"].fg, bg=state["host"].bg, reverse=False, attrs=[])
         elif v not in state["attrs"]:
             state["attrs"].append(v)
         i += 1
     return state_sgr(state)
 
 
-def recolor(ansi):
+def recolor(ansi, host=NIGHT):
     """The capture with the theme's colors. tmux only writes a color when it changes, so a line
     can start in the color of the line before: each line starts with the colors in use"""
-    state = {"fg": FG[1:], "bg": BG[1:], "reverse": False, "attrs": []}
+    state = {"fg": host.fg, "bg": host.bg, "reverse": False, "attrs": [], "host": host}
     lines = []
     for line in ansi.rstrip("\n").split("\n"):
         start = state_sgr(state)
@@ -439,6 +477,7 @@ FONT_SIZE = 14
 # 125 columns
 FREEZE_CELL = 25 / 3
 PAD = 10
+LINE_HEIGHT = 1.2
 
 
 def font_file(env, candidates, missing):
@@ -470,7 +509,9 @@ def char_width(path):
 
 def on_text_grid(svg, advance):
     """freeze's backgrounds, and the canvas, moved from its cell to the font's: each lines up
-    with its text in every column"""
+    with its text in every column. freeze draws each background half a cell too wide, into
+    the next one, the one on its left drawn last: each is cut back to its cells, or a row whose
+    every cell changes color (Powerline arrows, shades) shifts at each change (MAX-309)"""
     scale = advance / FREEZE_CELL
 
     def fix(match):
@@ -478,9 +519,10 @@ def on_text_grid(svg, advance):
         x = float(re.search(r' x="([0-9.]+)px"', tag).group(1))
         if x == 0:  # the canvas
             return tag
-        width = float(re.search(r' width="([0-9.]+)px"', tag).group(1))
+        cells = float(re.search(r' width="([0-9.]+)px"', tag).group(1)) / FREEZE_CELL
+        width = max(cells - 0.5, 0) * advance if cells >= 1 else cells * advance
         tag = re.sub(r' x="[0-9.]+px"', f' x="{PAD + (x - PAD) * scale:.3f}px"', tag)
-        return re.sub(r' width="[0-9.]+px"', f' width="{width * scale:.3f}px"', tag)
+        return re.sub(r' width="[0-9.]+px"', f' width="{width:.3f}px"', tag)
 
     svg = re.sub(r"<rect[^>]*>", fix, svg)
     old = float(re.search(r'<svg width="([0-9.]+)"', svg).group(1))
@@ -489,17 +531,30 @@ def on_text_grid(svg, advance):
     return svg.replace(f'<rect width="{old:.2f}"', f'<rect width="{new}"', 1)
 
 
-def freeze_svg(ans, png, run, font):
+def freeze_svg(ans, png, run, font, grid=None, host=NIGHT):
     """freeze's SVG in `font`, its backgrounds on the font's grid (see FREEZE_CELL), drawn by
-    ffmpeg's librsvg, which finds the font through a fontconfig file of the run's"""
+    ffmpeg's librsvg, which finds the font through a fontconfig file of the run's. With `grid`,
+    `(cols, rows)`, the canvas is exactly that many cells and the padding: freeze sizes it to
+    the longest line, so frames of a GIF would be scaled differently"""
     svg = png[:-4] + ".svg"
     subprocess.run(["freeze", ans, "--language", "ansi", "--theme", "tokyonight-night", "-o",
                     svg, "--window=false", "--padding", str(PAD), "--margin", "0",
-                    "--font.size", str(FONT_SIZE), "--line-height", "1.2"],
+                    "--font.size", str(FONT_SIZE), "--line-height", str(LINE_HEIGHT)],
                    stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=60)
     text = open(svg).read().replace('font-family="JetBrains Mono"',
                                     f'font-family="{font_family(font)}"')
-    open(svg, "w").write(on_text_grid(text, char_width(font) * FONT_SIZE))
+    text = on_text_grid(text, char_width(font) * FONT_SIZE)
+    # the canvas in the host's background, which the cells in it leave to the canvas
+    text = re.sub(r'(<rect width="[0-9.]+" height="[0-9.]+" fill=")#[0-9a-fA-F]{6}"',
+                  rf'\g<1>#{host.bg_hex}"', text, count=1)
+    if grid:
+        old = re.search(r'<svg width="([0-9.]+)" height="([0-9.]+)"', text).groups()
+        size = (f"{2 * PAD + grid[0] * char_width(font) * FONT_SIZE:.2f}",
+                f"{2 * PAD + grid[1] * FONT_SIZE * LINE_HEIGHT:.2f}")
+        for tag in ("<svg", "<rect"):
+            text = text.replace(f'{tag} width="{old[0]}" height="{old[1]}"',
+                                f'{tag} width="{size[0]}" height="{size[1]}"', 1)
+    open(svg, "w").write(text)
     conf = f"{run}/fonts.conf"
     open(conf, "w").write(
         '<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "fonts.dtd">\n<fontconfig>\n'
@@ -511,12 +566,25 @@ def freeze_svg(ans, png, run, font):
                    check=True, timeout=120)
 
 
-def render(name, ansi, run, rows=None, braille=False):
-    ansi = as_user_home(ansi, run)
+def as_bench(ansi):
+    """This machine's name, in the sessions maxicom records and the past ones the script
+    writes, as SHOWN_HOST: the same width, so the popup's columns stay"""
+    real = HOST
+    shown = SHOWN_HOST[:len(real)].ljust(len(real))
+    # a word of its own, or right after a color's escape sequence
+    word = rf"(?:(?<=\x1b\[[0-9;]m)|(?<=[0-9;]{{2}}m)|(?<![\w.-])){re.escape(real)}(?![\w.-])"
+    return re.sub(word, shown, ansi) if real else ansi
+
+
+def render(name, ansi, run, rows=None, braille=False, out=None, grid=None, host=NIGHT):
+    ansi = as_bench(as_user_home(ansi, run))
     if rows:
         ansi = "\n".join(ansi.rstrip("\n").split("\n")[rows[0]:rows[1]])
+    if grid:
+        # the pane's rows, one fewer than the session's: tmux's own status line takes one
+        grid = (grid[0], len(ansi.removesuffix("\n").split("\n")))
     open(f"{run}/{name}.ans", "w").write(ansi)
-    open(f"{run}/{name}.tn.ans", "w").write(recolor(ansi))
+    open(f"{run}/{name}.tn.ans", "w").write(recolor(ansi, host))
     png = f"{run}/{name}.png"
     if braille:
         # freeze's font has no braille and freeze doesn't fall back: another font's
@@ -527,17 +595,23 @@ def render(name, ansi, run, rows=None, braille=False):
     else:
         try:
             font = font_file("SHOTS_MONO_FONT", MONO_FONTS, "no JetBrains Mono")
-            freeze_svg(f"{run}/{name}.tn.ans", png, run, font)
+            freeze_svg(f"{run}/{name}.tn.ans", png, run, font, grid, host)
         except RuntimeError:
             print(f"{name}: JetBrains Mono not found (fonts-jetbrains-mono, or set "
                   "SHOTS_MONO_FONT): freeze's PNG, its backgrounds off their text on the right")
             subprocess.run(["freeze", f"{run}/{name}.tn.ans", "--language", "ansi", "--theme",
                             "tokyonight-night", "-o", png, "--window=false", "--padding",
                             str(PAD), "--margin", "0", "--font.size", str(FONT_SIZE),
-                            "--line-height", "1.2"], stdin=subprocess.DEVNULL,
+                            "--line-height", str(LINE_HEIGHT)], stdin=subprocess.DEVNULL,
                            capture_output=True, check=True, timeout=60)
-    os.makedirs(IMAGES, exist_ok=True)
-    trim_and_scale(png, f"{IMAGES}/{name}.png")
+    out = out or f"{IMAGES}/{name}.png"
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    if grid:
+        # the canvas is the grid already: the same margins all around, nothing to crop
+        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", png, "-vf",
+                        "scale=1400:-1", out], check=True)
+    else:
+        trim_and_scale(png, out)
 
 
 # ---- scenarios ----
@@ -551,14 +625,14 @@ def esp_link(devices):
 
 def scenario(name, devices, steps, *, config=None, links=None, triggers=None, plots=None,
              args=None, restore=False, rows=None, fixtures=None, size=(COLS, ROWS),
-             braille=False):
+             braille=False, theme=None, out=None, grid=False, host=NIGHT):
     run = f"{WORK}/{name}"
     if not os.path.isabs(run) or not run.startswith(f"{REPO}/target/"):
         sys.exit(f"refusing: {run} isn't under target/")  # it becomes HOME
     shutil.rmtree(run, ignore_errors=True)
     os.makedirs(f"{run}/rec")
     env = prepare(run, config or {}, links(devices) if callable(links) else links, triggers,
-                  plots)
+                  plots, theme)
     if fixtures:
         fixtures(f"{run}/.cache", devices)
     argv = [BIN, *(args(devices) if callable(args) else args or ["esp32"])]
@@ -577,14 +651,92 @@ def scenario(name, devices, steps, *, config=None, links=None, triggers=None, pl
         if not alive():
             raise RuntimeError("the maxicom session is gone")
         ansi = tmux("capture-pane", "-e", "-p", "-t", "=shots:").stdout
+        # maxicom quit (a config it refused): the pane shows why, then the exit code
+        if "EXIT=" in ansi:
+            said = re.sub(r"\x1b\[[0-9;]*m", "", ansi).strip()
+            raise RuntimeError(f"maxicom quit:\n{said}")
     finally:
         tmux("send-keys", "-t", "=shots:", "C-q", check=False)
         time.sleep(0.3)
         tmux("kill-server", check=False)
-    render(name, ansi, run, rows, braille)
+    render(name, ansi, run, rows, braille, out, size if grid else None, host)
     plain = re.sub(r"\x1b\[[0-9;]*m", "", ansi)
     open(f"{run}/{name}.txt", "w").write(plain)
     print(f"{name}: done")
+
+
+# the caption band under each frame of a GIF
+BAND_HEIGHT, BAND_SIZE = 60, 22
+# one GIF per page it's shown on: the band in the page's own background, so it looks
+# transparent, its text in colors for it (a transparent GIF can't: its 1-bit alpha leaves the
+# letters' smoothed edges blended toward one background). GitHub's light and dark, the
+# guide's tokyonight day and night (docs/theme/tokyonight.css). `suffix`, band, title, setting
+VARIANTS = [("-light", "ffffff", "1f2328", "0969da"), ("-dark", "0d1117", "e6edf3", "4493f8"),
+            ("-day", "e1e2e7", "3760bf", "387068"), ("-night", "1a1b26", "c0caf5", "73daca")]
+
+
+def animate(name, frames, hold=2.0, width=1400):
+    """docs/guide/images/<name><suffix>.gif for each of VARIANTS, from `frames`, each
+    `(make, title, setting)`: `make` makes one PNG at the path it is given (a `scenario` with
+    its `out`), shown `hold` seconds with a band under it, `title` on its left in a sans font,
+    `setting` on its right in the mono one. The frames are made once for all the variants.
+    One palette for all frames, no dithering: a flat UI keeps its edges. The frames are padded
+    at the bottom to the tallest, in the first frame's corner color, before they're put
+    together: a size changing in the stream rebuilds ffmpeg's filters, and the palette drops
+    the frames before it"""
+    folder = f"{WORK}/{name}"
+    if not folder.startswith(f"{REPO}/target/"):
+        sys.exit(f"refusing: {folder} isn't under target/")
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(folder)
+    sans = os.environ.get("SHOTS_SANS_FONT") or subprocess.run(
+        ["fc-match", "-f", "%{file}", "sans:bold"], capture_output=True, text=True,
+        check=True).stdout
+    mono = font_file("SHOTS_MONO_FONT", MONO_FONTS, "no JetBrains Mono")
+    pngs = []
+    for i, (make, _, _) in enumerate(frames):
+        png = f"{folder}/{i:02d}.png"
+        make(png)
+        pngs.append(png)
+    heights = []
+    for png in pngs:
+        probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                                "-show_entries", "stream=height", "-of", "csv=p=0", png],
+                               capture_output=True, text=True, check=True)
+        heights.append(int(probe.stdout.strip()))
+    corner = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-i", pngs[0], "-vf",
+                             "crop=1:1:0:0", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                            capture_output=True, check=True).stdout.hex()
+    tall = max(heights) * width // 1400
+    for suffix, band_bg, band_title, band_setting in VARIANTS:
+        padded = []
+        for png, (_, title, setting) in zip(pngs, frames):
+            stem = png[:-4]
+            open(f"{stem}.title.txt", "w").write(title)
+            open(f"{stem}.setting.txt", "w").write(setting)
+            text = f"fontsize={BAND_SIZE}:y={tall}+({BAND_HEIGHT}-th)/2:y_align=font"
+            band = (f"scale={width}:-1,pad={width}:{tall}:0:0:0x{corner},"
+                    f"pad={width}:{tall + BAND_HEIGHT}:0:0:0x{band_bg},"
+                    f"drawtext=fontfile={sans}:textfile={stem}.title.txt:"
+                    f"fontcolor=0x{band_title}:x=28:{text},"
+                    f"drawtext=fontfile={mono}:textfile={stem}.setting.txt:"
+                    f"fontcolor=0x{band_setting}:x=w-tw-28:{text}")
+            padded.append(f"{stem}{suffix}.png")
+            subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", png, "-vf",
+                            band, padded[-1]], check=True)
+        listing = f"{folder}/frames{suffix}.txt"
+        # the last frame's delay comes from the next one's time: the file once more, which
+        # stays as a last frame of 40 ms, the same picture
+        with open(listing, "w") as f:
+            for png in padded + padded[-1:]:
+                f.write(f"file '{png}'\nduration {hold}\n")
+        gif = f"{IMAGES}/{name}{suffix}.gif"
+        shape = ("split[a][b];[a]palettegen=stats_mode=full:reserve_transparent=0[p];"
+                 "[b][p]paletteuse=dither=none")
+        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "concat",
+                        "-safe", "0", "-i", listing, "-vf", shape, "-loop", "0", gif],
+                       check=True)
+        print(f"{name}{suffix}: {len(pngs)} frames, {os.path.getsize(gif) // 1024} KiB")
 
 
 def wait(seconds):
@@ -680,11 +832,208 @@ match = "Haven't to connect to a suitable AP"
 run = "send 'wifi reconnect\\r'"
 """
 
+def look(name, title, setting, **options):
+    """One frame of the looks GIF (MAX-309): the board's shell, the same in every frame, under
+    `options` (config, theme, size...), with its caption: `title`, and the `setting` it shows"""
+    make = lambda png: scenario(name, [Pty(SHELL, 0.05)], [fed(0.6)], links=esp_link, out=png,
+                                grid=True, **options)
+    return (make, title, setting)
+
+
+def theme(bg, fg, main, secondary, ternary, muted, warn, border, bar, selection, host=NIGHT):
+    """A whole look: its theme.toml in RGB (the screenshots turn the 16 basic colors into the
+    tokyonight palette, so a named color wouldn't show as written), and the terminal it's shown
+    in, `host`'s colors on its background: tmux trims a row's trailing blanks, which the
+    canvas fills"""
+    text = f"""[palette]
+main = "{main}"
+secondary = "{secondary}"
+ternary = "{ternary}"
+text = "{fg}"
+text_muted = "{muted}"
+text_warn = "{warn}"
+text_good = "{ternary}"
+unselected = "{fg}"
+
+[ui]
+border_panel = "{border}"
+border_panel_focused = "{main}"
+border_app_unfocused = "{border}"
+scrollbar_thumb = "{muted}"
+scrollbar_track = "{bar}"
+
+[ui.background]
+fg = "{fg}"
+bg = "{bg}"
+
+[ui.status_bar]
+fg = "{fg}"
+bg = "{bar}"
+
+[ui.selection]
+fg = "{bg}"
+bg = "{selection}"
+
+[terminal]
+term_outside = "{border}"
+
+[terminal.term_inside]
+fg = "{fg}"
+bg = "{bg}"
+
+[line_mode.history]
+bg = "{bg}"
+
+[line_mode.prompt]
+bg = "{bg}"
+
+[popup]
+border = "{main}"
+
+[popup.background]
+fg = "{fg}"
+bg = "{bg}"
+"""
+    return {"theme": text, "host": Host(host.palette, fg[1:], bg[1:])}
+
+
+WARM = theme("#282828", "#ebdbb2", "#fabd2f", "#fe8019", "#b8bb26", "#a89984", "#fb4934",
+             "#504945", "#3c3836", "#d3869b")
+COLD = theme("#2e3440", "#d8dee9", "#88c0d0", "#81a1c1", "#a3be8c", "#7b88a1", "#bf616a",
+             "#4c566a", "#3b4252", "#b48ead")
+PASTEL = theme("#1e1e2e", "#cdd6f4", "#cba6f7", "#f5c2e7", "#a6e3a1", "#9399b2", "#f38ba8",
+               "#45475a", "#313244", "#f9e2af")
+PHOSPHOR = theme("#0a140a", "#33ff66", "#33ff66", "#99ff99", "#66cc66", "#1f8f3f", "#ccff33",
+                 "#145c26", "#0f2a15", "#33ff66")
+# in a light terminal too: the device's colors are the terminal's
+LIGHT = theme("#fdf6e3", "#586e75", "#268bd2", "#b58900", "#859900", "#93a1a1", "#dc322f",
+              "#93a1a1", "#eee8d5", "#d33682", host=DAY)
+
+BAR = "ui.status_bar"
+TOML_LONG = "'" * 3  # a TOML string over several lines opens and closes with it
+# badges side by side, each a block of color
+BADGES_LEFT = (TOML_LONG + "[ {mode} ](bg=main fg=black bold)\\\n"
+               "    [ {port} ](bg=secondary fg=black)\\\n"
+               "    [ {baud} {framing} ](bg=ternary fg=black)" + TOML_LONG)
+BADGES_RIGHT = (TOML_LONG + "[ RX {rx_bytes:4h} ](bg=#414868 fg=white)\\\n"
+                "    [ TX {tx_bytes:4h} ](bg=#565f89 fg=white)\\\n"
+                "    [ {time} ](bg=main fg=black bold)" + TOML_LONG)
+
+def seg(text, style):
+    """One part of a status bar template"""
+    return f"[{text}]({style})"
+
+
+def bar(left, right, center=(), borders=False):
+    """A status bar of `left`, `center` and `right` parts on a band, for config: TOML basic
+    strings, where escapes like U+E0B0 write the Powerline glyphs (JetBrains Mono has the
+    arrows, not the rounded or slanted Nerd Font caps)"""
+    quoted = lambda parts: '"' + "".join(parts) + '"'
+    return {(BAR, "left"): quoted(left), (BAR, "center"): quoted(center),
+            (BAR, "right"): quoted(right), (BAR, "layout"): '"band"',
+            ("ui", "show_borders"): "true" if borders else "false"}
+
+
+ARROW, ARROW_LEFT, THIN, THIN_LEFT = r"\uE0B0", r"\uE0B2", r"\uE0B1", r"\uE0B3"
+TAIL = "#414868"  # the counts' block, between the accents and the bar
+# text on the colored blocks in RGB: `black` and `white` are the terminal's, a light one
+# turns them around
+INK, PAPER = "#15161e", "#e6e6e6"
+# Powerline: each block's arrow takes the next one's background
+POWERLINE = bar(
+    [seg(" {mode} ", f"bg=main fg={INK} bold"), seg(ARROW, "fg=main bg=secondary"),
+     seg(" {port} ", f"bg=secondary fg={INK}"), seg(ARROW, f"fg=secondary bg={TAIL}"),
+     seg(" {baud} {framing} ", f"bg={TAIL} fg={PAPER}"), seg(ARROW, f"fg={TAIL} bg=bar")],
+    [seg(ARROW_LEFT, f"fg={TAIL} bg=bar"),
+     seg(" RX {rx_bytes:4h}  TX {tx_bytes:4h} ", f"bg={TAIL} fg={PAPER}"),
+     seg(ARROW_LEFT, f"fg=main bg={TAIL}"), seg(" {time} ", f"bg=main fg={INK} bold")])
+# thin arrows between plain parts, one background
+THIN_ARROWS = bar(
+    [seg(" {mode} ", "fg=main bold"), seg(THIN, "muted"), seg(" {port} ", "secondary"),
+     seg(THIN, "muted"), seg(" {baud} {framing} ", "text")],
+    [seg(" RX {rx_bytes:4h} ", "text"), seg(THIN_LEFT, "muted"),
+     seg(" TX {tx_bytes:4h} ", "text"), seg(THIN_LEFT, "muted"), seg(" {time} ", "fg=main bold")])
+# blocks fading into the bar, as tmux themes do
+SHADES = bar(
+    [seg(" {mode} ", f"bg=main fg={INK} bold"), seg("▓▒░", "fg=main bg=bar"),
+     seg(" {port} ", "secondary"), seg(" {baud} {framing}", "muted")],
+    [seg("RX {rx_bytes:4h}  TX {tx_bytes:4h} ", "muted"), seg("░▒▓", "fg=secondary bg=bar"),
+     seg(" {time} ", f"bg=secondary fg={INK} bold")])
+# tabs as in a tmux window list: the mode the current one, the rest dim, apart
+TAB = "#3a3c50"
+TABS = bar(
+    [seg(" {mode} ", f"bg=main fg={INK} bold"), seg(" ", ""),
+     seg(" {port} ", f"bg={TAB} fg=secondary"), seg(" ", ""),
+     seg(" {baud} {framing} ", f"bg={TAB} fg=muted")],
+    [seg(" RX {rx_bytes:4h}  TX {tx_bytes:4h} ", f"bg={TAB} fg=muted"), seg(" ", ""),
+     seg(" {time} ", f"bg=ternary fg={INK} bold")])
+
+# the link in the middle, where the scroll is on the right
+CENTERED = bar(
+    [seg(" {mode} ", f"bg=main fg={INK} bold")],
+    [seg("{scroll_pos_up}", "muted"), seg(" {time} ", "fg=main bold")],
+    [seg("{port}", "fg=secondary bold"), seg("  {baud} {framing}", "muted")], borders=True)
+# what's armed and what goes through: the triggers' names, the counts with arrows
+WATCHING = bar(
+    [seg(" {mode} ", "fg=main bold"), seg(" {port} ", "secondary")],
+    [seg("↓ {rx_bytes:4h}", "text"), seg("  ↑ {tx_bytes:4h}", "muted"),
+     seg("  {scroll_pos_up}", "muted"), seg("  {time} ", "fg=main")],
+    [seg("◎ {trigger_names}", "armed?(fg=ternary bold):hide")], borders=True)
+# armed, never firing on the shell's lines: the bar shows their names
+QUIET_TRIGGERS = """[u-boot]
+match = "Hit any key to stop autoboot"
+run = "send ' '"
+armed = true
+
+[panic]
+match = "Kernel panic"
+run = "notify warn panic"
+armed = true
+"""
+
+LOOKS = [
+    look("looks-default", "Default", "out of the box"),
+    look("looks-powerline", "Powerline arrows", "[ui.status_bar] left, right with \uE0B0 \uE0B2",
+         **WARM, config=POWERLINE),
+    look("looks-cold", "Cold theme", 'theme.toml, [ui.status_bar] layout = "box"',
+         **COLD, config={(BAR, "layout"): '"box"'}),
+    look("looks-shades", "Shades", "[ui.status_bar] left, right with ▓▒░ ░▒▓",
+         config=SHADES),
+    look("looks-pastel", "Pastel theme", 'theme.toml, [ui.status_bar] layout = "band"',
+         **PASTEL, config={(BAR, "layout"): '"band"'}),
+    look("looks-thin", "Thin arrows", "[ui.status_bar] left, right with \uE0B1 \uE0B3",
+         **COLD, config=THIN_ARROWS),
+    look("looks-warm", "Warm theme", 'theme.toml, no borders, layout = "band"',
+         **WARM, config={(BAR, "layout"): '"band"', ("ui", "show_borders"): "false"}),
+    look("looks-tabs", "Tabs", "[ui.status_bar] left, right: blocks apart, as tmux's",
+         **PASTEL, config=TABS),
+    look("looks-light", "Light theme", 'theme.toml, [ui.status_bar] layout = "band"',
+         **LIGHT, config={(BAR, "layout"): '"band"'}),
+    look("looks-watching", "Triggers and counts", "{trigger_names}, {rx_bytes:4h}, {scroll_pos_up}",
+         **WARM, config=WATCHING, triggers=QUIET_TRIGGERS),
+    look("looks-phosphor", "Phosphor theme", "theme.toml, no borders",
+         **PHOSPHOR, config={("ui", "show_borders"): "false"}),
+    look("looks-centered", "Centered", '[ui.status_bar] center = "{port} {baud} {framing}"',
+         **PASTEL, config=CENTERED),
+    look("looks-bare-band", "No borders, the bar as a band",
+         '[ui] show_borders = false, [ui.status_bar] layout = "band"',
+         **COLD, config={(BAR, "layout"): '"band"', ("ui", "show_borders"): "false"}),
+    look("looks-powerline-light", "Powerline, light", "theme.toml, the same template",
+         **LIGHT, config=POWERLINE),
+    look("looks-badges", "Badges", "[ui.status_bar] left, right: your own template",
+         **PHOSPHOR, config={(BAR, "left"): BADGES_LEFT, (BAR, "center"): "''",
+                             (BAR, "right"): BADGES_RIGHT, (BAR, "layout"): '"line"'}),
+    look("looks-minimal", "Minimal status bar", '[ui.status_bar] left = "{mode} {port}"',
+         **LIGHT, config={(BAR, "left"): '"[{mode}](main bold) {port}"', (BAR, "center"): "''",
+                          (BAR, "right"): '"[{time}](muted)"'}),
+    look("looks-bare", "No borders", "[ui] show_borders = false, show_scrollbar = false",
+         config={("ui", "show_borders"): "false", ("ui", "show_scrollbar"): "false"}),
+]
+
 SCENARIOS = {
+    "looks": lambda: animate("looks", LOOKS),
     "line-mode": lambda: scenario(
         "line-mode", [esp()], [fed(), typed("AT+GMR")], config=LINE, links=esp_link),
-    "overview": lambda: scenario(
-        "overview", [Pty(SHELL, 0.05)], [fed(0.6)], links=esp_link),
     "terminal-mode": lambda: scenario(
         "terminal-mode", [Pty(top_screen(), 0.05)], [fed(0.6)], links=esp_link),
     "raw-side-panel": lambda: scenario(

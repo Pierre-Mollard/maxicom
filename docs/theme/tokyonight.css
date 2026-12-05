@@ -185,3 +185,12 @@ html:not(.js) {
 
 .light .hljs-emphasis, .navy .hljs-emphasis { font-style: italic; }
 .light .hljs-strong, .navy .hljs-strong { font-weight: bold; }
+
+/* ---- an image per theme ----
+ * <img class="on-light"> shows on the light themes (Light, Rust, and without
+ * JavaScript), <img class="on-dark"> on the dark ones (Navy, Coal, Ayu): the
+ * looks animation, its caption band painted in the page's own color. With
+ * loading="lazy", the hidden one isn't downloaded. */
+.on-dark { display: none; }
+.navy .on-dark, .coal .on-dark, .ayu .on-dark { display: inline; }
+.navy .on-light, .coal .on-light, .ayu .on-light { display: none; }

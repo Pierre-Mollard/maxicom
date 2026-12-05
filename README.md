@@ -42,7 +42,13 @@
 </p>
 
 <p align="center">
-  <img src="docs/guide/images/overview.png" alt="maxicom in terminal mode on a board's shell, the status bar in the bottom border" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/guide/images/looks-dark.gif">
+    <source media="(prefers-color-scheme: light)" srcset="docs/guide/images/looks-light.gif">
+    <img src="docs/guide/images/looks-dark.gif" alt="maxicom on a board's shell in one look after another: warm, cold, pastel, phosphor and light themes, status bars with Powerline arrows, shades and tabs, with and without borders, each named under it with its setting" width="100%">
+  </picture>
+  <br>
+  <sub><b>Make it yours.</b> Each look above is a few lines of <a href="docs/guide/theme.md"><code>theme.toml</code></a> and <a href="docs/guide/settings.md"><code>config.toml</code></a>: the colors, the borders, and a <a href="docs/guide/status-bar.md">status bar</a> you write yourself, Powerline arrows included. <code>Ctrl-a r</code> reloads them, no restart.</sub>
 </p>
 
 ## A tour

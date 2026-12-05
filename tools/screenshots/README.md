@@ -1,6 +1,8 @@
 # Guide screenshots
 
-`shots.py` makes the screenshots of the user guide (`docs/guide/images/*.png`).
+`shots.py` makes the screenshots of the user guide (`docs/guide/images/*.png`),
+and the animation at the top of the README and of the guide's introduction
+(`looks-*.gif`).
 It drives the real maxicom in a hidden tmux window, against fake devices, then
 renders the screen as a PNG.
 
@@ -17,8 +19,9 @@ Linux or macOS (the fake serial ports are ptys), with:
 | Python 3.8+ | The script; standard library only | Your system's package |
 | tmux | Running maxicom in a hidden window, and capturing it | `apt install tmux` |
 | [freeze](https://github.com/charmbracelet/freeze) | Rendering the captured text as an image | See below |
-| ffmpeg (with ffprobe) | Drawing freeze's SVG (librsvg), cropping and scaling the images | `apt install ffmpeg` |
+| ffmpeg (with ffprobe) | Drawing freeze's SVG (librsvg), cropping and scaling the images, the animation's captions (`drawtext`, libfreetype) and the GIFs | `apt install ffmpeg` |
 | JetBrains Mono | The font the images are drawn in | `apt install fonts-jetbrains-mono` |
+| A sans-serif font | The animation's caption titles, found with `fc-match sans:bold` (`SHOTS_SANS_FONT` names another file) | Any, DejaVu Sans on most systems |
 
 freeze comes from Charm's apt repository (Debian, Ubuntu):
 
@@ -38,6 +41,7 @@ From the repository's root:
 ```bash
 python3 -I tools/screenshots/shots.py                    # every screenshot
 python3 -I tools/screenshots/shots.py line-mode restore  # only these
+python3 -I tools/screenshots/shots.py looks              # the README's animation
 ```
 
 It builds maxicom (`cargo build`), then writes each image to
@@ -88,7 +92,6 @@ image.
 
 | Name | Shows | Used in |
 | --- | --- | --- |
-| `overview` | Terminal mode on a board's shell | Introduction |
 | `help` | The help popup | Introduction |
 | `settings-popup` | The settings popup | Popups |
 | `directory` | The directory after a test, a long `by-id` address cut and in full under the table | The directory |
@@ -106,6 +109,7 @@ image.
 | `session-browser` | The session browser with past sessions | Capture |
 | `status-bar` | The status bar alone, with a recording and a trigger armed | Status bar |
 | `plots` | A heater's PID loop plotted next to its log, at 130 columns | Plots |
+| `looks` | The animation: the board's shell in 17 looks, see [The looks animation](#the-looks-animation) | README, Introduction |
 
 ## Adding a scenario
 
@@ -124,16 +128,71 @@ Add an entry to `SCENARIOS` at the end of `shots.py`:
   types text, and `wait(seconds)` waits.
 - The options: `config` sets keys of `config.toml` as
   `{(section, key): "toml value"}`, with `None` for the top level. There are
-  also `links`, `triggers`, `plots` (the text of `plots.toml`), `args` (in place of
-  `esp32`), `fixtures` (past sessions), `size`, `rows` (a slice of the screen's rows,
-  like `(-1, None)` for the bottom row only), `restore=True` to let maxicom restore,
-  and `braille=True` for a screen with a plot (see below).
+  also `links`, `triggers`, `plots` (the text of `plots.toml`), `theme` (the text of
+  `theme.toml`), `args` (in place of `esp32`), `fixtures` (past sessions), `size`, `rows`
+  (a slice of the screen's rows, like `(-1, None)` for the bottom row only),
+  `restore=True` to let maxicom restore, and `braille=True` for a screen with a plot
+  (see below). The animation's frames use three more: `out` (where the PNG goes, in
+  place of `docs/guide/images/<name>.png`), `grid=True` (see below) and `host` (the
+  terminal's colors, see below).
+
+If maxicom quits, for a config file it refuses, the scenario fails and shows
+what maxicom said, instead of rendering the error.
 
 Then reference the image in the guide:
 
 ```markdown
 ![What it shows, in a sentence](images/my-shot.png)
 ```
+
+## The looks animation
+
+`looks` makes `docs/guide/images/looks-*.gif`: a board's shell (`SHELL`),
+the same in every frame, under 17 looks, each held 2 seconds,
+looping. There's one GIF per page it's shown on, see below:
+
+| GIF | Shown on | Picked by |
+| --- | --- | --- |
+| `looks-light.gif` / `looks-dark.gif` | The README, GitHub's light / dark theme | A `<picture>` tag and the system's `prefers-color-scheme` |
+| `looks-day.gif` / `looks-night.gif` | The guide's introduction, its Light and Rust / Navy, Coal and Ayu themes | The `on-light` / `on-dark` classes in `docs/theme/tokyonight.css`, and `loading="lazy"` so the hidden one isn't downloaded |
+
+- **The looks.** `LOOKS` lists them, each `look(name, title, setting,
+  **options)`: the scenario's options (a `config`, a `theme`...), and the
+  caption, a title and the setting it shows. `theme(...)` writes a whole
+  `theme.toml` from a few RGB colors, and gives the host terminal the
+  same background. `bar(left, right, center)` writes a status bar template
+  from `seg(text, style)` parts.
+- **The same size.** A frame is rendered with `grid=True`: freeze's canvas
+  is set to the terminal's cells and padding, not to its longest line, so
+  every frame has the same scale and margins. Its rows are counted in the
+  capture: tmux's own status line takes one row of the session.
+- **The captions.** A band under each frame, drawn by ffmpeg's `drawtext`
+  once the frames are made: the title in a sans font on the left, the
+  setting in JetBrains Mono on the right. It's outside the capture, so it
+  doesn't look like part of the terminal.
+- **A GIF per page.** The band is painted in the page's own color (GitHub's
+  white or `#0d1117`, the guide's tokyonight day or night) with text colors
+  for it: on its page it looks transparent. A transparent GIF can't do that:
+  its transparency is all or nothing, so the letters' smoothed edges would be
+  blended toward one background. `VARIANTS` holds the colors; the frames are
+  made once for all four.
+- **The GIFs.** ffmpeg makes one palette for all the frames, without
+  dithering, so the flat colors keep their edges. Each GIF ends with the
+  last frame again for 40 ms: a GIF frame's delay comes from the next one's
+  time, so the last needs a frame after it.
+- **The host colors.** The device's own colors (the prompt, `ls`) are the
+  terminal's, not maxicom's. A theme's frame is drawn in a terminal of the
+  theme's background, its cells left to the canvas so a row fills to its
+  end (tmux trims a row's trailing blanks). The light theme uses
+  tokyonight-day's 16 colors.
+- **Powerline glyphs.** JetBrains Mono has the Powerline arrows (U+E0B0 to
+  U+E0B3), the shades and the half blocks, not the Nerd Font rounded or
+  slanted caps. The templates write them as TOML escapes (`\uE0B0`), and the
+  text on colored blocks in RGB: `black` and `white` are the terminal's,
+  and a light one turns them around.
+
+To add a look, add a `look(...)` to `LOOKS`, run `shots.py looks`, and check
+`target/screenshots/looks/*-dark.png`, one per frame.
 
 ## Good to know
 
@@ -146,6 +205,11 @@ Then reference the image in the guide:
 - **Long paths.** Popups that show a path in full (the session browser's
   folder) would show `target/screenshots/...`. The script shows it as
   `/home/me/...` in the image, with the same width so the popup's border stays.
+- **The machine's name.** maxicom writes this machine's name in the sessions it
+  records, and the session browser shows it. The past sessions the script writes
+  carry it too: maxicom restores only a session of this machine, and groups
+  another machine's apart. The script shows the name as `bench` in the images,
+  at the same width.
 - **Backgrounds.** freeze lays the backgrounds (a selection, a highlighted row) on a
   cell of 8.33 px, but draws the text in JetBrains Mono, whose characters are 8.4 px wide
   at its size: a background drifts left of its text by a cell every 125 columns, visible
@@ -153,6 +217,9 @@ Then reference the image in the guide:
   the font's width, read from the font file, then draws the SVG with that font: it must
   be installed (`fonts-jetbrains-mono`, or `SHOTS_MONO_FONT=/path/to/JetBrainsMono-Regular.ttf`).
   Without it, the script says so and falls back to freeze's own PNG, drift included.
+  freeze also draws each background half a cell too wide, into the next one: the script
+  cuts each back to its cells. Without that, a row whose every cell changes color, like a
+  Powerline status bar, shifts at each change.
 - **Braille, for the plots.** freeze's font has no braille, which the plot's lines are
   drawn with, and freeze doesn't fall back to another font: they come out as boxes. A
   scenario with `braille=True` swaps the SVG's font for Cascadia Mono (it has braille),

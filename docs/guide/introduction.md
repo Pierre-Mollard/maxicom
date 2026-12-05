@@ -1,5 +1,9 @@
 # Introduction
 
+<p align="center">
+  <img src="images/maxicom-logo.svg" alt="maxicom" width="336">
+</p>
+
 maxicom is a serial terminal for the console, in the spirit of minicom. It
 opens a serial port, or a device reached over TCP, shows what the device
 sends, and sends it what you type. It runs on Linux, macOS and Windows.
@@ -18,7 +22,15 @@ Beyond the basics, it gives you:
 - an [API](api.md), off by default, for your scripts and for AI agents
   through [`maxicom mcp`](mcp.md), under permissions you set.
 
-![maxicom in terminal mode on a board's shell, the status bar in the bottom border](images/overview.png)
+<p align="center">
+  <img class="on-light" src="images/looks-day.gif" loading="lazy" width="100%" alt="maxicom on a board's shell in one look after another: warm, cold, pastel, phosphor and light themes, status bars with Powerline arrows, shades and tabs, with and without borders, each named under it with its setting">
+  <img class="on-dark" src="images/looks-night.gif" loading="lazy" width="100%" alt="maxicom on a board's shell in one look after another: warm, cold, pastel, phosphor and light themes, status bars with Powerline arrows, shades and tabs, with and without borders, each named under it with its setting">
+</p>
+
+Each look above is a few lines of [`theme.toml`](theme.md) and
+[`config.toml`](settings.md): the colors, the borders, and a
+[status bar](status-bar.md) you write yourself. `Ctrl-a r` reloads them
+without a restart.
 
 ## Two modes
 
