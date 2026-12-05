@@ -439,8 +439,9 @@ the session browser groups them (`2026-12-01`, `2026-W49`, `2026-12`):
 sessions device:ttyUSB0 since:2026-W48
 ```
 
-`directory` gives the saved links and the serial ports with their state,
-see [the directory](directory.md#for-a-script).
+`directory` gives the saved links, the serial ports, the virtual ports and
+the TCP bridges with their state, see
+[the directory](directory.md#for-a-script).
 
 #### The screen
 

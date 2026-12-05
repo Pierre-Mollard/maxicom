@@ -24,6 +24,20 @@ after `{port}` with the new `device` condition (see Changed). In a
 
 ### Added
 
+- The directory finds more on Linux, without opening or connecting to
+  anything:
+  - a USB port's udev names (`/dev/serial/by-id/...`, your own rules'
+    `/dev/myboard`) show on its row, and `s` saves the port under the one
+    that survives a replug;
+  - a Virtual ports tab lists the ptys that socat, QEMU (`-serial pty`) or
+    Renode made, by their link in `/tmp` (socat's `link=`) and the program
+    holding them; your own terminals are never listed;
+  - a TCP bridges tab lists the bridges to a serial port listening on this
+    machine (ser2net, socat `tcp-listen`, QEMU `-serial tcp`/`telnet`, an
+    RFC 2217 server), with what each serves. They show `listening` and the
+    test never connects to them: one serving a single client would end;
+  - the `directory` query gives the aliases, the virtual ports and the
+    bridges too.
 - maxicom starts with no device given, no serial port and no saved link: on
   the "No device" popup, where `j` opens the session browser. You can read
   and replay past sessions with no board plugged in. The directory opens the

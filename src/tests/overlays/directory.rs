@@ -141,7 +141,7 @@ fn tabs_and_saved_links() {
         (directory.tab, directory.selection()),
         (DirectoryTab::Ports, 1)
     );
-    directory.handle_action(DialogAction::CycleNext);
+    directory.handle_action(DialogAction::CyclePrev);
 
     let key = |c| DialogAction::HandleKey(KeyEvent::from(KeyCode::Char(c)));
     // MAX-186: the test runs from either tab

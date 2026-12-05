@@ -148,7 +148,9 @@ impl KeyBindingAction {
             KeyBindingAction::NextMark => Action::App(AppAction::Mark(MarkAction::Adjacent(true))),
             KeyBindingAction::Directory => {
                 let directory = app.directory(serial::port_names());
-                Action::App(AppAction::OpenOverlay(Overlay::Directory(directory)))
+                Action::App(AppAction::OpenOverlay(Overlay::Directory(Box::new(
+                    directory,
+                ))))
             }
             KeyBindingAction::Profiles => Action::App(AppAction::OpenOverlay(Overlay::Profiles(
                 ProfileBrowser::new(app.profile_rows(), app.profiles_dir().to_path_buf()),

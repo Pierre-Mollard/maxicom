@@ -312,3 +312,66 @@ fn open_sets_the_levels_asked() {
     };
     assert!(open(flow).is_ok(), "RTS set under RTS/CTS");
 }
+
+/// MAX-312: a port's aliases are the links that lead to it, a rule's own in `/dev` first,
+/// then `by-id` and `by-path`, by name in each; a link to another file, to no port, through
+/// `/proc` or left dangling isn't one, and a port with none has no entry.
+/// How: a fake `/dev` with two ports, udev's three folders of links, and the strays.
+#[cfg(unix)]
+#[test]
+fn aliases_lead_to_their_port() {
+    use std::os::unix::fs::symlink;
+    let dir = std::env::temp_dir().join(format!("maxicom_test_{}_aliases", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let dev = dir.join("dev");
+    let (by_id, by_path) = (dev.join("serial/by-id"), dev.join("serial/by-path"));
+    std::fs::create_dir_all(&by_id).unwrap();
+    std::fs::create_dir_all(&by_path).unwrap();
+    let usb0 = dev.join("ttyUSB0");
+    let acm0 = dev.join("ttyACM0");
+    std::fs::write(&usb0, "").unwrap();
+    std::fs::write(&acm0, "").unwrap();
+    std::fs::write(dev.join("null"), "").unwrap();
+    // udev's links are relative, as udev writes them
+    symlink("ttyUSB0", dev.join("myboard")).unwrap();
+    symlink(
+        "../../ttyUSB0",
+        by_id.join("usb-FTDI_FT232R_A50285BI-if00-port0"),
+    )
+    .unwrap();
+    symlink(
+        "../../ttyUSB0",
+        by_path.join("pci-0000:00:14.0-usb-0:2:1.0-port0"),
+    )
+    .unwrap();
+    symlink("../../ttyACM0", by_id.join("usb-Espressif_JTAG-if00")).unwrap();
+    // not aliases: another file, a dangling link, one through /proc
+    symlink("null", dev.join("zero")).unwrap();
+    symlink("ttyUSB9", dev.join("gone")).unwrap();
+    symlink("/proc/self/fd/0", dev.join("stdin")).unwrap();
+    let ports = [&usb0, &acm0]
+        .map(|port| port.display().to_string())
+        .to_vec();
+    let dirs = [dev.as_path(), by_id.as_path(), by_path.as_path()];
+
+    let aliases = aliases_in(&dirs, &ports);
+    let names = |port: &std::path::Path| aliases[&port.display().to_string()].clone();
+    assert_eq!(
+        names(&usb0),
+        [
+            dev.join("myboard"),
+            by_id.join("usb-FTDI_FT232R_A50285BI-if00-port0"),
+            by_path.join("pci-0000:00:14.0-usb-0:2:1.0-port0"),
+        ]
+        .map(|link| link.display().to_string())
+    );
+    assert_eq!(
+        names(&acm0),
+        [by_id.join("usb-Espressif_JTAG-if00").display().to_string()]
+    );
+    assert_eq!(aliases.len(), 2);
+
+    let plain = vec![dev.join("ttyS0").display().to_string()];
+    assert!(aliases_in(&dirs, &plain).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}

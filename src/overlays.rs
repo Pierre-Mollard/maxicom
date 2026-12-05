@@ -73,7 +73,7 @@ pub enum Overlay {
     Clients(ClientBrowser),
     /// A query's answer (MAX-165)
     Query(QueryView),
-    Directory(Directory),
+    Directory(Box<Directory>),
     LinkForm(Box<LinkForm>),
     DeleteLink(SavedLink),
     /// A group replay loading (MAX-272): its state is the replay's. Close stops it

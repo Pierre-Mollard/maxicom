@@ -1649,7 +1649,7 @@ fn save_links_from_the_directory() {
     };
 
     app.open_directory(vec!["/dev/ttyS9".into()]);
-    app.dispatch(Action::Overlay(DialogAction::CycleNext));
+    app.dispatch(Action::Overlay(DialogAction::CyclePrev));
     app.dispatch(s());
     let dialog = name_dialog(&app).expect("no name asked");
     let host_port = address.trim_start_matches("tcp://");
@@ -1699,7 +1699,7 @@ fn save_links_from_the_directory() {
 
     let mut app = app_on("/dev/ttyS9");
     app.start_in_directory(vec!["/dev/ttyS9".into()], None);
-    app.dispatch(Action::Overlay(DialogAction::CycleNext));
+    app.dispatch(Action::Overlay(DialogAction::CyclePrev));
     app.dispatch(s());
     assert!(matches!(app.overlay(), Some(Overlay::Directory(_))));
     assert!(toasts(&app).contains(&"No link in use: pick one first".to_string()));
@@ -1731,7 +1731,7 @@ fn new_and_edit_links() {
     };
 
     app.open_directory(Vec::new());
-    app.dispatch(Action::Overlay(DialogAction::CycleNext));
+    app.dispatch(Action::Overlay(DialogAction::CyclePrev));
     assert!(matches!(app.overlay(), Some(Overlay::Directory(_))));
     app.dispatch(press('n'));
     let new = form(&mut app).expect("no form");
@@ -1912,7 +1912,9 @@ fn directory_port_test() {
         "/nonexistent/b".into(),
     ];
     let current = app.link_config().address.clone();
-    app.open_overlay(Overlay::Directory(Directory::new(ports, &current)));
+    app.open_overlay(Overlay::Directory(Box::new(Directory::new(
+        ports, &current,
+    ))));
     app.test_links();
     let tests = |app: &App| match app.overlay() {
         Some(Overlay::Directory(directory)) => directory.tests.clone(),
@@ -1974,7 +1976,7 @@ fn directory_tests_saved_links() {
     );
     app.set_links(Ok(toml::from_str(&links).unwrap()));
     let directory = app.directory(vec!["/nonexistent/a".to_string()]);
-    app.open_overlay(Overlay::Directory(directory));
+    app.open_overlay(Overlay::Directory(Box::new(directory)));
     app.test_links();
     let start = Instant::now();
     while app.link_test.is_some() {

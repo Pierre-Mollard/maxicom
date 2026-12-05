@@ -300,9 +300,12 @@ fn plots_gives_the_series_last_values() {
 
 /// MAX-306 (step 3c): `directory` gives the saved links, each with its address, kind, line
 /// settings when it has some and state, then the ports with their state: the serial ones
-/// tested, a TCP link `unprobed`; a state's holder apart in `detail`. A `links.toml` that
-/// didn't load gives its error in place of the links.
-/// How: a saved port and a saved TCP link, two ports, a probe saying one busy; then an error.
+/// tested, a TCP link `unprobed`; a state's holder apart in `detail`. MAX-312: a port's
+/// aliases, the virtual ports by what opens them with their pty and program, and the TCP
+/// bridges listening, never probed. A
+/// `links.toml` that didn't load gives its error in place of the links.
+/// How: a saved port and a saved TCP link, two ports (one with a `by-id` alias), socat's
+/// pty, a socat bridge, a probe saying one busy; then an error.
 #[test]
 fn directory_gives_the_links_and_the_ports() {
     use crate::{
@@ -326,7 +329,20 @@ fn directory_gives_the_links_and_the_ports() {
     };
     let links = vec![saved("board", &port), saved("bridge", &tcp)];
     let ports = vec!["/dev/ttyUSB0".to_string(), "/dev/ttyUSB1".to_string()];
-    let directory = Directory::new(ports.clone(), &port).with_links(Ok(links), &port);
+    let mut directory = Directory::new(ports.clone(), &port).with_links(Ok(links), &port);
+    // MAX-312: a port's aliases, a virtual port by its link
+    let alias = "/dev/serial/by-id/usb-FTDI_FT232R_A50285BI-if00-port0".to_string();
+    directory.aliases.insert("/dev/ttyUSB0".into(), vec![alias]);
+    directory.virtuals.push(crate::link::local::VirtualPty {
+        path: "/dev/pts/8".into(),
+        link: Some("/tmp/maxicom-shell-test".into()),
+        holder: "socat (184849)".into(),
+    });
+    directory.bridges.push(crate::link::local::TcpBridge {
+        address: "tcp://localhost:4444".into(),
+        serves: Some("/dev/ttyUSB1".into()),
+        holder: "socat (4242)".into(),
+    });
     let probe = |port: &str| match port {
         "/dev/ttyUSB1" => ProbeState::Busy(Some("minicom (1234)".to_string())),
         _ => ProbeState::Free,
@@ -347,10 +363,21 @@ fn directory_gives_the_links_and_the_ports() {
             "  state: unprobed",
             "ports:",
             "  port: /dev/ttyUSB0",
+            "  aliases: /dev/serial/by-id/usb-FTDI_FT232R_A50285BI-if00-port0",
             "  state: free",
             "  port: /dev/ttyUSB1",
             "  state: busy",
             "  detail: minicom (1234)",
+            "virtual:",
+            "  address: /tmp/maxicom-shell-test",
+            "  pty: /dev/pts/8",
+            "  program: socat (184849)",
+            "  state: free",
+            "bridges:",
+            "  address: tcp://localhost:4444",
+            "  serves: /dev/ttyUSB1",
+            "  program: socat (4242)",
+            "  state: listening",
         ]
     );
 

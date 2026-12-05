@@ -24,13 +24,17 @@ use crate::{
 };
 
 /// The tabs, in their order
-const TABS: [(DirectoryTab, &str); 2] = [
+const TABS: [(DirectoryTab, &str); 4] = [
     (DirectoryTab::Saved, "Saved links"),
     (DirectoryTab::Ports, "Serial ports"),
+    (DirectoryTab::Virtual, "Virtual ports"),
+    (DirectoryTab::Bridges, "TCP bridges"),
 ];
 /// What an empty list shows
 const EMPTY: &str = "No serial port found: plug one in, then r";
 const NO_LINK: &str = "No saved link for this machine: n adds one";
+const NO_VIRTUAL: &str = "No virtual port: a socat or QEMU pty shows here, then r";
+const NO_BRIDGE: &str = "No TCP bridge: ser2net or socat tcp-listen shows here, then r";
 /// Under the tabs, over a list: what the test does, a port opened on Windows, which may reset a
 /// board, and a TCP link connected to (MAX-186), in words (MAX-274)
 #[cfg(windows)]
@@ -75,7 +79,7 @@ pub fn render_directory_popup(
             buttons.push((key('x'), PopupTarget::DirectoryDelete, "Delete"));
         }
         buttons.push((key('t'), PopupTarget::DirectoryTest, "Test"));
-        if tab == DirectoryTab::Ports {
+        if tab != DirectoryTab::Saved {
             buttons.push((key('r'), PopupTarget::DirectoryRefresh, "Refresh"));
         }
         buttons.push((
@@ -103,6 +107,8 @@ pub fn render_directory_popup(
         table.fit(max_width);
         let empty: Vec<Line> = match (&directory.links, tab) {
             (_, DirectoryTab::Ports) => vec![Line::styled(EMPTY, muted)],
+            (_, DirectoryTab::Virtual) => vec![Line::styled(NO_VIRTUAL, muted)],
+            (_, DirectoryTab::Bridges) => vec![Line::styled(NO_BRIDGE, muted)],
             (Err(err), DirectoryTab::Saved) => (err.lines())
                 .map(|line| Line::styled(line, Style::default().fg(theme.palette.text_warn)))
                 .collect(),
@@ -139,13 +145,14 @@ pub fn render_directory_popup(
     let sessions_width = sessions.width() as u16;
     let tabs_width =
         tab_widths.iter().sum::<u16>() + tab_widths.len() as u16 - 1 + 2 + sessions_width;
-    // the larger of both tabs, so switching keeps the size
-    let (saved, ports) = (size(DirectoryTab::Saved), size(DirectoryTab::Ports));
+    // the largest of the tabs, so switching keeps the size
+    let sizes = TABS.map(|(tab, _)| size(tab));
+    let widest = sizes.iter().map(|(width, _)| *width).max().unwrap_or(0);
     // never narrower than it was: a state gets shorter as a test ends
-    let width = (saved.0.max(ports.0).max(tabs_width)).max(directory.width.get());
+    let width = (widest.max(tabs_width)).max(directory.width.get());
     directory.width.set(width);
     // the borders and the padding, none on top: the tabs touch the top border
-    let height = saved.1.max(ports.1) + 3;
+    let height = sizes.iter().map(|(_, height)| *height).max().unwrap_or(0) + 3;
     let area = popup_area(frame.area(), width + 4, height);
     let (table, empty) = list(directory.tab);
 
@@ -297,42 +304,44 @@ const LONG_WIDTH: usize = 30;
 /// A tab's row: a cell per column but the state, a saved link's color, whether it's the link in
 /// use, its state
 struct Row {
-    cells: [String; 3],
+    cells: [String; 4],
     color: Option<Color>,
     in_use: bool,
     state: Option<Note>,
 }
 
 /// A tab's rows in columns under their headers (MAX-188): a saved link's name, address and
-/// line, a port's name, device and `vid:pid`, then the state of both. Each column as wide as
-/// its widest cell or header, none for a column empty on every row but the first and the
-/// state's; the first two `LONG_WIDTH` at most, the state's between `STATE_WIDTH` and
-/// `STATE_MAX` (MAX-279)
+/// line, a port's name, alias (MAX-312), device and `vid:pid`, then the state of both. Each
+/// column as wide as its widest cell or header, none for a column empty on every row but the
+/// first and the state's; the first three `LONG_WIDTH` at most, the state's between
+/// `STATE_WIDTH` and `STATE_MAX` (MAX-279)
 struct Table {
-    headers: [&'static str; 4],
+    headers: [&'static str; 5],
     rows: Vec<Row>,
-    widths: [usize; 4],
+    widths: [usize; 5],
 }
 
 impl Table {
     fn new(app: &App, directory: &Directory, tab: DirectoryTab, theme: &ThemeConfig) -> Self {
         let headers = match tab {
-            DirectoryTab::Saved => ["Name", "Address", "Line", "State"],
-            DirectoryTab::Ports => ["Port", "Device", "ID", "State"],
+            DirectoryTab::Saved => ["Name", "Address", "Line", "", "State"],
+            DirectoryTab::Ports => ["Port", "Alias", "Device", "ID", "State"],
+            DirectoryTab::Virtual => ["Name", "Port", "Program", "", "State"],
+            DirectoryTab::Bridges => ["Address", "Serves", "Program", "", "State"],
         };
         let rows = rows(app, directory, tab, theme);
-        let mut widths = [0; 4];
+        let mut widths = [0; 5];
         for (i, width) in widths.iter_mut().enumerate() {
             let cell = |row: &Row| match i {
-                3 => row.state.as_ref().map_or(0, |(text, _)| text.width()),
+                4 => row.state.as_ref().map_or(0, |(text, _)| text.width()),
                 _ => row.cells[i].width(),
             };
             let widest = rows.iter().map(cell).max().unwrap_or(0);
             *width = match i {
                 0 => widest.min(LONG_WIDTH).max(headers[i].width()),
-                1 if widest > 0 => widest.min(LONG_WIDTH).max(headers[i].width()),
-                2 if widest > 0 => widest.max(headers[i].width()),
-                3 => widest.clamp(STATE_WIDTH, STATE_MAX),
+                1 | 2 if widest > 0 => widest.min(LONG_WIDTH).max(headers[i].width()),
+                3 if widest > 0 => widest.max(headers[i].width()),
+                4 => widest.clamp(STATE_WIDTH, STATE_MAX),
                 _ => 0,
             };
         }
@@ -366,19 +375,22 @@ impl Table {
             .unwrap_or(0)
     }
 
-    /// The second column (address, device) narrowed to fit in `max`, to its header at least
+    /// The second and third columns (address and line, alias and device) narrowed in turn to
+    /// fit in `max`, each to its header at least
     fn fit(&mut self, max: usize) {
-        let over = self.width().saturating_sub(max);
-        if over > 0 && self.widths[1] > 0 {
-            let least = self.headers[1].width();
-            self.widths[1] = self.widths[1].saturating_sub(over).max(least);
+        for column in [1, 2] {
+            let over = self.width().saturating_sub(max);
+            if over > 0 && self.widths[column] > 0 {
+                let least = self.headers[column].width();
+                self.widths[column] = self.widths[column].saturating_sub(over).max(least);
+            }
         }
     }
 
     /// The cells of a row padded to their columns, a longer one cut in its middle (MAX-279):
     /// its end often tells two boards apart, a serial number or `-if00-port0`. The gaps
     /// between them, all in `style`
-    fn spans<'a>(&self, cells: [(&str, Style); 4], style: Style) -> Vec<Span<'a>> {
+    fn spans<'a>(&self, cells: [(&str, Style); 5], style: Style) -> Vec<Span<'a>> {
         let mut spans = Vec::new();
         let shown = (cells.into_iter().zip(self.widths)).filter(|(_, width)| *width > 0);
         for (i, ((text, cell_style), width)) in shown.enumerate() {
@@ -420,11 +432,12 @@ impl Table {
             });
         let colored = |color: Color| if selected { bar } else { plain.fg(color) };
         let style = if selected { bar } else { plain };
-        let [a, b, c] = &row.cells;
+        let [a, b, c, d] = &row.cells;
         let cells = [
             (a.as_str(), colored(row.color.unwrap_or(theme.palette.text))),
             (b.as_str(), style),
             (c.as_str(), style),
+            (d.as_str(), style),
             (state, colored(color)),
         ];
         let mut spans = vec![
@@ -437,18 +450,68 @@ impl Table {
 }
 
 /// A tab's rows, a saved link in its color (MAX-201), the link in use marked, the state after:
-/// "opening…", "in use" or the last test's result
+/// "opening…", "in use" or the last test's result. A port is in use opened by one of its
+/// aliases too (MAX-312)
 fn rows(app: &App, directory: &Directory, tab: DirectoryTab, theme: &ThemeConfig) -> Vec<Row> {
-    let entries: Vec<([String; 3], String, Option<Color>)> = match tab {
+    /// A row before its state: its cells, the address it opens, its aliases, its color
+    struct Entry<'d> {
+        cells: [String; 4],
+        address: String,
+        aliases: &'d [String],
+        color: Option<Color>,
+    }
+    let no_alias = Vec::new();
+    let entries: Vec<Entry> = match tab {
         DirectoryTab::Ports => (directory.ports.iter())
             .map(|port| {
                 let details = directory.details.get(port).cloned().unwrap_or_default();
+                let aliases = directory.aliases.get(port).unwrap_or(&no_alias);
                 let cells = [
                     port.clone(),
+                    alias_cell(aliases),
                     details.device.unwrap_or_default(),
                     details.id.unwrap_or_default(),
                 ];
-                (cells, port.clone(), None)
+                Entry {
+                    cells,
+                    address: port.clone(),
+                    aliases,
+                    color: None,
+                }
+            })
+            .collect(),
+        // by its link when it has one, the pty after it (MAX-312)
+        DirectoryTab::Virtual => (directory.virtuals.iter())
+            .map(|pty| {
+                let port = if pty.link.is_some() {
+                    pty.path.clone()
+                } else {
+                    String::new()
+                };
+                Entry {
+                    cells: [
+                        pty.address().to_string(),
+                        port,
+                        pty.holder.clone(),
+                        String::new(),
+                    ],
+                    address: pty.address().to_string(),
+                    aliases: std::slice::from_ref(&pty.path),
+                    color: None,
+                }
+            })
+            .collect(),
+        DirectoryTab::Bridges => (directory.bridges.iter())
+            .map(|bridge| Entry {
+                cells: [
+                    bridge.address.clone(),
+                    bridge.serves.clone().unwrap_or_default(),
+                    bridge.holder.clone(),
+                    String::new(),
+                ],
+                address: bridge.address.clone(),
+                aliases: &no_alias,
+                color: None,
             })
             .collect(),
         DirectoryTab::Saved => (directory.links.as_deref().unwrap_or_default().iter())
@@ -456,8 +519,18 @@ fn rows(app: &App, directory: &Directory, tab: DirectoryTab, theme: &ThemeConfig
                 let address = config.address.to_string();
                 let color = (link.color)
                     .unwrap_or_else(|| theme.palette.link_color(&config.address.file_tag()));
-                let cells = [link.name.clone(), address.clone(), line(config)];
-                (cells, address, Some(color))
+                let cells = [
+                    link.name.clone(),
+                    address.clone(),
+                    line(config),
+                    String::new(),
+                ];
+                Entry {
+                    cells,
+                    address,
+                    aliases: &no_alias,
+                    color: Some(color),
+                }
             })
             .collect(),
     };
@@ -466,26 +539,52 @@ fn rows(app: &App, directory: &Directory, tab: DirectoryTab, theme: &ThemeConfig
         .is_link_open()
         .then(|| app.link_config().address.to_string());
     (entries.into_iter())
-        .map(|(cells, address, color)| {
-            let in_use = current.as_ref() == Some(&address);
-            let state = if directory.opening.as_ref() == Some(&address) {
-                Some(("opening…".to_string(), theme.palette.text_muted))
-            } else if in_use {
-                Some(("in use".to_string(), theme.palette.text_muted))
-            } else {
-                directory
-                    .tests
-                    .get(&address)
-                    .map(|state| note(state.as_ref(), theme))
-            };
-            Row {
-                cells,
-                color,
-                in_use,
-                state,
-            }
-        })
+        .map(
+            |Entry {
+                 cells,
+                 address,
+                 aliases,
+                 color,
+             }| {
+                let in_use = current
+                    .as_ref()
+                    .is_some_and(|current| *current == address || aliases.contains(current));
+                let state = if directory.opening.as_ref() == Some(&address) {
+                    Some(("opening…".to_string(), theme.palette.text_muted))
+                } else if in_use {
+                    Some(("in use".to_string(), theme.palette.text_muted))
+                } else {
+                    // a bridge is listening, as it was found: never tested (MAX-312)
+                    let listening = (tab == DirectoryTab::Bridges)
+                        .then(|| ("listening".to_string(), theme.palette.text_good));
+                    (directory.tests.get(&address))
+                        .map(|state| note(state.as_ref(), theme))
+                        .or(listening)
+                };
+                Row {
+                    cells,
+                    color,
+                    in_use,
+                    state,
+                }
+            },
+        )
         .collect()
+}
+
+/// A port's aliases as its row shows them (MAX-312): the first by its file name, the folder
+/// (`/dev/serial/by-id`) tells little, and how many more
+fn alias_cell(aliases: &[String]) -> String {
+    let Some(first) = aliases.first() else {
+        return String::new();
+    };
+    let name = std::path::Path::new(first)
+        .file_name()
+        .map_or(first.clone(), |name| name.to_string_lossy().into_owned());
+    match aliases.len() {
+        1 => name,
+        n => format!("{name} +{}", n - 1),
+    }
 }
 
 /// A link's line settings as a row shows them: `115200 8N1`, `raw TCP` or `telnet TCP` for TCP

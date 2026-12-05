@@ -104,7 +104,7 @@ impl App {
         let directory = self.directory(ports);
         let popup = match directory.is_empty() {
             true => Overlay::NoDevice,
-            false => Overlay::Directory(directory),
+            false => Overlay::Directory(Box::new(directory)),
         };
         self.open_overlay(popup);
     }
@@ -113,9 +113,11 @@ impl App {
         self.device_unpicked
     }
 
-    /// The directory's serial ports and saved links tested, both tabs at once, each address
-    /// once and on its own thread, so one that hangs holds none of the others; the link in use
-    /// left out (MAX-181, MAX-186). The results go by address, shown on both tabs
+    /// The directory's serial ports, virtual ports (MAX-312) and saved links tested, all tabs
+    /// at once, each address once and on its own thread, so one that hangs holds none of the
+    /// others; the link in use left out (MAX-181, MAX-186), and a TCP bridge found here, a saved
+    /// link to it too: a connection could end it (MAX-312). The results go by address, shown
+    /// on every tab
     pub fn test_links(&mut self) {
         // the link is maxicom's only while open: detached, lost or not picked, it's tested
         let current = self
@@ -125,9 +127,16 @@ impl App {
         let Some(Overlay::Directory(directory)) = &mut self.overlay else {
             return;
         };
-        let ports = (directory.ports.iter()).filter_map(|port| port.parse::<Address>().ok());
+        let virtuals = directory
+            .virtuals
+            .iter()
+            .map(|pty| pty.address().to_string());
+        let ports = (directory.ports.iter().cloned().chain(virtuals))
+            .filter_map(|port| port.parse::<Address>().ok());
         let links = (directory.links.iter().flatten()).map(|(_, config)| config.address.clone());
-        let mut seen = std::collections::HashSet::new();
+        let mut seen: std::collections::HashSet<String> = (directory.bridges.iter())
+            .map(|bridge| bridge.address.clone())
+            .collect();
         let addresses = (ports.chain(links)).filter(|address| {
             current.as_ref() != Some(address) && seen.insert(address.to_string())
         });
@@ -173,7 +182,7 @@ impl App {
 
     fn open_directory(&mut self, ports: Vec<String>) {
         let directory = self.directory(ports);
-        self.open_overlay(Overlay::Directory(directory));
+        self.open_overlay(Overlay::Directory(Box::new(directory)));
     }
 
     /// The link form on a link to save (MAX-185), the directory staying when it can't be

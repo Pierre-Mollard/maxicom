@@ -443,8 +443,9 @@ fn session_value(session: &Session) -> Value {
 }
 
 /// `directory` (MAX-306), for a trigger, a profile or a client (the user gets the popup): the
-/// directory's two tabs, the saved links of this machine and the serial ports the system
-/// lists, each with its state as the directory's test finds it. Serial ports only are tested,
+/// directory's tabs, the saved links of this machine, the serial ports the system lists, the
+/// virtual ports programs made and the TCP bridges listening here (MAX-312), each with its
+/// state as the directory's test finds it. Serial ports only are tested,
 /// without opening them where the system allows: a TCP test waits for its answer, so a TCP
 /// link is `unprobed`
 pub fn directory(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
@@ -455,7 +456,10 @@ pub fn directory(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
 /// The directory's tabs as `directory` gives them, each serial port's state from `probe`:
 /// `links` (each with its name, its address, its kind, its baud and framing for a link that
 /// has them, and its state) or `links_error` when `links.toml` didn't load, then `ports`
-/// (each with its name, its USB device and `vid:pid` when known, and its state). A state is a
+/// (each with its name, its aliases, its USB device and `vid:pid` when known, and its state),
+/// then `virtual` (each with what opens it, its pty, the program holding it, and its
+/// state), then `bridges` (each with its address, what it serves when known, its program,
+/// and `listening`). A state is a
 /// word, with its `detail` when it has one (who holds the port, the group to join)
 pub fn directory_value(directory: &Directory, probe: impl Fn(&str) -> ProbeState) -> Value {
     let state = |entries: &mut Vec<(String, Value)>, state: Option<ProbeState>| {
@@ -496,6 +500,11 @@ pub fn directory_value(directory: &Directory, probe: impl Fn(&str) -> ProbeState
     }
     let ports = directory.ports.iter().map(|port| {
         let mut entries = vec![("port".to_string(), Value::text(port))];
+        // udev's names for it, the stablest first (MAX-312)
+        if let Some(aliases) = directory.aliases.get(port) {
+            let aliases = aliases.iter().map(Value::text).collect();
+            entries.push(("aliases".to_string(), Value::List(aliases)));
+        }
         if let Some(details) = directory.details.get(port) {
             if let Some(device) = &details.device {
                 entries.push(("device".to_string(), Value::text(device)));
@@ -508,6 +517,26 @@ pub fn directory_value(directory: &Directory, probe: impl Fn(&str) -> ProbeState
         Value::Map(entries)
     });
     tabs.push(("ports".to_string(), Value::List(ports.collect())));
+    // what opens it, its link when it has one, the pty and the program holding it (MAX-312)
+    let virtuals = directory.virtuals.iter().map(|pty| {
+        let mut entries = vec![("address".to_string(), Value::text(pty.address()))];
+        entries.push(("pty".to_string(), Value::text(&pty.path)));
+        entries.push(("program".to_string(), Value::text(&pty.holder)));
+        state(&mut entries, Some(probe(pty.address())));
+        Value::Map(entries)
+    });
+    tabs.push(("virtual".to_string(), Value::List(virtuals.collect())));
+    // listening, as found: never connected to, one could end with it (MAX-312)
+    let bridges = directory.bridges.iter().map(|bridge| {
+        let mut entries = vec![("address".to_string(), Value::text(&bridge.address))];
+        if let Some(serves) = &bridge.serves {
+            entries.push(("serves".to_string(), Value::text(serves)));
+        }
+        entries.push(("program".to_string(), Value::text(&bridge.holder)));
+        entries.push(("state".to_string(), Value::text("listening")));
+        Value::Map(entries)
+    });
+    tabs.push(("bridges".to_string(), Value::List(bridges.collect())));
     Value::Map(tabs)
 }
 

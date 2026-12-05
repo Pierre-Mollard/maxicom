@@ -17,6 +17,7 @@
 pub mod address;
 pub mod config;
 pub mod error;
+pub mod local;
 pub mod lock;
 pub mod probe;
 pub mod replay;

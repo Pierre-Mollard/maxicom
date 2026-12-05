@@ -394,6 +394,54 @@ pub fn port_details(ports: &[String]) -> std::collections::HashMap<String, PortD
     std::collections::HashMap::new()
 }
 
+/// The other names of each of `ports` that has some, by port (MAX-312): udev's links on Linux,
+/// a rule's own in `/dev` (`/dev/myboard`) first, then `/dev/serial/by-id` (the board, kept
+/// across replugs), then `by-path` (the socket it's in); macOS has none of these folders,
+/// Windows no links. Tests read none, so the boards plugged in don't change what they see
+pub fn port_aliases(ports: &[String]) -> std::collections::HashMap<String, Vec<String>> {
+    #[cfg(unix)]
+    if !cfg!(test) {
+        let dirs = ["/dev", "/dev/serial/by-id", "/dev/serial/by-path"];
+        return aliases_in(&dirs.map(std::path::Path::new), ports);
+    }
+    let _ = ports;
+    std::collections::HashMap::new()
+}
+
+/// The links in `dirs`, in that order and by name in each, that lead to one of `ports`, by
+/// port; a link through `/proc` left out (`/dev/stdin` reads as a terminal). Nothing is
+/// opened: the links are read and resolved
+#[cfg(unix)]
+pub fn aliases_in(
+    dirs: &[&std::path::Path],
+    ports: &[String],
+) -> std::collections::HashMap<String, Vec<String>> {
+    use std::{collections::HashMap, fs, path::PathBuf};
+    let origins: HashMap<PathBuf, &String> = (ports.iter())
+        .filter_map(|port| Some((fs::canonicalize(port).ok()?, port)))
+        .collect();
+    let mut aliases: HashMap<String, Vec<String>> = HashMap::new();
+    for dir in dirs {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        let mut links: Vec<PathBuf> = (entries.flatten())
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_symlink()))
+            .map(|entry| entry.path())
+            .filter(|link| !fs::read_link(link).is_ok_and(|to| to.starts_with("/proc")))
+            .collect();
+        links.sort();
+        for link in links {
+            let origin = fs::canonicalize(&link).ok();
+            if let Some(port) = origin.and_then(|target| origins.get(&target)) {
+                let name = link.display().to_string();
+                aliases.entry(port.to_string()).or_default().push(name);
+            }
+        }
+    }
+    aliases
+}
+
 /// A port's details under `root` (`/sys/class/tty`): its `device` link resolved, then the
 /// first folder above with an `idVendor`, the USB device (two up for a ttyUSB, one for a
 /// ttyACM); none for a port with no USB device (ttyS, a pty)

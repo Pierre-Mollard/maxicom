@@ -4217,7 +4217,7 @@ fn directory_lists_and_opens_the_ports() {
     let current = h.app.link_config().address.clone();
     let ports = vec![current.to_string(), "/dev/ttyACM0".to_string()];
     let directory = crate::overlays::Directory::new(ports, &current);
-    let open = Overlay::Directory(directory);
+    let open = Overlay::Directory(Box::new(directory));
     h.app.update(Action::App(AppAction::OpenOverlay(open)));
     // not open: like the other ports
     let rows = h.draw();
@@ -4245,7 +4245,7 @@ fn directory_lists_and_opens_the_ports() {
     let empty = crate::overlays::Directory::new(Vec::new(), &current);
     h.app
         .update(Action::App(AppAction::OpenOverlay(Overlay::Directory(
-            empty,
+            Box::new(empty),
         ))));
     let rows = h.draw();
     assert!(
@@ -4273,7 +4273,7 @@ fn directory_buttons_and_clicks() {
     let directory = crate::overlays::Directory::new(ports, &current);
     h.app
         .update(Action::App(AppAction::OpenOverlay(Overlay::Directory(
-            directory,
+            Box::new(directory),
         ))));
     let rows = h.draw();
     assert!(has(&rows, "Directory"), "{rows:#?}");
@@ -4334,7 +4334,7 @@ fn directory_saved_tab() {
         let directory = h.app.directory(vec!["/dev/ttyACM0".to_string()]);
         h.app
             .update(Action::App(AppAction::OpenOverlay(Overlay::Directory(
-                directory,
+                Box::new(directory),
             ))));
         h.draw()
     };
@@ -4408,7 +4408,7 @@ fn directory_saved_tab() {
 
     h.app.set_links(Ok(crate::configs::LinksConfig::default()));
     open(&mut h);
-    h.app.update(Action::Overlay(DialogAction::CycleNext));
+    h.app.update(Action::Overlay(DialogAction::CyclePrev));
     assert!(has(&h.draw(), "No saved link for this machine: n adds one"));
 }
 
@@ -4470,7 +4470,7 @@ fn directory_selected_row_is_one_bar() {
     let directory = crate::overlays::Directory::new(ports, &current);
     h.app
         .update(Action::App(AppAction::OpenOverlay(Overlay::Directory(
-            directory,
+            Box::new(directory),
         ))));
     let path = std::env::temp_dir().join(format!("maxicom_bar_{}.raw", std::process::id()));
     std::fs::write(&path, b"").unwrap();
@@ -4514,7 +4514,7 @@ fn directory_hovered_row_is_one_bar() {
     let directory = crate::overlays::Directory::new(ports, &current);
     h.app
         .update(Action::App(AppAction::OpenOverlay(Overlay::Directory(
-            directory,
+            Box::new(directory),
         ))));
     let path = std::env::temp_dir().join(format!("maxicom_hover_{}.raw", std::process::id()));
     std::fs::write(&path, b"").unwrap();
@@ -4603,7 +4603,7 @@ fn saved_link_colors_show() {
     let directory = h.app.directory(Vec::new());
     h.app
         .update(Action::App(AppAction::OpenOverlay(Overlay::Directory(
-            directory,
+            Box::new(directory),
         ))));
     let rows = h.draw();
     let name_fg = |h: &Harness, rows: &[String], name: &str| {
@@ -4798,7 +4798,7 @@ fn directory_opens_the_sessions() {
     let open = |h: &mut Harness| {
         let ports = vec![current.to_string(), "/dev/ttyACM0".to_string()];
         let directory = crate::overlays::Directory::new(ports, &current);
-        let overlay = Overlay::Directory(directory);
+        let overlay = Overlay::Directory(Box::new(directory));
         h.app.update(Action::App(AppAction::OpenOverlay(overlay)));
     };
     open(&mut h);
@@ -4902,7 +4902,7 @@ fn directory_test_marks_and_scrollbar() {
     for (port, state) in ports.iter().zip(states) {
         directory.tests.insert(port.to_string(), state);
     }
-    let open = Overlay::Directory(directory);
+    let open = Overlay::Directory(Box::new(directory));
     h.app.update(Action::App(AppAction::OpenOverlay(open)));
     let rows = h.draw();
     let note = crate::ui::popups::directory::TEST_NOTE;
@@ -4924,7 +4924,7 @@ fn directory_test_marks_and_scrollbar() {
     let directory = crate::overlays::Directory::new(many, &current);
     h.app
         .update(Action::App(AppAction::OpenOverlay(Overlay::Directory(
-            directory,
+            Box::new(directory),
         ))));
     let rows = h.draw();
     assert!(rows.iter().any(|row| row.contains('▲')), "{rows:#?}");
@@ -4952,7 +4952,7 @@ fn directory_columns() {
     directory.details.insert("/dev/ttyUSB1".into(), details);
     (directory.tests).insert("/dev/ttyACM0".into(), Some(ProbeState::Free));
     let open = |h: &mut Harness, directory: crate::overlays::Directory| {
-        let overlay = Overlay::Directory(directory);
+        let overlay = Overlay::Directory(Box::new(directory));
         h.app.update(Action::App(AppAction::OpenOverlay(overlay)));
         h.draw()
     };
@@ -4982,6 +4982,194 @@ fn directory_columns() {
     assert!(has(&rows, "/dev/ttyUSB1  Si…ler  10c4:ea60"), "{rows:#?}");
 }
 
+/// MAX-312: a port's aliases show on its row, no row of their own: the first by its file
+/// name and how many more, after the port they lead to. Saving a port offers its first
+/// alias, a name kept across replugs; a port with none offers itself.
+/// How: two ports, one with a udev rule's name and a `by-id` link, one with none; `s` on
+/// each.
+#[test]
+fn directory_port_aliases() {
+    use crate::overlays::OverlayResponse;
+    let mut h = Harness::line_mode(LineDisplayMode::Pretty, 100, 24);
+    let current = h.app.link_config().address.clone();
+    let ports = vec!["/dev/ttyACM0".to_string(), "/dev/ttyUSB1".to_string()];
+    let mut directory = crate::overlays::Directory::new(ports, &current);
+    let aliases = vec![
+        "/dev/myboard".to_string(),
+        "/dev/serial/by-id/usb-FTDI_FT232R_A50285BI-if00-port0".to_string(),
+    ];
+    directory.aliases.insert("/dev/ttyUSB1".into(), aliases);
+    h.app
+        .update(Action::App(AppAction::OpenOverlay(Overlay::Directory(
+            Box::new(directory.clone()),
+        ))));
+    let rows = h.draw();
+    for row in [
+        "  Port          Alias       State",
+        "  /dev/ttyACM0",
+        "  /dev/ttyUSB1  myboard +1",
+    ] {
+        assert!(has(&rows, row), "{row}: {rows:#?}");
+    }
+    // no row of its own: the alias is only in its port's row
+    assert_eq!(rows.iter().filter(|row| row.contains("myboard")).count(), 1);
+    assert!(!has(&rows, "/dev/myboard"), "{rows:#?}");
+
+    let saved = |directory: &mut crate::overlays::Directory| {
+        let s = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('s'));
+        match directory.handle_action(DialogAction::HandleKey(s)) {
+            OverlayResponse::NameLink(Some(address)) => address.to_string(),
+            _ => panic!("nothing to save"),
+        }
+    };
+    assert_eq!(saved(&mut directory), "/dev/ttyACM0");
+    directory.handle_action(DialogAction::Down);
+    assert_eq!(saved(&mut directory), "/dev/myboard");
+}
+
+/// MAX-312: the virtual ports have a third tab, after the serial ports, Tab and Shift-Tab
+/// going round: each by its link, the pty and the program holding it; one with no link by its
+/// pty. Enter opens one and `s` saves it by its link; with none, the tab says what shows
+/// there.
+/// How: socat's pty with a link and QEMU's without, the tabs cycled; Enter and `s` on the
+/// first; then no virtual port.
+#[test]
+fn directory_virtual_ports_tab() {
+    use crate::{link::local::VirtualPty, overlays::OverlayResponse};
+    use crossterm::event::{KeyCode, KeyEvent};
+    let mut h = Harness::line_mode(LineDisplayMode::Pretty, 100, 24);
+    let current = h.app.link_config().address.clone();
+    let mut directory = crate::overlays::Directory::new(Vec::new(), &current);
+    directory.virtuals = vec![
+        VirtualPty {
+            path: "/dev/pts/8".into(),
+            link: Some("/tmp/maxicom-shell-test".into()),
+            holder: "socat (184849)".into(),
+        },
+        VirtualPty {
+            path: "/dev/pts/12".into(),
+            link: None,
+            holder: "qemu-system-arm (3000)".into(),
+        },
+    ];
+    let open = |h: &mut Harness, directory: &crate::overlays::Directory| {
+        let overlay = Overlay::Directory(Box::new(directory.clone()));
+        h.app.update(Action::App(AppAction::OpenOverlay(overlay)));
+    };
+    open(&mut h, &directory);
+    let rows = h.draw();
+    assert!(
+        has(&rows, "Saved links │ Serial ports │ Virtual ports"),
+        "{rows:#?}"
+    );
+    // round from the serial ports: on, back, and round the other way
+    h.app.update(Action::Overlay(DialogAction::CycleNext));
+    let rows = h.draw();
+    for row in [
+        "  Name                     Port        Program",
+        "  /tmp/maxicom-shell-test  /dev/pts/8  socat (184849)",
+        "  /dev/pts/12                          qemu-system-arm (3000)",
+    ] {
+        assert!(has(&rows, row), "{row}: {rows:#?}");
+    }
+    assert!(has(&rows, "r Refresh"), "{rows:#?}");
+    let tab = |h: &Harness| match h.app.overlay() {
+        Some(Overlay::Directory(directory)) => directory.tab,
+        _ => panic!("no directory"),
+    };
+    use crate::overlays::DirectoryTab;
+    for (forward, then) in [
+        (true, DirectoryTab::Bridges),
+        (true, DirectoryTab::Saved),
+        (false, DirectoryTab::Bridges),
+        (false, DirectoryTab::Virtual),
+    ] {
+        let cycle = if forward {
+            DialogAction::CycleNext
+        } else {
+            DialogAction::CyclePrev
+        };
+        h.app.update(Action::Overlay(cycle));
+        assert_eq!(tab(&h), then);
+    }
+
+    directory.tab = DirectoryTab::Virtual;
+    let s = DialogAction::HandleKey(KeyEvent::from(KeyCode::Char('s')));
+    assert!(matches!(
+        directory.handle_action(s),
+        OverlayResponse::NameLink(Some(address)) if address.to_string() == "/tmp/maxicom-shell-test"
+    ));
+    assert!(matches!(
+        directory.handle_action(DialogAction::Confirm),
+        OverlayResponse::Open(address) if address.to_string() == "/tmp/maxicom-shell-test"
+    ));
+
+    directory.virtuals.clear();
+    open(&mut h, &directory);
+    let rows = h.draw();
+    let empty = "No virtual port: a socat or QEMU pty shows here, then r";
+    assert!(has(&rows, empty), "{rows:#?}");
+}
+
+/// MAX-312: the TCP bridges listening here have the fourth tab: each by its address, what it
+/// serves and its program, `listening`; Enter opens it and `s` saves it by its address. The
+/// test never connects to one, nor to a saved link to it: a bridge serving one client would
+/// end with the test's connection.
+/// How: socat's bridge to `/dev/ttyUSB1` and a saved link to it, another saved link; the
+/// tab drawn, Enter and `s`, then `t`.
+#[test]
+fn directory_tcp_bridges_tab() {
+    use crate::{
+        link::local::TcpBridge,
+        overlays::{DirectoryTab, OverlayResponse},
+    };
+    use crossterm::event::{KeyCode, KeyEvent};
+    let mut h = Harness::line_mode(LineDisplayMode::Pretty, 100, 24);
+    let links = "[[link]]\nname = 'bridge'\naddress = 'tcp://localhost:4444'\n\n\
+                 [[link]]\nname = 'other'\naddress = 'tcp://localhost:9'\n";
+    h.app.set_links(Ok(toml::from_str(links).unwrap()));
+    let mut directory = h.app.directory(Vec::new());
+    directory.bridges = vec![TcpBridge {
+        address: "tcp://localhost:4444".into(),
+        serves: Some("/dev/ttyUSB1".into()),
+        holder: "socat (4242)".into(),
+    }];
+    directory.tab = DirectoryTab::Bridges;
+    let overlay = Overlay::Directory(Box::new(directory.clone()));
+    h.app.update(Action::App(AppAction::OpenOverlay(overlay)));
+    let rows = h.draw();
+    let tabs = "Saved links │ Serial ports │ Virtual ports │ TCP bridges";
+    assert!(has(&rows, tabs), "{rows:#?}");
+    for row in [
+        "  Address               Serves        Program       State",
+        "  tcp://localhost:4444  /dev/ttyUSB1  socat (4242)  listening",
+    ] {
+        assert!(has(&rows, row), "{row}: {rows:#?}");
+    }
+
+    let s = DialogAction::HandleKey(KeyEvent::from(KeyCode::Char('s')));
+    let bridge = "tcp://localhost:4444";
+    assert!(matches!(
+        directory.handle_action(s),
+        OverlayResponse::NameLink(Some(address)) if address.to_string() == bridge
+    ));
+    assert!(matches!(
+        directory.handle_action(DialogAction::Confirm),
+        OverlayResponse::Open(address) if address.to_string() == bridge
+    ));
+
+    h.app.test_links();
+    let Some(Overlay::Directory(tested)) = h.app.overlay() else {
+        panic!("no directory");
+    };
+    assert!(!tested.tests.contains_key(bridge), "{:?}", tested.tests);
+    assert!(
+        tested.tests.contains_key("tcp://localhost:9"),
+        "{:?}",
+        tested.tests
+    );
+}
+
 /// MAX-279: a long name, address and state are each cut in their middle, both ends shown
 /// (a `by-id` path keeps its port suffix), so the popup keeps its width: the name and the
 /// address at 30 columns, the state at 24. Under the table, each cut cell of the selected row
@@ -5003,7 +5191,7 @@ fn directory_long_cells_cut_in_the_middle() {
     let held = "a lock with no PID, /run/lock/LCK..ttyUSB0 (remove it if stale)";
     let state = Some(ProbeState::Busy(Some(held.to_string())));
     directory.tests.insert(address.to_string(), state);
-    let overlay = Overlay::Directory(directory);
+    let overlay = Overlay::Directory(Box::new(directory));
     h.app.update(Action::App(AppAction::OpenOverlay(overlay)));
     let rows = h.draw();
     let row = "board-with-a-v…ame-for-testing  /dev/serial/by…85BI-if00-port0  \
