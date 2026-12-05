@@ -299,6 +299,9 @@ pub fn render(
                         let plain = ratatui::style::Style::default().fg(theme.palette.text);
                         frame.buffer_mut().set_style(area, plain);
                     }
+                    if map.popup_buttons.contains(&area) {
+                        return (area, popups::button_hover(theme));
+                    }
                     (area, *theme.ui.hover)
                 })
                 .or_else(|| Some((map.popup_scrollbar?.part_at(x, y)?, *theme.ui.hover)))
@@ -426,7 +429,12 @@ fn render_active_overlay(
         PopupTarget::Scrollbar(bar) => Some(*bar),
         _ => None,
     });
-    targets.retain(|(_, target)| !matches!(target, PopupTarget::Scrollbar(_)));
+    map.popup_buttons = (targets.iter())
+        .filter(|(_, target)| *target == PopupTarget::Button)
+        .map(|(area, _)| *area)
+        .collect();
+    targets
+        .retain(|(_, target)| !matches!(target, PopupTarget::Scrollbar(_) | PopupTarget::Button));
     map.popup = Some(area);
     map.popup_targets = targets;
     map.command_line = command_line_prompt;

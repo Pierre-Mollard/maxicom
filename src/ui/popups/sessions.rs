@@ -26,7 +26,7 @@ use crate::{
         data_display::format_line_content,
         popups::{
             Hints, alert::spinner, cut_middle, filepath::field_view, hint_spans, popup_block,
-            render_scrollbar, section,
+            push_spots, render_scrollbar, section,
         },
     },
 };
@@ -165,12 +165,7 @@ pub fn render_sessions_popup(
     frame.render_widget(block, area);
     // the buttons, where `popup_block` draws the hints
     let (x, y) = (area.x + 2, area.bottom().saturating_sub(1));
-    for (start, width, target) in spots {
-        let button = Rect::new(x.saturating_add(start), y, width, 1).intersection(area);
-        if !button.is_empty() {
-            targets.push((button, target));
-        }
-    }
+    push_spots(spots, (x, y), area, targets);
 
     // the folder and its buttons on the line under it, to find the files out of the app
     // (MAX-154). The bottom border has no room left for them. They answer nothing while the
@@ -197,12 +192,7 @@ pub fn render_sessions_popup(
             frame.render_widget(Paragraph::new(usage), at);
         }
         frame.render_widget(Paragraph::new(line), at);
-        for (start, width, target) in spots {
-            let button = Rect::new(at.x.saturating_add(start), at.y, width, 1).intersection(at);
-            if !button.is_empty() {
-                targets.push((button, target));
-            }
-        }
+        push_spots(spots, (at.x, at.y), area, targets);
     }
     inner.y += 3;
     inner.height = inner.height.saturating_sub(3);

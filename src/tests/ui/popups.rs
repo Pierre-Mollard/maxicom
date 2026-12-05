@@ -30,7 +30,8 @@ fn hints_with(dialog_actions: &[(&str, &str)]) -> Hints<'static> {
     )
 }
 
-/// The text of each spot, cut from the drawn line, with its action
+/// The text of each button, cut from the drawn line with a space on each side (a button's
+/// column counts from the one before the line), with its action
 fn spots(hints: &Hints) -> Vec<(String, KeyBindingDialogAction)> {
     let text: String = hints
         .line
@@ -38,7 +39,7 @@ fn spots(hints: &Hints) -> Vec<(String, KeyBindingDialogAction)> {
         .iter()
         .map(|s| s.content.as_ref())
         .collect();
-    let chars: Vec<char> = text.chars().collect();
+    let chars: Vec<char> = format!(" {text} ").chars().collect();
     hints
         .spots
         .iter()
@@ -52,35 +53,62 @@ fn spots(hints: &Hints) -> Vec<(String, KeyBindingDialogAction)> {
         .collect()
 }
 
-/// Every key of a hint is a spot running its own action and the label runs the first one;
-/// a hint with no key bound is neither drawn nor a spot, and the spots stay on their text,
-/// the label's without the space before it (its hover starts on the word).
+/// A hint is one button: its key, its label, the space between and one on each side, so its
+/// hover reads as one; a hint of several actions is a button per key, its label only text; a
+/// hint with no key bound is neither drawn nor a button. The buttons are placed from the
+/// column before the line, cut to the clip, and their cells pushed again as
+/// `PopupTarget::Button` for their hover.
 /// How: `h`/`l` Move, Enter unbound, `q` Cancel.
 #[test]
-fn key_hints_spots_follow_the_line() {
+fn key_hints_buttons_follow_the_line() {
     use KeyBindingDialogAction::{Close, NavLeft, NavRight};
     let hints = hints_with(&[("h", "left"), ("l", "right"), ("q", "close")]);
+    assert_eq!(hints.line.to_string(), "h/l Move · q Cancel");
     assert_eq!(
         spots(&hints),
         [
             ("h".to_string(), NavLeft),
             ("l".to_string(), NavRight),
-            ("Move".to_string(), NavLeft),
-            ("q".to_string(), Close),
-            ("Cancel".to_string(), Close),
+            (" q Cancel ".to_string(), Close),
         ]
     );
 
     let mut targets = Vec::new();
-    hints.push_targets((10, 3), Rect::new(0, 0, 13, 5), &mut targets);
-    // cut at column 13: "h/l Move" from 10 keeps h, l and 1 column of the label
+    hints.push_targets((10, 3), Rect::new(0, 0, 21, 5), &mut targets);
+    // the line from 10: "q Cancel" at 21..29, its button from 20, cut at 21
     assert_eq!(
         targets,
         [
             (Rect::new(10, 3, 1, 1), PopupTarget::Hint(NavLeft)),
+            (Rect::new(10, 3, 1, 1), PopupTarget::Button),
             (Rect::new(12, 3, 1, 1), PopupTarget::Hint(NavRight)),
+            (Rect::new(12, 3, 1, 1), PopupTarget::Button),
+            (Rect::new(20, 3, 1, 1), PopupTarget::Hint(Close)),
+            (Rect::new(20, 3, 1, 1), PopupTarget::Button),
         ]
     );
+}
+
+/// Keys running the same value are aliases: one button for the hint (`Esc/Enter Quit`).
+/// A line drawn from column 0 has its first button start there, one column short.
+/// How: two keys with the same target, placed at x 0.
+#[test]
+fn alias_keys_make_one_button() {
+    let key = |c| KeyPattern {
+        code: crossterm::event::KeyCode::Char(c),
+        modifiers: crossterm::event::KeyModifiers::NONE,
+    };
+    let close = PopupTarget::Hint(KeyBindingDialogAction::Close);
+    let (line, spots) = hint_spans(
+        [(vec![(key('q'), close), (key('x'), close)], "Quit")],
+        &ThemeConfig::default(),
+    );
+    assert_eq!(line.to_string(), "q/x Quit");
+    assert_eq!(spots, [(0, 10, close)]);
+
+    let mut targets = Vec::new();
+    push_spots(spots, (0, 0), Rect::new(0, 0, 40, 1), &mut targets);
+    assert_eq!(targets[0], (Rect::new(0, 0, 9, 1), close));
 }
 
 /// MAX-274: an end cut keeps the start of a long text, `…` in its last column, wide characters

@@ -19,7 +19,7 @@ use crate::{
     ui::{
         common::popup_area,
         data_display::format_line_content,
-        popups::{Hints, hint_spans, popup_block},
+        popups::{Hints, hint_spans, popup_block, push_spots},
     },
 };
 
@@ -100,12 +100,7 @@ pub fn render_marks_popup(
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let (x, y) = (area.x + 2, area.bottom().saturating_sub(1));
-    for (start, width, target) in spots {
-        let button = Rect::new(x.saturating_add(start), y, width, 1).intersection(area);
-        if !button.is_empty() {
-            targets.push((button, target));
-        }
-    }
+    push_spots(spots, (x, y), area, targets);
 
     let muted = Style::default().fg(theme.palette.text_muted);
     if browser.rows.is_empty() {

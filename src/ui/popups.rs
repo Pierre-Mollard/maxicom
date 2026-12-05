@@ -1,7 +1,7 @@
 use ratatui::{
     Frame,
     layout::Rect,
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Padding, Scrollbar, ScrollbarOrientation, ScrollbarState},
 };
@@ -198,8 +198,8 @@ pub fn section<'a>(title: &'a str, theme: &ThemeConfig) -> Line<'a> {
     ))
 }
 
-/// A popup's key hints as drawn, and for the mouse where each key and label is in the line
-/// (start column, width) and the dialog action a click on it runs (MAX-125)
+/// A popup's key hints as drawn, and for the mouse where each button is in the line (start
+/// column, width: see `hint_spans`) and the target a click on it runs (MAX-125)
 #[derive(Default)]
 pub struct Hints<'a> {
     pub line: Line<'a>,
@@ -214,12 +214,7 @@ impl Hints<'_> {
         clip: Rect,
         targets: &mut Vec<(Rect, PopupTarget)>,
     ) {
-        for &(start, width, target) in &self.spots {
-            let area = Rect::new(x.saturating_add(start), y, width, 1).intersection(clip);
-            if !area.is_empty() {
-                targets.push((area, target));
-            }
-        }
+        push_spots(self.spots.iter().copied(), (x, y), clip, targets);
     }
 
     /// The hints as click targets in the bottom border of a `popup_block` drawn on `area`
@@ -230,11 +225,47 @@ impl Hints<'_> {
     }
 }
 
+/// The buttons of a `hint_spans` line drawn from `(x, y)`, as click targets cut to `clip`.
+/// Each button's cells are also pushed as a `PopupTarget::Button`, for its hover
+pub fn push_spots(
+    spots: impl IntoIterator<Item = (u16, u16, PopupTarget)>,
+    (x, y): (u16, u16),
+    clip: Rect,
+    targets: &mut Vec<(Rect, PopupTarget)>,
+) {
+    for (start, width, target) in spots {
+        // the spots count from the column before the line: none left of the screen
+        let left = x as i32 + start as i32 - 1;
+        let width = (width as i32 + left.min(0)).max(0) as u16;
+        let area = Rect::new(left.max(0) as u16, y, width, 1).intersection(clip);
+        if !area.is_empty() {
+            targets.push((area, target));
+            targets.push((area, PopupTarget::Button));
+        }
+    }
+}
+
+/// A button's look under the mouse: filled in the keys' color, so the whole button lights up
+/// as one, as the status bar's `[?]` and `[≡]` do
+pub fn button_hover(theme: &ThemeConfig) -> Style {
+    Style::new().bg(theme.palette.secondary).fg(Color::Black)
+}
+
+/// The key of a hint, in the accent color: a tag beside the action it runs
+pub fn hint_key_style(theme: &ThemeConfig) -> Style {
+    Style::default().fg(theme.palette.secondary)
+}
+
+/// The label of a hint, in the text's color: the action, what the eye looks for
+pub fn hint_label_style(theme: &ThemeConfig) -> Style {
+    Style::default().fg(theme.palette.text)
+}
+
 /// Hints like `Enter Apply · Esc Cancel` from the user's `[dialog]` (MAX-73).
 /// Each action shows its first key, so hints fit the narrow popups; a hint with no key bound is
 /// left out. A text input popup types every key that is not modal (see
-/// `KeyPattern::is_modal`), so only modal keys are shown there. A click on a key runs its
-/// action, on the label the hint's first one
+/// `KeyPattern::is_modal`), so only modal keys are shown there. A hint of several actions is a
+/// button per key (see `hint_spans`)
 pub fn key_hints<'a>(
     resolver: &KeyResolver,
     is_text_input: bool,
@@ -256,24 +287,23 @@ pub fn key_hints<'a>(
 }
 
 /// Each hint's keys then its label, the hints apart by ` · `; a hint with no key is left out.
-/// Also where each key and label is in the line with the value of its key (the label takes the
-/// first key's), for the mouse
-pub fn hint_spans<'a, T: Copy>(
+/// Also the buttons, for the mouse: where each is in the line with the value a click on it
+/// runs. A hint is one button, its keys, label and the space between them, and the space on
+/// each side of it (from the ` · `, or the one the caller leaves around the line), so its
+/// hover lights up a button and not two words. Its keys run the same value (`Esc/Enter Quit`,
+/// aliases). A hint whose keys run different values (`←/→ Tab`) is a button per key instead,
+/// its label only text. A button's column counts from the column before the line, for the
+/// space before the first one: `push_spots` places them
+pub fn hint_spans<'a, T: Copy + PartialEq>(
     hints: impl IntoIterator<Item = (Vec<(KeyPattern, T)>, &'a str)>,
     theme: &ThemeConfig,
 ) -> (Line<'a>, Vec<(u16, u16, T)>) {
-    let key_style = Style::default()
-        .fg(theme.palette.secondary)
-        .add_modifier(Modifier::BOLD);
+    let (key_style, label_style) = (hint_key_style(theme), hint_label_style(theme));
     let muted = Style::default().fg(theme.palette.text_muted);
     let mut spans = Vec::new();
     let mut spots = Vec::new();
-    let mut col = 0;
-    let mut spot = |col: &mut u16, text: &str, value| {
-        let width = Span::raw(text).width() as u16;
-        spots.push((*col, width, value));
-        *col += width;
-    };
+    // the column before the line is 0
+    let mut col = 1;
 
     for (keys, label) in hints {
         let Some(&(_, first)) = keys.first() else {
@@ -283,20 +313,22 @@ pub fn hint_spans<'a, T: Copy>(
             spans.push(Span::styled(" · ", muted));
             col += 3;
         }
-        let mut names = Vec::with_capacity(keys.len());
-        for (idx, (key, value)) in keys.into_iter().enumerate() {
-            if idx > 0 {
-                col += 1;
+        let names: Vec<String> = keys.iter().map(|(key, _)| key.to_string()).collect();
+        let keys_text = names.join("/");
+        let width = (keys_text.width() + 1 + label.width()) as u16;
+        if keys.iter().all(|&(_, value)| value == first) {
+            spots.push((col - 1, width + 2, first));
+        } else {
+            let mut at = col;
+            for ((_, value), name) in keys.iter().zip(&names) {
+                let name_width = name.width() as u16;
+                spots.push((at, name_width, *value));
+                at += name_width + 1;
             }
-            let name = key.to_string();
-            spot(&mut col, &name, value);
-            names.push(name);
         }
-        spans.push(Span::styled(names.join("/"), key_style));
-        // the label's spot leaves out the space before it, so its hover doesn't start there
-        col += 1;
-        spot(&mut col, label, first);
-        spans.push(Span::styled(format!(" {label}"), muted));
+        col += width;
+        spans.push(Span::styled(keys_text, key_style));
+        spans.push(Span::styled(format!(" {label}"), label_style));
     }
 
     (Line::from(spans), spots)

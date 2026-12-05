@@ -18,7 +18,7 @@ use crate::{
     paths::shorten_home,
     ui::{
         common::popup_area,
-        popups::{Hints, cut, hint_spans, popup_block, section},
+        popups::{Hints, cut, hint_spans, popup_block, push_spots, section},
     },
 };
 
@@ -110,12 +110,7 @@ pub fn render_triggers_popup(
     let mut inner = block.inner(area);
     frame.render_widget(block, area);
     let (x, y) = (area.x + 2, area.bottom().saturating_sub(1));
-    for (start, width, target) in spots {
-        let button = Rect::new(x.saturating_add(start), y, width, 1).intersection(area);
-        if !button.is_empty() {
-            targets.push((button, target));
-        }
-    }
+    push_spots(spots, (x, y), area, targets);
 
     let muted = Style::default().fg(theme.palette.text_muted);
     let file = Line::from(vec![

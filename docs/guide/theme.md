@@ -81,7 +81,7 @@ these names too (`main`, `secondary`...).
 | `cursor_ghost_old` | `Gray` on `#2C2C36` | In terminal mode, the copy cursor's ghost in the other panel when written over: the earlier bytes of its cell, the cell its byte no longer shows, see [The byte trace](raw-side-panel.md#the-byte-trace) |
 | `selection` / `selection_raw` | black on `Magenta` / on `Red` | The copy mode selection, in the text / in the raw panel |
 | `selection_ghost` / `selection_raw_ghost` | `White` on `#5F3A5F` / on `#5F3434` | The same selection in the panel without the cursor |
-| `hover` | reversed | What's under the mouse |
+| `hover` | reversed | What's under the mouse; a key hint (popups, search bar) lights up as a button instead, filled in the palette's `secondary` |
 | `status_bar` | `White` on `#1E232D` | The status bar's text; its background fills the `band` layout |
 | `scrollbar_thumb` / `scrollbar_track` | `DarkGray` / `#303038` | The scrollbar |
 | `flash` | `DarkGray` on `White` | The flash when a screenshot is taken, and on a mark's line after a jump |

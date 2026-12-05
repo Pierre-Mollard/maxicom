@@ -1,7 +1,7 @@
 use ratatui::{
     Frame,
     layout::Rect,
-    style::{Modifier, Style},
+    style::Style,
     text::{Line, Span},
     widgets::{Clear, Paragraph},
 };
@@ -16,8 +16,8 @@ use crate::{
     overlays::{PopupTarget, SettingKey, SettingsDialog},
     paths::shorten_home,
     ui::popups::{
-        FORM_WIDTH, cut, cut_middle, form_area, key_hints, popup_block, render_scrollbar, row_area,
-        section,
+        FORM_WIDTH, cut, cut_middle, form_area, hint_key_style, hint_label_style, key_hints,
+        popup_block, render_scrollbar, row_area, section,
     },
 };
 
@@ -240,12 +240,9 @@ pub fn render_settings_popup(
         &[(&[KeyBindingDialogAction::Close], "Close")],
         theme,
     );
-    let key_style = Style::default()
-        .fg(theme.palette.secondary)
-        .add_modifier(Modifier::BOLD);
     let change = [
-        Span::styled("[key]", key_style),
-        Span::styled(" Change", Style::default().fg(theme.palette.text_muted)),
+        Span::styled("[key]", hint_key_style(theme)),
+        Span::styled(" Change", hint_label_style(theme)),
         Span::styled(" · ", Style::default().fg(theme.palette.text_muted)),
     ];
     let shift: u16 = change.iter().map(|span| span.width() as u16).sum();

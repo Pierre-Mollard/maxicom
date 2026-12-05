@@ -17,8 +17,8 @@ use crate::{
     ui::{
         common::popup_area,
         popups::{
-            Hints, cut_middle, form_area, hint_spans, key_hints, popup_block, render_scrollbar,
-            row_area, section,
+            Hints, cut_middle, form_area, hint_spans, key_hints, popup_block, push_spots,
+            render_scrollbar, row_area, section,
         },
     },
 };
@@ -161,12 +161,7 @@ pub fn render_directory_popup(
     let mut inner = block.inner(area);
     frame.render_widget(block, area);
     let (x, y) = (area.x + 2, area.bottom().saturating_sub(1));
-    for (start, width, target) in spots {
-        let button = Rect::new(x.saturating_add(start), y, width, 1).intersection(area);
-        if !button.is_empty() {
-            targets.push((button, target));
-        }
-    }
+    push_spots(spots, (x, y), area, targets);
 
     render_tabs(directory.tab, &tab_widths, frame, inner, theme, targets);
     let row = Rect { height: 1, ..inner }.intersection(inner);
@@ -178,12 +173,7 @@ pub fn render_directory_popup(
     }
     .intersection(row);
     frame.render_widget(Paragraph::new(sessions), at);
-    for (start, width, target) in sessions_spots {
-        let button = Rect::new(x.saturating_add(start), row.y, width, 1).intersection(row);
-        if !button.is_empty() {
-            targets.push((button, target));
-        }
-    }
+    push_spots(sessions_spots, (x, row.y), area, targets);
     let note = Rect {
         y: inner.y + 2,
         height: 1,

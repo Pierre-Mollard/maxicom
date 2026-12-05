@@ -229,6 +229,8 @@ pub struct FrameMap {
     /// The open popup's area, and the parts of it a click picks
     pub popup: Option<Rect>,
     pub popup_targets: Vec<(Rect, PopupTarget)>,
+    /// The cells of the popup's key hint buttons, hovered filled (see `popups::button_hover`)
+    pub popup_buttons: Vec<Rect>,
     /// The TX input's text, as drawn
     pub prompt: Option<PromptMap>,
     /// The search bar's query, as drawn
@@ -468,6 +470,7 @@ impl FrameMap {
         self.raw_rows = RawRows::default();
         self.popup = None;
         self.popup_targets.clear();
+        self.popup_buttons.clear();
         self.prompt = None;
         self.search_query = None;
         self.command_line = None;

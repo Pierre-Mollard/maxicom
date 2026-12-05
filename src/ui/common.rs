@@ -23,7 +23,10 @@ use crate::{
         ThemeConfig,
     },
     glyphs::drawn_text,
-    ui::{comments::COMMENT_BAR_IN_BORDER, popups::hint_spans},
+    ui::{
+        comments::COMMENT_BAR_IN_BORDER,
+        popups::{button_hover, hint_spans},
+    },
 };
 
 /// A copy cursor's ghost drawn on a selected cell (MAX-262): its style with both backgrounds
@@ -382,8 +385,9 @@ pub fn render_search_bar(
     right.push(Span::raw(" "));
     let right_width: usize = right.iter().map(Span::width).sum();
     let right_col = room.saturating_sub(right_width).max(left_width);
-    // where the hints start in the bar, after the counter and the two spaces before them
-    let hints_col = (right_col + counter_width + 2) as u16;
+    // where the hints start in the bar, after the counter and the two spaces before them; a
+    // button's column counts from the one before (see `hint_spans`)
+    let hints_col = (right_col + counter_width + 1) as u16;
 
     // under the view: on its bottom border, or the row the layout leaves it (MAX-218)
     let bar_y = area.y + area.height;
@@ -393,7 +397,7 @@ pub fn render_search_bar(
         .map(|(col, width, action)| ClickTarget {
             area: Rect::new(bar_x + hints_col + col, bar_y, width, 1),
             action,
-            hover: Some(*theme.ui.hover),
+            hover: Some(button_hover(theme)),
         })
         .collect();
     // the query, right after the kind and the label, and a column past it for its end

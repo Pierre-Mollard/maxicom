@@ -127,6 +127,9 @@ pub enum PopupTarget {
     SessionHit(usize),
     /// A list's scrollbar, as drawn: the frame map keeps it apart from the targets (MAX-221)
     Scrollbar(ScrollbarMap),
+    /// The cells of a key hint's button, pushed after its target by `push_spots`: the frame
+    /// map keeps them apart from the targets, for the button's own hover
+    Button,
     SessionConfirm,
     SessionCancel,
     Completion(usize),

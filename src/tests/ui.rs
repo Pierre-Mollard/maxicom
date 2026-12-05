@@ -7961,8 +7961,9 @@ fn right_click_pastes_on_the_cursor_row() {
 }
 
 /// MAX-131: the search bar's hints run on a click like their keys, in the border or on
-/// the last row; they and the border buttons are drawn in the hover style under the
-/// pointer, each on its own cells.
+/// the last row. Under the pointer a hint lights up as one button, filled in the keys'
+/// color: its key, its label, the space between and one on each side, not the next hint;
+/// the border buttons take the hover style, each on its own cells.
 /// How: a search opened with borders off then on; hover and clicks on its hints, then hover
 /// on `[≡]`.
 #[test]
@@ -7980,6 +7981,9 @@ fn search_hints_and_border_buttons_hover() {
             .modifier
             .contains(Modifier::REVERSED)
     };
+    let lit = |h: &Harness, (x, y): (u16, u16)| {
+        h.terminal.backend().buffer()[(x, y)].bg == h.theme.palette.secondary
+    };
 
     for borders in [false, true] {
         let mut h = Harness::line_mode_with(LineDisplayMode::Pretty, 100, 24, |s| {
@@ -7991,9 +7995,19 @@ fn search_hints_and_border_buttons_hover() {
         )));
         let rows = h.draw();
         let mode = cell_of(&rows, "Mode");
+        let (x, y) = mode;
         moved(&mut h, mode);
-        assert!(reversed(&h, mode), "borders {borders}");
-        assert!(!reversed(&h, cell_of(&rows, "Cancel")), "borders {borders}");
+        // "Tab Mode" and a space on each side
+        let key = x - 4;
+        assert!(
+            (key - 1..x + 5).all(|x| lit(&h, (x, y))),
+            "borders {borders}"
+        );
+        assert!(!lit(&h, (key - 2, y)), "borders {borders}");
+        assert!(!lit(&h, cell_of(&rows, "Cancel")), "borders {borders}");
+        // the key's cell runs it as the label's does
+        moved(&mut h, (key, y));
+        assert!(lit(&h, mode), "borders {borders}");
         click(&mut h, mode);
         assert_eq!(h.app.line_mode.search().mode_kind, SearchModeKind::RawBytes);
         let rows = h.draw();

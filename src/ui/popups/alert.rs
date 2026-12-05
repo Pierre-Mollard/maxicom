@@ -166,8 +166,14 @@ fn link_hints<'a>(
             (key(KeyBindingDialogAction::Close), "Quit"),
         ],
         None => {
+            // Enter quits too: an alias, one button with Esc
             let mut quit = key(KeyBindingDialogAction::Close);
-            quit.extend(key(KeyBindingDialogAction::Confirm));
+            let close = PopupTarget::Hint(KeyBindingDialogAction::Close);
+            quit.extend(
+                key(KeyBindingDialogAction::Confirm)
+                    .into_iter()
+                    .map(|(k, _)| (k, close)),
+            );
             vec![(directory, "Directory"), (quit, "Quit")]
         }
     };
@@ -258,18 +264,18 @@ pub fn render_error_popup(
     }
 
     lines.push(Line::from(""));
-    let hints = key_hints(
-        resolver,
-        false,
-        &[(
-            &[
-                KeyBindingDialogAction::Close,
-                KeyBindingDialogAction::Confirm,
-            ],
-            "Close",
-        )],
-        theme,
-    );
+    // Enter closes too: an alias, one button with Esc
+    let close = PopupTarget::Hint(KeyBindingDialogAction::Close);
+    let keys = [
+        KeyBindingDialogAction::Close,
+        KeyBindingDialogAction::Confirm,
+    ]
+    .into_iter()
+    .flat_map(|action| dialog_key(resolver, action))
+    .map(|(key, _)| (key, close))
+    .collect();
+    let (line, spots) = hint_spans([(keys, "Close")], theme);
+    let hints = Hints { line, spots };
 
     let tone = theme.palette.text_warn;
     render_alert(err.title, tone, lines, hints, frame, theme, targets)
