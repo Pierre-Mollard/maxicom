@@ -59,10 +59,10 @@ left = '''
 [ {mode} ](client_active?(bold sweep=api):prefix?(bg=secondary fg=black bold):mark?(bg=good fg=black bold):search?(bg=search fg=black bold):copy_raw?(bg=selection_raw fg=black bold):copy?(bg=selection fg=black bold):(fg=primary bold))\
     [|](muted prio=3)\
     [ {port}](link prio=3)\
-    [ |](muted prio=3)\
-    [ ](prio=2)\
+    [ |](device?muted:hide prio=3)\
+    [ ](device?:hide prio=2)\
     [{baud}](primary prio=2)\
-    [ ](prio=4)\
+    [ ](device?:hide prio=4)\
     [{framing}](prio=4)\
     [ |](term?muted:hide prio=4)\
     [ {cursor_keys}](term?muted:hide prio=4)'''
@@ -124,7 +124,7 @@ and the pan.
 | Variable | Value | Example |
 | --- | --- | --- |
 | `{mode}` | `TERM` or `LINE`, `COPY` while copy mode is on, `SRCH` while you type a search, `MARK` while a mark waits for its letter | `TERM` |
-| `{port}` | Device address, a saved link's name, or the device and count of a [group replay](capture.md#replaying-a-group) | `/dev/ttyUSB0`, `tcp://192.168.1.50:4000`, `board`, `ttyUSB0 · 12 sessions` |
+| `{port}` | Device address, a saved link's name, or the device and count of a [group replay](capture.md#replaying-a-group); `no device` before a link is picked | `/dev/ttyUSB0`, `tcp://192.168.1.50:4000`, `board`, `ttyUSB0 · 12 sessions` |
 | `{baud}` | Baud rate; `raw` or `telnet` for a raw or telnet TCP link | `115200` |
 | `{framing}` | Serial framing; `TCP` for a raw or telnet TCP link | `8N1` |
 | `{rx_bytes}` / `{tx_bytes}` | Received / transmitted bytes count | `1024` |
@@ -204,6 +204,7 @@ otherwise. Conditions chain:
 | `rec` | `logging` | A recording runs |
 | `session` | `backup` | The session backup runs |
 | `line_settings` | `serial` | The link has line settings: a serial port or an RFC 2217 link, not a raw or telnet TCP link whose bridge sets them |
+| `device` | `picked` | A device is picked, or a replay plays: not the `no device` wait of a start without one |
 | `add_cr` / `add_lf` | | Add CR / add LF is on |
 | `app_cursor` | `decckm` | Terminal mode, and the remote turned on the application cursor keys (`APP`) |
 | `sending` | `send_file` | A file is being sent (`send-file`, `upload`) |

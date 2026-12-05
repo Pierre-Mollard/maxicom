@@ -157,17 +157,8 @@ fn link_hints<'a>(
     confirm: Option<&'a str>,
     theme: &ThemeConfig,
 ) -> Hints<'a> {
-    let key = |action| {
-        let key = resolver.dialog_keys(action).into_iter().next();
-        key.map(|key| (key, PopupTarget::Hint(action)))
-            .into_iter()
-            .collect::<Vec<_>>()
-    };
-    let directory = KeyPattern {
-        code: KeyCode::Char('d'),
-        modifiers: KeyModifiers::NONE,
-    };
-    let directory = vec![(directory, PopupTarget::OpenDirectory)];
+    let key = |action| dialog_key(resolver, action);
+    let directory = letter('d', PopupTarget::OpenDirectory);
     let hints = match confirm {
         Some(label) => vec![
             (key(KeyBindingDialogAction::Confirm), label),
@@ -184,7 +175,28 @@ fn link_hints<'a>(
     Hints { line, spots }
 }
 
-/// Started without a device, the directory closed before one was picked (MAX-181)
+/// The first key of a dialog action, its hint's target
+fn dialog_key(
+    resolver: &KeyResolver,
+    action: KeyBindingDialogAction,
+) -> Vec<(KeyPattern, PopupTarget)> {
+    let key = resolver.dialog_keys(action).into_iter().next();
+    key.map(|key| (key, PopupTarget::Hint(action)))
+        .into_iter()
+        .collect()
+}
+
+/// A fixed letter of the link popups, not in the keymap, with its button's target
+fn letter(c: char, target: PopupTarget) -> Vec<(KeyPattern, PopupTarget)> {
+    let key = KeyPattern {
+        code: KeyCode::Char(c),
+        modifiers: KeyModifiers::NONE,
+    };
+    vec![(key, target)]
+}
+
+/// Started without a device, the directory closed before one was picked (MAX-181), or none
+/// to pick: past sessions can still be browsed (MAX-307)
 pub fn render_no_device_popup(
     resolver: &KeyResolver,
     frame: &mut Frame,
@@ -200,18 +212,18 @@ pub fn render_no_device_popup(
         )),
         Line::from(""),
         Line::from("No device is open."),
-        Line::from("Pick one in the directory."),
+        Line::from("Pick one in the directory,"),
+        Line::from("or browse past sessions."),
         Line::from(""),
     ];
-    let hints = key_hints(
-        resolver,
-        false,
-        &[
-            (&[KeyBindingDialogAction::Confirm], "Directory"),
-            (&[KeyBindingDialogAction::Close], "Quit"),
-        ],
-        theme,
-    );
+    let key = |action| dialog_key(resolver, action);
+    let hints = [
+        (key(KeyBindingDialogAction::Confirm), "Directory"),
+        (letter('j', PopupTarget::OpenSessions), "Sessions"),
+        (key(KeyBindingDialogAction::Close), "Quit"),
+    ];
+    let (line, spots) = hint_spans(hints, theme);
+    let hints = Hints { line, spots };
     let tone = theme.palette.text_warn;
     render_alert("No Device", tone, text, hints, frame, theme, targets)
 }

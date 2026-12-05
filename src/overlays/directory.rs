@@ -3,7 +3,7 @@ use std::{cell::Cell, collections::HashMap};
 use crossterm::event::KeyCode;
 
 use crate::{
-    configs::links::SavedLink,
+    configs::{KeyBindingAction, links::SavedLink},
     inputs::DialogAction,
     link::{
         Address, LinkConfig, LinkKind, Protocol,
@@ -83,6 +83,12 @@ impl Directory {
         self
     }
 
+    /// No port listed and no link saved; a links file that fails to read isn't empty: the
+    /// directory says why (MAX-307)
+    pub fn is_empty(&self) -> bool {
+        self.ports.is_empty() && self.links.as_ref().is_ok_and(Vec::is_empty)
+    }
+
     /// The rows of the tab shown
     fn len(&self) -> usize {
         match self.tab {
@@ -157,6 +163,10 @@ impl Directory {
             }
             DialogAction::Pick(PopupTarget::DirectoryRefresh) if ports => self.refresh(),
             DialogAction::Pick(PopupTarget::DirectoryTest) => return OverlayResponse::TestLinks,
+            // the past sessions, `j` moving down the rows (MAX-307)
+            DialogAction::Pick(PopupTarget::OpenSessions) => {
+                return OverlayResponse::Run(KeyBindingAction::Sessions);
+            }
             DialogAction::HandleKey(key) => match key.code {
                 KeyCode::Char('s') => return self.save_selected(),
                 KeyCode::Char('n') if !ports => return OverlayResponse::NewLink,
@@ -164,6 +174,7 @@ impl Directory {
                 KeyCode::Char('x') | KeyCode::Delete if !ports => return self.delete_selected(),
                 KeyCode::Char('r') if ports => self.refresh(),
                 KeyCode::Char('t') => return OverlayResponse::TestLinks,
+                KeyCode::Char('J') => return OverlayResponse::Run(KeyBindingAction::Sessions),
                 _ => {}
             },
             _ => {}

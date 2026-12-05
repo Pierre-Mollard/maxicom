@@ -24,7 +24,6 @@ maxicom prints these and exits.
 | `Argument error: Unknown argument '<arg>'.` | An option maxicom doesn't know | `maxicom --help` lists them |
 | `Argument error: Missing value for option '<option>'.` | An option that takes a value was last | Give its value: `-b 115200` |
 | `Argument error: Invalid baud rate '<value>'`, `Invalid delay '<value>'` | A value that isn't a number | |
-| `maxicom: No device: give one …` | No device given, none in `[link]`, no saved link, and no serial port found | Plug the board in, or give a device. See [Links](links.md#with-no-device-given). |
 | `maxicom: could not open the device: <reason>` | The port given exists but doesn't open | See [Opening a link](#opening-a-link) below |
 | `maxicom: could not open replay file <path>: not a recording (a .raw, its .meta or its folder)` | The path of `--replay` is a `.log` or another file | Give the recording's folder, `.raw` or `.meta`. See [Replay](capture.md#replay). |
 | `maxicom: could not open replay file <path>: <reason>` | The file doesn't open | The reason comes from the system |

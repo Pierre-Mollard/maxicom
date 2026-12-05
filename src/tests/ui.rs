@@ -4408,7 +4408,7 @@ fn directory_saved_tab() {
     h.app.set_links(Ok(crate::configs::LinksConfig::default()));
     open(&mut h);
     h.app.update(Action::Overlay(DialogAction::CycleNext));
-    assert!(has(&h.draw(), "No saved link for this machine"));
+    assert!(has(&h.draw(), "No saved link for this machine: n adds one"));
 }
 
 /// MAX-185: the form shows a row per field, the picked one marked with the cursor in it,
@@ -4703,6 +4703,121 @@ fn link_popups_name_a_saved_link() {
         assert!(has(&rows, "Port esp32 (/dev/ttyUSB0)"), "{rows:#?}");
         assert!(has(&rows, " LINE | esp32 |"), "{rows:#?}");
     }
+}
+
+/// MAX-307: the no device popup offers the past sessions, on `j` or a click on its hint,
+/// between the directory and quit.
+/// How: the popup drawn, its Sessions hint clicked; then `j` in it.
+#[test]
+fn no_device_popup_opens_the_sessions() {
+    use crossterm::event::KeyCode::Char;
+    let dir = std::env::temp_dir().join(format!(
+        "maxicom_test_{}_no_device_sessions",
+        std::process::id()
+    ));
+    let mut h = Harness::line_mode(LineDisplayMode::Pretty, 80, 24);
+    h.app.set_sessions_dir(Some(dir));
+    h.app
+        .update(Action::App(AppAction::OpenOverlay(Overlay::NoDevice)));
+    let rows = h.draw();
+    for row in [
+        "Pick one in the directory,",
+        "or browse past sessions.",
+        "Enter Directory · j Sessions · Esc Quit",
+    ] {
+        assert!(has(&rows, row), "{row}: {rows:#?}");
+    }
+    click(&mut h, cell_of(&rows, "Sessions"));
+    assert!(matches!(h.app.overlay(), Some(Overlay::Sessions(_))));
+
+    h.app
+        .update(Action::App(AppAction::OpenOverlay(Overlay::NoDevice)));
+    key_do(&mut h, Char('j'), KeyModifiers::NONE);
+    assert!(matches!(h.app.overlay(), Some(Overlay::Sessions(_))));
+}
+
+/// MAX-307: before a pick the status bar names no device, with one separator after it, and
+/// neither the placeholder's line settings nor a saved placeholder's "raw TCP"; a picked
+/// link keeps its name and line settings with their spaces.
+/// How: the app on `/dev/ttyUSB0`, its bar read, then started in the directory; then on a
+/// saved TCP link started in the directory.
+#[test]
+fn status_bar_says_no_device_before_a_pick() {
+    let mut h = Harness::line_mode(LineDisplayMode::Pretty, 80, 24);
+    let rows = h.draw();
+    let bar = rows.last().unwrap();
+    assert!(
+        bar.starts_with(" LINE | /dev/ttyUSB0 | 115200 8N1 "),
+        "{bar}"
+    );
+    h.app.start_in_directory(Vec::new(), None);
+    let rows = h.draw();
+    let bar = rows.last().unwrap();
+    // one separator: the line settings' own is hidden with them
+    assert!(bar.starts_with(" LINE | no device "), "{bar}");
+    assert_eq!(bar.matches('|').count(), 3, "{bar}");
+    for gone in ["ttyUSB0", "115200", "8N1"] {
+        assert!(!bar.contains(gone), "{gone}: {bar}");
+    }
+    assert_eq!(h.app.line_settings(), None);
+
+    let mut h = Harness::line_mode(LineDisplayMode::Pretty, 80, 24);
+    h.app = App::new(
+        h.app.settings().clone(),
+        KeyResolver::try_new(&KeyBindingsConfig::default()).unwrap(),
+        LinkConfig {
+            address: "tcp://127.0.0.1:9".parse().unwrap(),
+            ..LinkConfig::default()
+        },
+    );
+    let links = "[[link]]\nname = 'board'\naddress = 'tcp://127.0.0.1:9'\n";
+    h.app.set_links(Ok(toml::from_str(links).unwrap()));
+    h.app.start_in_directory(Vec::new(), None);
+    let rows = h.draw();
+    let bar = rows.last().unwrap();
+    assert!(bar.starts_with(" LINE | no device "), "{bar}");
+    for gone in ["board", "raw", "TCP"] {
+        assert!(!bar.contains(gone), "{gone}: {bar}");
+    }
+}
+
+/// MAX-307: the directory offers the past sessions at the end of its tabs' row, on `J` or a
+/// click; `j` still moves down the rows.
+/// How: two ports, `j`, the row read; a click on Sessions; the directory again and `J`.
+#[test]
+fn directory_opens_the_sessions() {
+    use crossterm::event::KeyCode::Char;
+    let dir = std::env::temp_dir().join(format!(
+        "maxicom_test_{}_directory_sessions",
+        std::process::id()
+    ));
+    let mut h = Harness::line_mode(LineDisplayMode::Pretty, 80, 24);
+    h.app.set_sessions_dir(Some(dir));
+    let current = h.app.link_config().address.clone();
+    let open = |h: &mut Harness| {
+        let ports = vec![current.to_string(), "/dev/ttyACM0".to_string()];
+        let directory = crate::overlays::Directory::new(ports, &current);
+        let overlay = Overlay::Directory(directory);
+        h.app.update(Action::App(AppAction::OpenOverlay(overlay)));
+    };
+    open(&mut h);
+    key_do(&mut h, Char('j'), KeyModifiers::NONE);
+    let Some(Overlay::Directory(directory)) = h.app.overlay() else {
+        panic!("no directory");
+    };
+    assert_eq!(directory.selected, 1);
+    let rows = h.draw();
+    let tabs = rows
+        .iter()
+        .find(|row| row.contains("Serial ports"))
+        .unwrap();
+    assert!(tabs.contains("J Sessions"), "{rows:#?}");
+    click(&mut h, cell_of(&rows, "Sessions"));
+    assert!(matches!(h.app.overlay(), Some(Overlay::Sessions(_))));
+
+    open(&mut h);
+    key_do(&mut h, Char('J'), KeyModifiers::SHIFT);
+    assert!(matches!(h.app.overlay(), Some(Overlay::Sessions(_))));
 }
 
 /// MAX-185: the delete question names the link and its address, with its keys.

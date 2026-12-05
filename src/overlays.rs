@@ -172,6 +172,8 @@ pub enum PopupTarget {
     DirectoryDelete,
     LinkFormField(LinkFormField),
     OpenDirectory,
+    /// The sessions button of the no device popup and the directory (MAX-307)
+    OpenSessions,
 }
 
 pub enum OverlayResponse {
@@ -302,9 +304,14 @@ impl Overlay {
     }
 
     /// A plain letter key goes to the popup before the popup keys (`q`, `j`...): the marks
-    /// popup jumps to the mark of that letter (MAX-164)
-    pub fn takes_letters(&self) -> bool {
-        matches!(self, Overlay::Marks(_))
+    /// popup jumps to the mark of that letter (MAX-164), the no device popup opens the
+    /// sessions on `j`, with no list to move in (MAX-307)
+    pub fn takes_letter(&self, letter: char) -> bool {
+        match self {
+            Overlay::Marks(_) => true,
+            Overlay::NoDevice => letter == 'j',
+            _ => false,
+        }
     }
 
     /// The link's own popups, up while it waits (no device picked yet, detached, lost): a
@@ -409,6 +416,9 @@ impl Overlay {
                 DialogAction::Close | DialogAction::Confirm => OverlayResponse::Quit,
                 _ => OverlayResponse::Handled,
             },
+            Overlay::NoDevice if opens_sessions(&action) => {
+                OverlayResponse::Run(KeyBindingAction::Sessions)
+            }
             Overlay::NoDevice => match action {
                 DialogAction::Confirm => OverlayResponse::Run(KeyBindingAction::Directory),
                 DialogAction::Close => OverlayResponse::Quit,
@@ -549,6 +559,16 @@ fn opens_directory(action: &DialogAction) -> bool {
     match action {
         DialogAction::Pick(PopupTarget::OpenDirectory) => true,
         DialogAction::HandleKey(key) => key.code == KeyCode::Char('d'),
+        _ => false,
+    }
+}
+
+/// `j`, or a click on its hint, in the no device popup: past sessions to browse with no
+/// device (MAX-307)
+fn opens_sessions(action: &DialogAction) -> bool {
+    match action {
+        DialogAction::Pick(PopupTarget::OpenSessions) => true,
+        DialogAction::HandleKey(key) => key.code == KeyCode::Char('j'),
         _ => false,
     }
 }

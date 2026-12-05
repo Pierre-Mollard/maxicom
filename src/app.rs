@@ -665,6 +665,8 @@ impl App {
     pub fn line_settings(&self) -> Option<CaptureLine> {
         match self.link_kind() {
             LinkKind::Replay => self.recorded_line(),
+            // the placeholder waiting for a pick has none of its own (MAX-307)
+            _ if self.is_device_unpicked() => None,
             kind if kind.has_line_settings() => Some(CaptureLine::of(&self.link.config().line)),
             _ => None,
         }

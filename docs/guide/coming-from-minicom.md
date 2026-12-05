@@ -79,7 +79,8 @@ most USB-UART boards don't wire those lines.
 ### No default device
 
 With no device given, maxicom opens on the directory. When there is no saved
-link and no serial port either, it tells you how to give one.
+link and no serial port either, it opens on a "No device" popup, where you can
+still browse your past sessions.
 
 ### The dialing directory is saved links
 

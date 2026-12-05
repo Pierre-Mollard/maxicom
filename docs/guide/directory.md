@@ -67,6 +67,10 @@ On top of the [popup keys](popups.md):
 | Serial ports | `s` | Save the selected port as a link |
 | Serial ports | `r` | List the ports again (USB ports come and go) |
 | Both | `t` | Test the ports and the saved links |
+| Both | `J` | Open the [session browser](capture.md#session-browser) |
+
+`J Sessions` at the end of the tabs' row opens it on a click too. `j` moves
+down the list, as in every popup.
 
 `n`, `e` and `s` open the saved link form, see
 [Saved links](saved-links.md#editing-in-the-app).

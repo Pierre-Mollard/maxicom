@@ -30,7 +30,7 @@ const TABS: [(DirectoryTab, &str); 2] = [
 ];
 /// What an empty list shows
 const EMPTY: &str = "No serial port found: plug one in, then r";
-const NO_LINK: &str = "No saved link for this machine";
+const NO_LINK: &str = "No saved link for this machine: n adds one";
 /// Under the tabs, over a list: what the test does, a port opened on Windows, which may reset a
 /// board, and a TCP link connected to (MAX-186), in words (MAX-274)
 #[cfg(windows)]
@@ -132,7 +132,13 @@ pub fn render_directory_popup(
         (width as u16, (listed + full) as u16 + HEADER)
     };
     let tab_widths: Vec<u16> = TABS.iter().map(|(_, t)| t.width() as u16 + 2).collect();
-    let tabs_width = tab_widths.iter().sum::<u16>() + tab_widths.len() as u16 - 1;
+    // the past sessions at the end of the tabs' row, a place to go as they are (MAX-307)
+    let sessions = key('J').map(|key| (key, PopupTarget::OpenSessions));
+    let (sessions, sessions_spots) =
+        hint_spans([(sessions.into_iter().collect(), "Sessions")], theme);
+    let sessions_width = sessions.width() as u16;
+    let tabs_width =
+        tab_widths.iter().sum::<u16>() + tab_widths.len() as u16 - 1 + 2 + sessions_width;
     // the larger of both tabs, so switching keeps the size
     let (saved, ports) = (size(DirectoryTab::Saved), size(DirectoryTab::Ports));
     // never narrower than it was: a state gets shorter as a test ends
@@ -156,6 +162,21 @@ pub fn render_directory_popup(
     }
 
     render_tabs(directory.tab, &tab_widths, frame, inner, theme, targets);
+    let row = Rect { height: 1, ..inner }.intersection(inner);
+    let x = row.right().saturating_sub(sessions_width);
+    let at = Rect {
+        x,
+        width: sessions_width,
+        ..row
+    }
+    .intersection(row);
+    frame.render_widget(Paragraph::new(sessions), at);
+    for (start, width, target) in sessions_spots {
+        let button = Rect::new(x.saturating_add(start), row.y, width, 1).intersection(row);
+        if !button.is_empty() {
+            targets.push((button, target));
+        }
+    }
     let note = Rect {
         y: inner.y + 2,
         height: 1,

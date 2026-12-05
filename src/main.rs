@@ -331,7 +331,7 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
 
     // no device named: the directory on the ports the system lists and the saved links, the
     // link waiting on the first port, else the first link, until one is picked; with none,
-    // how to give one (MAX-181, MAX-185)
+    // the no device popup (MAX-181, MAX-185, MAX-307)
     let (link_config, pick_from) = match address {
         Some(address) => (LinkConfig { address, line }, None),
         // the directory waits for a pick nobody makes (MAX-293)
@@ -346,13 +346,11 @@ fn run() -> Result<ExitCode, Box<dyn std::error::Error>> {
             let ports = link::serial::port_names();
             let first_link = saved.first().map(|link| link.address.as_str());
             let first = ports.first().map(String::as_str).or(first_link);
-            let Some(Ok(address)) = first.map(str::parse) else {
-                eprintln!(
-                    "maxicom: No device: give one (maxicom -D <device>), or set `device` in \
-                     [link] of config.toml.\nNo serial port found."
-                );
-                return Ok(ExitCode::from(EXIT_USAGE));
-            };
+            // nothing listed nor saved: a placeholder that never opens, the past sessions
+            // still there to browse (MAX-307)
+            let address = first
+                .and_then(|first| first.parse().ok())
+                .unwrap_or_else(|| Address::Serial(String::new()));
             (LinkConfig { address, line }, Some(ports))
         }
     };

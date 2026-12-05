@@ -245,6 +245,11 @@ starts.
 left, for any device, as a tree. It opens on the session running now, with the
 groups above it open.
 
+Before a link is picked, the "No device" popup opens it with `j` and the
+[directory](directory.md) with `J`. So you can start maxicom just to read
+past sessions, with no board plugged in. See
+[With nothing to pick](links.md#with-nothing-to-pick).
+
 The right side shows what is selected. For a session, that's its device,
 format, times, size and last lines. For a group, it's how many sessions it
 holds, the time they span, their size, and the last lines of its newest

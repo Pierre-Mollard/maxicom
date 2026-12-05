@@ -439,11 +439,14 @@ pub fn handle_event(event: Event, app: &App) -> Action {
             let is_text_input = app.overlay().map_or_else(|| false, |o| o.is_text_input());
 
             // the marks popup jumps on a letter, `q` and `j` too (MAX-164)
-            let plain_letter = matches!(key_event.code, KeyCode::Char(c) if c.is_ascii_lowercase())
-                && !key_event
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-            if plain_letter && app.overlay().is_some_and(Overlay::takes_letters) {
+            let plain = !key_event
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+            if let KeyCode::Char(letter) = key_event.code
+                && letter.is_ascii_lowercase()
+                && plain
+                && app.overlay().is_some_and(|o| o.takes_letter(letter))
+            {
                 return Action::Overlay(DialogAction::HandleKey(key_event));
             }
 

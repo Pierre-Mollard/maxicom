@@ -16,8 +16,18 @@ written with 0.1.6 holds them in `left` and `right` of `[ui.status_bar]`:
 delete the two to get the new default, or write `client_active` in place of
 both.
 
+Before a link is picked, the default status bar now hides the separator
+after `{port}` with the new `device` condition (see Changed). In a
+`config.toml` written with 0.1.6, the bar shows an extra `|` there: change
+`[ |](muted prio=3)` after `{port}` in `left` to
+`[ |](device?muted:hide prio=3)`.
+
 ### Added
 
+- maxicom starts with no device given, no serial port and no saved link: on
+  the "No device" popup, where `j` opens the session browser. You can read
+  and replay past sessions with no board plugged in. The directory opens the
+  session browser too, with `J` or a click on `J Sessions`.
 - Search past sessions: `/` (oldest first) or `?` (newest first) in the
   session browser searches the selected session or group, Tab every session.
   A wheel turns while the files are read, then the hits are listed with
@@ -46,6 +56,10 @@ both.
 
 ### Changed
 
+- Before a link is picked, the status bar says `no device` instead of the
+  first port or saved link waiting behind, without its line settings. The
+  new status bar condition `device` (`picked`) is true once a link is picked
+  or a replay plays.
 - A program's `notify` goes in its own notification box, and stays there
   when it disconnects.
 - An API program at work shows everything at once: the mode badge's sweep,
@@ -58,6 +72,8 @@ both.
 
 ### Fixed
 
+- Stopping a replay started before any link was picked opened the first
+  port, which can reset a board. The link now waits for a pick again.
 - The session browser said "No session folder" in a maxicom started on a
   replay (`--replay`): it lists the session backups there too.
 - A group of sessions recorded in a terminal of another size than the window

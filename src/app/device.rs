@@ -91,16 +91,22 @@ impl App {
         }
     }
 
-    /// Started without a device while the system lists `ports` or a link is saved (MAX-181,
-    /// MAX-185): the directory open to pick one, the link waiting detached on the first
-    /// (nothing opens on its own: an open can reset a board). The port picked starts as a switch
-    /// does, once open: its last session restored, then its backup (MAX-187)
+    /// Started without a device (MAX-181, MAX-185): the directory open to pick one, the link
+    /// waiting detached on the first (nothing opens on its own: an open can reset a board).
+    /// With no port listed and no link saved, the no device popup instead, the link waiting
+    /// on a placeholder: past sessions can still be browsed (MAX-307). The port picked starts
+    /// as a switch does, once open: its last session restored, then its backup (MAX-187)
     pub fn start_in_directory(&mut self, ports: Vec<String>, sessions_dir: Option<PathBuf>) {
         self.sessions_dir = sessions_dir;
         self.device_unpicked = true;
         self.link.start(None);
         self.link.detach();
-        self.open_directory(ports);
+        let directory = self.directory(ports);
+        let popup = match directory.is_empty() {
+            true => Overlay::NoDevice,
+            false => Overlay::Directory(directory),
+        };
+        self.open_overlay(popup);
     }
 
     pub fn is_device_unpicked(&self) -> bool {
@@ -1180,11 +1186,14 @@ impl App {
         self.emit(Event::ReplayStopped {
             cause: Cause::from(origin),
         });
-        if self.stop_replay() {
+        if !self.stop_replay() {
+            notes.push(Note::info("Replay stopped"));
+        } else if self.device_unpicked {
+            // before a pick, the link waits again unopened: an open can reset a board (MAX-307)
+            self.link.detach();
+        } else {
             notes.extend(self.begin_open(OpenFor::Start));
             self.publish_opening(origin);
-        } else {
-            notes.push(Note::info("Replay stopped"));
         }
         Report::from(notes)
     }

@@ -10,7 +10,8 @@ maxicom /dev/ttyUSB0 -b 921600   # another baud rate
 ```
 
 The default is 115200 8N1. With no port given, maxicom opens on the
-directory: pick a port with the arrows and press Enter.
+directory: pick a port with the arrows and press Enter. With no port at all,
+it opens on a "No device" popup, where `j` lists your past sessions.
 
 ## 2. Type
 

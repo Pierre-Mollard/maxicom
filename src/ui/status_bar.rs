@@ -112,6 +112,7 @@
 //! | `add_cr`                        | —                                          | Add CR is on: a received LF read as CR LF (`add_cr`)     |
 //! | `add_lf`                        | —                                          | Add LF is on: a received CR read as CR LF (`add_lf`)     |
 //! | `line_settings`                 | `serial`                                   | Line settings to show: a serial port, a replayed session |
+//! | `device`                        | `picked`                                   | A device is picked, or a replay plays: not `no device`   |
 //! | `sending`                       | `send_file`                                | A file is being sent (`send-file`, `upload`)             |
 //! | `armed`                         | `trigger`                                  | A trigger is armed, ready to fire (`triggers.toml`)      |
 //! | `mashing`                       | `mash`                                     | `mash` sends its text, waiting for the other one         |
@@ -630,6 +631,7 @@ impl Var {
             None if self == Self::Port && app.replay_group().is_some() => {
                 out.push_str(&app.replay_group_label().unwrap_or_default());
             }
+            None if self == Self::Port && no_device(app) => out.push_str(NO_DEVICE),
             // a saved link by its name, short already (MAX-185)
             None if compact && self == Self::Port => match app.link_name() {
                 Some(name) => out.push_str(name),
@@ -677,6 +679,7 @@ impl Var {
             Self::Port if app.replay_group().is_some() => {
                 write!(out, "{}", app.replay_group_label().unwrap_or_default())
             }
+            Self::Port if no_device(app) => write!(out, "{NO_DEVICE}"),
             Self::Port => match app.link_name() {
                 Some(name) => write!(out, "{name}"),
                 None => write!(out, "{}", app.link_config().address.label()),
@@ -692,6 +695,8 @@ impl Var {
             Self::Framing if app.link_kind() == LinkKind::Replay => {
                 write!(out, "{}", replay_state(app))
             }
+            // the placeholder's aren't a link's (MAX-307)
+            Self::Baud | Self::Framing if no_device(app) => Ok(()),
             // the bridge sets them: what the stream is and the link kind, read as "raw TCP"
             Self::Baud | Self::Framing
                 if let Some([baud, framing]) = app.link_kind().line_stand_in() =>
@@ -832,6 +837,8 @@ enum Cond {
     NewData,
     Mouse,
     LineSettings,
+    /// A device picked, or a replay in its place: not the placeholder before a pick (MAX-307)
+    Device,
     Sending,
     Armed,
     Mashing,
@@ -880,6 +887,7 @@ impl Cond {
             "new_data" | "unread" | "missed" => Self::NewData,
             "mouse" => Self::Mouse,
             "line_settings" | "serial" => Self::LineSettings,
+            "device" | "picked" => Self::Device,
             "sending" | "send_file" => Self::Sending,
             "armed" | "trigger" => Self::Armed,
             "mashing" | "mash" => Self::Mashing,
@@ -940,6 +948,7 @@ impl Cond {
             Self::NewData => app.is_new_content_missed(),
             Self::Mouse => app.settings().ui.mouse,
             Self::LineSettings => app.line_settings().is_some(),
+            Self::Device => !no_device(app),
             Self::Sending => app.transfer().is_some(),
             Self::Armed => app.triggers().iter().any(|trigger| trigger.is_armed()),
             Self::Mashing => app.mash().is_some(),
@@ -1309,9 +1318,20 @@ fn swept_spans(
         .collect()
 }
 
+/// What `{port}` shows before a device is picked (MAX-307)
+const NO_DEVICE: &str = "no device";
+
+/// No device picked yet, and no replay in its place: the link is only a placeholder (MAX-307)
+fn no_device(app: &App) -> bool {
+    app.is_device_unpicked() && app.link_kind() != LinkKind::Replay
+}
+
 /// The current link's color in the session browser: the one it's saved with (MAX-201), else by
 /// the name its sessions take
 fn link_color(palette: &PaletteColors, app: &App) -> Color {
+    if no_device(app) {
+        return palette.text_muted;
+    }
     let address = &app.link_config().address;
     app.saved_color(address)
         .unwrap_or_else(|| palette.link_color(&address.file_tag()))

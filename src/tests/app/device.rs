@@ -1331,6 +1331,113 @@ fn start_in_directory_opens_nothing_until_picked() {
     assert!(tried, "{:?}", toasts(&app));
 }
 
+/// MAX-307: a replay started before any pick, then stopped, gives back the waiting link
+/// unopened: the placeholder port isn't opened (an open can reset a board), no device is
+/// picked yet, and the no device popup comes back.
+/// How: a TCP listener as the placeholder port, a replay of a small file, the stop, polls
+/// past `REOPEN_EVERY`.
+#[test]
+fn replay_stopped_before_a_pick_opens_nothing() {
+    let (listener, address) = listener();
+    listener.set_nonblocking(true).unwrap();
+    let mut app = app_on(&address);
+    app.start_in_directory(vec![address.clone()], None);
+    app.close_overlay();
+    let path = std::env::temp_dir().join(format!(
+        "maxicom_test_{}_unpicked_replay.raw",
+        std::process::id()
+    ));
+    std::fs::write(&path, b"replayed\r\n").unwrap();
+    app.dispatch(Action::App(AppAction::Replay {
+        path: path.clone(),
+        delay: Duration::ZERO,
+    }));
+    assert_eq!(app.link_kind(), LinkKind::Replay);
+    poll_until(&mut app, "finished", App::is_replay_ended);
+
+    app.dispatch(Action::App(AppAction::StopReplay));
+    let mut buffer = [0; 256];
+    let start = Instant::now();
+    while start.elapsed() < REOPEN_EVERY * 2 {
+        app.poll_link(&mut buffer).unwrap();
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        listener.accept().is_err(),
+        "the placeholder port was opened"
+    );
+    assert!(!app.link.is_open());
+    assert!(app.is_device_unpicked());
+    // as the loop's dispatch brings it back
+    app.restore_link_popup();
+    assert!(matches!(app.overlay(), Some(Overlay::NoDevice)));
+    let _ = std::fs::remove_file(&path);
+}
+
+/// MAX-307: started with no port listed and no link saved, the app waits on a placeholder
+/// it never opens, with the no device popup up instead of an empty directory; Enter there
+/// still opens the directory, `j` the past sessions, and closing them brings the popup
+/// back. A saved link alone is enough for the directory.
+/// How: the placeholder of main, polls past `REOPEN_EVERY` with the link's events read,
+/// Enter in the popup; `j` then Esc; then a saved link and no port.
+#[test]
+fn start_with_nothing_waits_on_the_no_device_popup() {
+    use crate::inputs::DialogAction;
+    let mut app = App::new(
+        SettingsConfig::default(),
+        KeyResolver::try_new(&KeyBindingsConfig::default()).unwrap(),
+        LinkConfig {
+            address: Address::Serial(String::new()),
+            ..LinkConfig::default()
+        },
+    );
+    let since = app.events.last();
+    app.start_in_directory(Vec::new(), None);
+    assert!(app.is_device_unpicked());
+    assert!(matches!(app.overlay(), Some(Overlay::NoDevice)));
+    let mut buffer = [0; 256];
+    let start = Instant::now();
+    while start.elapsed() < REOPEN_EVERY * 2 {
+        app.poll_link(&mut buffer).unwrap();
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!app.link.is_open());
+    let kinds = [
+        "link-opening",
+        "link-opened",
+        "link-not-opened",
+        "reattach-failed",
+    ];
+    assert_eq!(events_of(&app, since, &kinds), []);
+    assert!(!app.recorder.has_session());
+
+    app.dispatch(Action::Overlay(DialogAction::Confirm));
+    let Some(Overlay::Directory(directory)) = app.overlay() else {
+        panic!("no directory");
+    };
+    assert!(directory.is_empty());
+
+    // MAX-307 (step 2): `j` there opens the past sessions, closing them brings it back
+    app.close_overlay();
+    let sessions = std::env::temp_dir().join(format!(
+        "maxicom_test_{}_nothing_sessions",
+        std::process::id()
+    ));
+    app.set_sessions_dir(Some(sessions));
+    app.restore_link_popup();
+    let j = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('j'));
+    app.dispatch(Action::Overlay(DialogAction::HandleKey(j)));
+    assert!(matches!(app.overlay(), Some(Overlay::Sessions(_))));
+    app.dispatch(Action::Overlay(DialogAction::Close));
+    assert!(matches!(app.overlay(), Some(Overlay::NoDevice)));
+
+    let mut app = app_on("tcp://127.0.0.1:9");
+    let links = "[[link]]\nname = 'board'\naddress = 'tcp://127.0.0.1:9'\n";
+    app.set_links(Ok(toml::from_str(links).unwrap()));
+    app.start_in_directory(Vec::new(), None);
+    assert!(matches!(app.overlay(), Some(Overlay::Directory(_))));
+}
+
 /// MAX-181: a reattach that fails (the port taken by another program meanwhile) leaves the
 /// link detached, not retrying, its popup back; `d` there opens the directory, where the
 /// port isn't "in use" and is tested, and closing the directory brings the popup back.

@@ -82,8 +82,17 @@ maxicom takes the device from `[link]` in `config.toml` (see
 [directory](directory.md) with nothing open, and you pick a link there.
 
 If you close the directory without picking one, a "No device" popup asks you
-to pick one (Enter) or quit (Esc). With no saved link and no serial port at
-all, maxicom stops and tells you how to give a device.
+to pick one (Enter), browse the past sessions (`j`) or quit (Esc). Until you
+pick a link, the status bar says `no device`.
+
+### With nothing to pick
+
+With no saved link and no serial port at all, maxicom starts on the "No
+device" popup. You can still read and replay your past sessions there: `j`
+opens the [session browser](capture.md#session-browser), with no board
+plugged in. When a replay stops, the popup comes back. Once a board is
+plugged in, Enter opens the directory, which lists the ports each time it
+opens.
 
 ## Switching links
 
@@ -197,6 +206,9 @@ While a link is detached, lost, or not picked yet, a popup says so:
 | Detached | Attaches the link again | Opens the directory | Quits maxicom |
 | Connection Lost | Quits maxicom | Opens the directory | Quits maxicom |
 | No device | Opens the directory | | Quits maxicom |
+
+In the "No device" popup, `j` opens the
+[session browser](capture.md#session-browser).
 
 You don't have to answer a "Connection Lost": the link comes back by itself
 when the device does.
