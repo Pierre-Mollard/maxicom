@@ -64,13 +64,80 @@ mkdir -p ~/.local/bin
 mv maxicom-x86_64-unknown-linux-musl/maxicom ~/.local/bin/
 ```
 
-`SHA256SUMS`, next to the archives, lets you check a download with
-`sha256sum --check --ignore-missing SHA256SUMS`.
-
 The binaries aren't signed. If macOS refuses to open maxicom because the
 developer can't be verified, remove the quarantine flag the browser put on
 it: `xattr -d com.apple.quarantine maxicom`. On Windows, SmartScreen may
 warn the first time; choose **More info**, then **Run anyway**.
+
+### Debian, Ubuntu, Fedora and RHEL packages
+
+Since 0.1.7, each release also comes with a `.deb` and an `.rpm` of the same
+static binary, for both processors:
+`maxicom-<processor>-unknown-linux-musl.deb` and `.rpm`. They install
+`maxicom` in `/usr/bin`, the [shell completion](shell-completion.md) scripts
+where bash, zsh and fish look for them, and the README and licenses. They
+depend on nothing, so one package installs on old and new releases alike,
+from RHEL 7 on.
+
+```bash
+curl -LO https://github.com/Pierre-Mollard/maxicom/releases/latest/download/maxicom-x86_64-unknown-linux-musl.deb
+sudo apt install ./maxicom-x86_64-unknown-linux-musl.deb
+
+curl -LO https://github.com/Pierre-Mollard/maxicom/releases/latest/download/maxicom-x86_64-unknown-linux-musl.rpm
+sudo dnf install ./maxicom-x86_64-unknown-linux-musl.rpm   # yum on RHEL 7, zypper on openSUSE
+```
+
+The `.rpm` is signed with maxicom's release key. Import the key once, after
+checking its fingerprint is
+`56D2 1518 A53B C20E F5F9  DB64 584C C193 0BDB FEFF`:
+
+```bash
+curl -LO https://github.com/Pierre-Mollard/maxicom/releases/latest/download/maxicom-rpm.asc
+gpg --show-keys maxicom-rpm.asc
+sudo rpm --import maxicom-rpm.asc
+```
+
+`dnf` and `rpm` then check the package's signature as they install it, and
+`rpm -K maxicom-x86_64-unknown-linux-musl.rpm` checks it alone. Without the
+key, `dnf` still installs the package with a warning, and plain `rpm -i`
+refuses it on recent Fedora, which requires signatures.
+
+They come from no package repository, so the system doesn't update them:
+install the next release's the same way. `sudo apt remove maxicom` or
+`sudo dnf remove maxicom` removes it. You still join the serial port's group
+yourself, see [Permissions](#permissions).
+
+### Check a download
+
+`SHA256SUMS`, next to the archives, says whether a download arrived whole. In
+the folder holding the archive:
+
+```bash
+curl -LO https://github.com/Pierre-Mollard/maxicom/releases/latest/download/SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+Since 0.1.7, every file of a release is also attested: GitHub signs that it
+was built by maxicom's release workflow, from this repository, at the
+release's tag. The [GitHub CLI](https://cli.github.com) checks it, and can
+require the tag:
+
+```bash
+gh attestation verify maxicom-x86_64-unknown-linux-musl.tar.gz \
+  --repo Pierre-Mollard/maxicom --source-ref refs/tags/v0.1.7
+```
+
+It fails for a file changed after the build, or built anywhere else.
+
+`maxicom-sbom.cdx.json` is the release's software bill of materials, in
+CycloneDX: every crate built into maxicom for every platform, with its
+version and license, as `Cargo.lock` pins them. It is attested too, for each
+archive:
+
+```bash
+gh attestation verify maxicom-x86_64-unknown-linux-musl.tar.gz \
+  --repo Pierre-Mollard/maxicom --predicate-type https://cyclonedx.org/bom
+```
 
 ## Build from source
 
@@ -135,6 +202,25 @@ older console window isn't tested.
 
 There is no group to join, but only one program can open a port at a time.
 Close the Arduino IDE's serial monitor or PuTTY first.
+
+### The installer
+
+Since 0.1.7, each release also comes with `maxicom-x86_64-pc-windows-msvc.msi`.
+It installs maxicom in `C:\Program Files\maxicom\bin`, with the README and
+the licenses one folder up, and adds that folder to the system `PATH`: open a
+new terminal and `maxicom` runs from anywhere. It needs administrator
+rights. A newer `.msi` replaces the version installed; **Installed apps** in
+the Settings (or `msiexec /x maxicom-x86_64-pc-windows-msvc.msi`) removes it.
+
+The installer asks where to install and lets you leave out the `PATH`
+change. For a silent install, as a deployment tool does:
+
+```powershell
+msiexec /i maxicom-x86_64-pc-windows-msvc.msi /qn
+```
+
+Like the `.zip`, the installer isn't signed: SmartScreen may warn before it
+runs.
 
 ## WSL2
 

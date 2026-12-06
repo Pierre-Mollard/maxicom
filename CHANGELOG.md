@@ -72,6 +72,20 @@ to get the new `[comments]` section, `narration_banner` in `[ui]`,
   `profiles` now do in a trigger's or a profile's line: the keys by where
   they work, the session backups, the saved links and ports, the plots with
   their last values.
+- A `.deb` and an `.rpm` for Linux on each release, x86_64 and aarch64: the
+  static binary, the shell completions and the docs, no dependency, so they
+  install on Debian, Ubuntu, Fedora, openSUSE and RHEL 7 to 10. The `.rpm`
+  is signed with maxicom's release key, `maxicom-rpm.asc` on the release. See
+  [the packages](https://pierre-mollard.github.io/maxicom/install.html#debian-ubuntu-fedora-and-rhel-packages).
+- A Windows installer on each release, `maxicom-x86_64-pc-windows-msvc.msi`:
+  maxicom in Program Files and on the `PATH`, a newer one replacing it,
+  silent installs with `msiexec /qn`. See
+  [the installer](https://pierre-mollard.github.io/maxicom/install.html#the-installer).
+- Each release carries an SBOM (`maxicom-sbom.cdx.json`, CycloneDX: every
+  crate built in, with its version and license), and all its files are
+  attested: `gh attestation verify` checks that a download was built by
+  maxicom's release workflow at the release's tag. See
+  [Check a download](https://pierre-mollard.github.io/maxicom/install.html#check-a-download).
 - The directory finds more on Linux, without opening or connecting to
   anything:
   - a USB port's udev names (`/dev/serial/by-id/...`, your own rules'

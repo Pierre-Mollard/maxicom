@@ -34,6 +34,38 @@ pkg-fmt = "tgz"
 [package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
 pkg-fmt = "zip"
 
+# The .deb and .rpm of a release (release.yml), built from the static musl
+# binary: no dependency, any distribution. `target/release` is the --target's
+# folder there. The completions go where each shell looks for a package's
+# own scripts, which differ between Debian and Fedora for zsh
+[package.metadata.deb]
+section = "comm"
+extended-description = """\
+A serial terminal for embedded work: line mode and a full terminal emulator, \
+session backups, triggers, plots, file transfers, and an API and MCP server \
+for scripts and AI agents."""
+assets = [
+    ["target/release/maxicom", "usr/bin/", "755"],
+    ["README.md", "usr/share/doc/maxicom/", "644"],
+    ["LICENSE-MIT", "usr/share/doc/maxicom/", "644"],
+    ["LICENSE-APACHE", "usr/share/doc/maxicom/", "644"],
+    ["src/completion/maxicom.bash", "usr/share/bash-completion/completions/maxicom", "644"],
+    ["src/completion/maxicom.zsh", "usr/share/zsh/vendor-completions/_maxicom", "644"],
+    ["src/completion/maxicom.fish", "usr/share/fish/vendor_completions.d/maxicom.fish", "644"],
+]
+
+[package.metadata.generate-rpm]
+auto-req = "no"
+assets = [
+    { source = "target/release/maxicom", dest = "/usr/bin/maxicom", mode = "755" },
+    { source = "README.md", dest = "/usr/share/doc/maxicom/README.md", mode = "644", doc = true },
+    { source = "LICENSE-MIT", dest = "/usr/share/licenses/maxicom/LICENSE-MIT", mode = "644", doc = true },
+    { source = "LICENSE-APACHE", dest = "/usr/share/licenses/maxicom/LICENSE-APACHE", mode = "644", doc = true },
+    { source = "src/completion/maxicom.bash", dest = "/usr/share/bash-completion/completions/maxicom", mode = "644" },
+    { source = "src/completion/maxicom.zsh", dest = "/usr/share/zsh/site-functions/_maxicom", mode = "644" },
+    { source = "src/completion/maxicom.fish", dest = "/usr/share/fish/vendor_completions.d/maxicom.fish", mode = "644" },
+]
+
 [profile.profiling]
 inherits = "release"
 debug = true

@@ -4,7 +4,11 @@
 # GitHub release of that tag. The release is created with the tag's CHANGELOG
 # section as notes; if it already exists, only the files are replaced.
 # Linux builds are static (musl): they need no glibc, so they run on old
-# distros (RHEL 8) as well as new ones. Then the Homebrew tap is bumped to it.
+# distros (RHEL 8) as well as new ones, and are also packed as a .deb and an
+# .rpm; Windows gets an .msi too. The release also carries an SBOM of the
+# crates built in, and every file of it is attested: GitHub signs that it was
+# built here, from this tag (`gh attestation verify`). Then the Homebrew tap
+# is bumped to it.
 name: Release
 
 on:
@@ -72,12 +76,59 @@ jobs:
             cp "target/${{ matrix.target }}/release/maxicom" "$name"/
             tar czf "$name.tar.gz" "$name"
           fi
+      # The .deb and .rpm, from the same static binary: Cargo.toml's
+      # [package.metadata.deb] and [package.metadata.generate-rpm]
+      - if: contains(matrix.target, 'linux-musl')
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb,cargo-generate-rpm
+      - if: contains(matrix.target, 'linux-musl')
+        name: Packages
+        env:
+          RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
+        run: |
+          name="maxicom-${{ matrix.target }}"
+          cargo deb --no-build --no-strip --target ${{ matrix.target }} -o "$name.deb"
+          # The .rpm is signed with the release key, whose public half is
+          # packaging/rpm/maxicom-rpm.asc: the secret must be that key. Without
+          # the secret (a fork), the .rpm is left unsigned
+          sign=()
+          if [ -n "$RPM_SIGNING_KEY" ]; then
+            key="$RUNNER_TEMP/rpm-signing-key.asc"
+            printf '%s\n' "$RPM_SIGNING_KEY" > "$key"
+            fpr() { gpg --show-keys --with-colons "$1" | awk -F: '$1 == "fpr" { print $10; exit }'; }
+            if [ "$(fpr "$key")" != "$(fpr packaging/rpm/maxicom-rpm.asc)" ]; then
+              echo "::error::RPM_SIGNING_KEY isn't the key of packaging/rpm/maxicom-rpm.asc"
+              exit 1
+            fi
+            sign=(--signing-key "$key")
+          else
+            echo "::warning::no RPM_SIGNING_KEY secret, the .rpm is not signed"
+          fi
+          # xz: RHEL 7's rpm can't read the default zstd
+          cargo generate-rpm --target ${{ matrix.target }} --payload-compress xz \
+            "${sign[@]}" -o "$name.rpm"
+          rm -f "$RUNNER_TEMP/rpm-signing-key.asc"
+      # The .msi: wix/main.wxs (made by `cargo wix init`, its UpgradeCode kept
+      # so a new version replaces the old), built with the WiX v3 of the
+      # runner image. It installs to Program Files and adds maxicom to PATH
+      - if: runner.os == 'Windows'
+        run: cargo install --locked cargo-wix@0.3.9
+      - if: runner.os == 'Windows'
+        name: Installer
+        shell: bash
+        run: |
+          cargo wix --no-build --nocapture --target ${{ matrix.target }} \
+            -o "maxicom-${{ matrix.target }}.msi"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
           path: |
             maxicom-*.tar.gz
             maxicom-*.zip
+            maxicom-*.deb
+            maxicom-*.rpm
+            maxicom-*.msi
           if-no-files-found: error
 
   # Dynamic glibc builds, pinned to old glibc versions with cargo-zigbuild, to
@@ -138,6 +189,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # the attestations: a Sigstore certificate for this workflow, then stored
+      # on the repository
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -146,9 +202,41 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-cyclonedx
+      # every crate built into maxicom, for every target the release ships, as
+      # Cargo.lock pins them, build-time crates included
+      - name: SBOM
+        run: |
+          cargo cyclonedx --format json --spec-version 1.6 --target all \
+            --override-filename maxicom-sbom.cdx
+          mv maxicom-sbom.cdx.json dist/
+      # the public key the .rpm is signed with, for `rpm --import`
+      - run: cp packaging/rpm/maxicom-rpm.asc dist/
       - name: Checksums
         working-directory: dist
         run: sha256sum maxicom-* > SHA256SUMS
+      # An attestation names the ref the run started on as the source. A rerun
+      # by hand started from a branch builds the tag but would name the
+      # branch: it attests nothing (start it from the tag instead)
+      - if: github.ref != format('refs/tags/{0}', env.TAG)
+        run: |
+          echo "::warning::started from $GITHUB_REF, not refs/tags/$TAG: no attestation"
+      # one provenance attestation for every file of SHA256SUMS: the archives
+      # and the SBOM, and any file added there later
+      - name: Attest where the files were built
+        if: github.ref == format('refs/tags/{0}', env.TAG)
+        uses: actions/attest@v4
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - name: Attest the SBOM of the files
+        if: github.ref == format('refs/tags/{0}', env.TAG)
+        uses: actions/attest@v4
+        with:
+          subject-checksums: dist/SHA256SUMS
+          sbom-path: dist/maxicom-sbom.cdx.json
       - name: Notes from the CHANGELOG section of the tag
         run: |
           awk -v v="${TAG#v}" '
