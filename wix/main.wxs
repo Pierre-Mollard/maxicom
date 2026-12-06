@@ -89,10 +89,16 @@
             <Directory Id='$(var.PlatformProgramFilesFolder)' Name='PFiles'>
                 <Directory Id='APPLICATIONFOLDER' Name='maxicom'>
                     <!-- the README and the licenses next to `bin`, as in the .zip -->
-                    <Component Id='License' Guid='*'>
+                    <!-- one file a component: WiX v3 makes a component's GUID itself (`*`)
+                         only when its key file is its only unversioned one (LGHT0367) -->
+                    <Component Id='LicenseMit' Guid='*'>
                         <File Id='LicenseMit' Name='LICENSE-MIT' DiskId='1' Source='LICENSE-MIT' KeyPath='yes'/>
-                        <File Id='LicenseApache' Name='LICENSE-APACHE' DiskId='1' Source='LICENSE-APACHE'/>
-                        <File Id='Readme' Name='README.md' DiskId='1' Source='README.md'/>
+                    </Component>
+                    <Component Id='LicenseApache' Guid='*'>
+                        <File Id='LicenseApache' Name='LICENSE-APACHE' DiskId='1' Source='LICENSE-APACHE' KeyPath='yes'/>
+                    </Component>
+                    <Component Id='Readme' Guid='*'>
+                        <File Id='Readme' Name='README.md' DiskId='1' Source='README.md' KeyPath='yes'/>
                     </Component>
 
                     <Directory Id='Bin' Name='bin'>
@@ -128,7 +134,9 @@
             AllowAdvertise='no'
             Display='expand'
             Absent='disallow'>
-            <ComponentRef Id='License'/>
+            <ComponentRef Id='LicenseMit'/>
+            <ComponentRef Id='LicenseApache'/>
+            <ComponentRef Id='Readme'/>
             <ComponentRef Id='binary0'/>
 
             <Feature
