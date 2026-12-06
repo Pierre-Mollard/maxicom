@@ -3,6 +3,10 @@
 maxicom is a single binary and needs no system library. You can download a
 prebuilt binary or build it yourself.
 
+Checking it before installing it at work? [Security and data](security.md)
+says what it connects to, reads and writes, and
+[Check a download](#check-a-download) how to verify a release.
+
 ## Prebuilt binaries
 
 Each release on the

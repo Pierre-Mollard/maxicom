@@ -8,7 +8,7 @@ use crate::app::types::RxLineSplitter;
 use crate::clock;
 use crate::comments::{self, Comments};
 use crate::configs::TextEncoding;
-use crate::paths::create_parent_dirs;
+use crate::paths::{create_parent_dirs, create_private_dir};
 use jiff::Timestamp;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
@@ -306,6 +306,8 @@ impl Recorder {
             clock::format(now, STEM_TIME),
             session_tag(&device.address)
         );
+        // the sessions hold what the device sent: the folder is the user's only
+        create_private_dir(dir)?;
         let session = RecordingWriter::create(&dir.join(&stem), Some(device), text, now)?;
         // held while the session runs, so no pruning removes it, from this maxicom or another
         // one (MAX-148). The OS drops it with the process, even killed

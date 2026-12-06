@@ -13,6 +13,23 @@ pub fn create_parent_dirs(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Creates `dir` and its missing folders, `dir` itself only for its owner (700 on Unix), made
+/// so if it was there already: it holds what the device sent, which other users mustn't read
+/// (the session backups). The change is tried only: a filesystem without Unix permissions
+/// (a Windows drive in WSL) refuses it, and the folder is used as it is. On Windows, the
+/// user's own folders already are only theirs
+pub fn create_private_dir(dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if fs::metadata(dir)?.permissions().mode() & 0o077 != 0 {
+            let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+        }
+    }
+    Ok(())
+}
+
 /// The path with the home folder written `~`, for a short display
 pub fn shorten_home(path: &Path) -> String {
     match dirs::home_dir().and_then(|home| path.strip_prefix(home).ok().map(Path::to_path_buf)) {

@@ -57,4 +57,5 @@
 - [Troubleshooting](troubleshooting.md)
 - [Messages](messages.md)
 - [What maxicom doesn't do](limits.md)
+- [Security and data](security.md)
 - [Changelog](changelog.md)

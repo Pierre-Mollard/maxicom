@@ -215,11 +215,14 @@ Its pages, which GitHub also shows:
 - [Troubleshooting](docs/guide/troubleshooting.md)
 - [Messages](docs/guide/messages.md)
 - [What maxicom doesn't do](docs/guide/limits.md)
+- [Security and data](docs/guide/security.md)
 
 What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 Building on maxicom: [CONTRIBUTING.md](CONTRIBUTING.md).
-Reporting a security issue: [SECURITY.md](SECURITY.md).
+What maxicom connects to, reads and writes:
+[Security and data](docs/guide/security.md). Reporting a security issue:
+[SECURITY.md](SECURITY.md).
 
 ### Author
 

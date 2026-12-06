@@ -157,6 +157,13 @@ to get the new `[comments]` section, `narration_banner` in `[ui]`,
 
 ### Fixed
 
+- A YMODEM download could write outside the download folder on Windows,
+  given a file name with a drive and no slash (`C:fw.bin`), or to a device
+  given a device's name (`NUL`, `COM1`). The name is now cut after a `:` as
+  well, and a device name is written as `received.bin`.
+- The sessions folder is only yours on Linux and macOS (mode 700), made so
+  when maxicom finds it open to other users: the session backups hold
+  everything the device sent.
 - Stopping a replay started before any link was picked opened the first
   port, which can reset a board. The link now waits for a pick again.
 - The session browser said "No session folder" in a maxicom started on a

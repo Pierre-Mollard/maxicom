@@ -285,7 +285,9 @@ fn ymodem_batch() {
     assert_eq!(receiver.outcome(), Some(Ok(())));
 }
 
-/// A sender's name keeps its last part only: it can't pick the folder.
+/// A sender's name keeps its last part only: it can't pick the folder, on any system.
+/// How: paths, a Windows drive with no separator, a stream, `.` and `..` with Windows' trailing
+/// dots and spaces.
 #[test]
 fn file_names() {
     assert_eq!(file_name(b"fw.bin"), "fw.bin");
@@ -294,6 +296,49 @@ fn file_names() {
     assert_eq!(file_name(b"C:\\temp\\fw.bin"), "fw.bin");
     assert_eq!(file_name(b"dir/.."), "received.bin");
     assert_eq!(file_name(b"dir/"), "received.bin");
+    // a drive with no separator: Windows would join it outside the folder
+    assert_eq!(file_name(b"C:evil.bin"), "evil.bin");
+    assert_eq!(file_name(b"fw.bin:stream"), "stream");
+    assert_eq!(file_name(b"..."), "received.bin");
+    assert_eq!(file_name(b". ."), "received.bin");
+    assert_eq!(file_name(b"fw.bin."), "fw.bin.");
+}
+
+/// A Windows device name would send the bytes to that device, not to a file: it's never
+/// kept, whatever its case, extension or trailing dots and spaces; names only starting like
+/// one are kept.
+/// How: each kind of device name, then look-alikes.
+#[test]
+fn windows_device_names() {
+    for name in [
+        "NUL",
+        "nul",
+        "CON.txt",
+        "aux.tar.gz",
+        "PRN ",
+        "NUL.",
+        "COM1",
+        "com9.log",
+        "LPT1",
+        "COM0",
+        "COM¹",
+        "lpt³.bin",
+        "CONIN$",
+        "conout$",
+    ] {
+        assert_eq!(file_name(name.as_bytes()), "received.bin", "{name}");
+    }
+    for name in [
+        "CONSOLE.log",
+        "nulls.bin",
+        "COM10",
+        "COM",
+        "LPT1x",
+        "aux-log.txt",
+        "x.NUL",
+    ] {
+        assert_eq!(file_name(name.as_bytes()), name, "{name}");
+    }
 }
 
 /// After YMODEM's block 0, no data comes: the receiver asks again, then gives up.

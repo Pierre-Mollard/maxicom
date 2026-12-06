@@ -43,6 +43,10 @@ users may see. A report about any of these is welcome:
 
 ## Known limits
 
+What maxicom connects to, reads and writes, and what it lets the device and
+other programs do, is in
+[Security and data](https://pierre-mollard.github.io/maxicom/security.html).
+
 These are how maxicom works, not vulnerabilities:
 
 - **TCP links aren't encrypted or authenticated.** Anyone on the network path
@@ -50,9 +54,10 @@ These are how maxicom works, not vulnerabilities:
   through an SSH tunnel, see
   [TCP links](https://pierre-mollard.github.io/maxicom/tcp-links.html).
 - **Session backups hold everything the device sent**, which can include
-  passwords or keys it printed. They are written with your default file
-  permissions. Delete them from the session browser (`Ctrl-a j`), or turn
-  them off with `enabled = false` in `[sessions]`.
+  passwords or keys it printed. Their folder is only yours (mode 700 on
+  Unix, your own `AppData` on Windows), but anyone with your account reads
+  them. Delete them from the session browser (`Ctrl-a j`), or turn them off
+  with `enabled = false` in `[sessions]`.
 - **Lock files name their holder.** Each lock's `.info` file, readable by
   every local user, holds the process ID, the user, the host, the port and
   the time it was taken, so another program can say who holds a port.

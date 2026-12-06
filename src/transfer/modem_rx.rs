@@ -495,16 +495,38 @@ impl ModemReceiver {
     }
 }
 
-/// The name a YMODEM sender gave, as a file name only: the last part of its path (`/` or
-/// `\`), so a sender can't pick the folder (`../../.bashrc` is `.bashrc`); `received.bin`
-/// when nothing is left
+/// The name a YMODEM sender gave, as a file name only, the same on every system, so a sender
+/// can't pick the folder: the last part of its path, after `/`, `\` or `:` (a Windows drive,
+/// `C:fw.bin`, would leave the folder). `received.bin` when nothing is left, for `.` and `..`,
+/// and for a Windows device name (`NUL`, `COM1`, `con.txt`): the bytes would go to the device
 fn file_name(raw: &[u8]) -> String {
     let name = String::from_utf8_lossy(raw);
-    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    match last {
-        "" | "." | ".." => "received.bin".to_string(),
-        last => last.to_string(),
+    let last = name.rsplit(['/', '\\', ':']).next().unwrap_or_default();
+    // Windows drops the dots and spaces a name ends with: `..` and ` ` are nothing there
+    let windows = last.trim_end_matches(['.', ' ']);
+    if windows.is_empty() || is_windows_device(windows) {
+        return "received.bin".to_string();
     }
+    last.to_string()
+}
+
+/// A name Windows opens as a device, whatever its extension and case: `CON`, `PRN`, `AUX`,
+/// `NUL`, `CONIN$`, `CONOUT$`, `COM` and `LPT` with a digit or `¹`, `²`, `³`
+fn is_windows_device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default();
+    let stem = stem.trim_end_matches(' ').to_ascii_uppercase();
+    if matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
+        return true;
+    }
+    let (Some(prefix), Some(number)) = (stem.get(..3), stem.get(3..)) else {
+        return false;
+    };
+    matches!(prefix, "COM" | "LPT")
+        && (matches!(number, "¹" | "²" | "³")
+            || (number.len() == 1 && number.as_bytes()[0].is_ascii_digit()))
 }
 
 #[cfg(test)]

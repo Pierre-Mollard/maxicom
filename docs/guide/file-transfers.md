@@ -154,8 +154,10 @@ started in. See [Settings](settings.md#transfers).
 
 YMODEM sends each file's name, size and date: the file comes out exactly as it
 was, dated as on the device, and one `download` takes a whole batch
-(`sb a b c`). A name keeps its last part only, so a sender can't choose the
-folder: `../../.bashrc` is written as `.bashrc`.
+(`sb a b c`). A name keeps its last part only, after a `/`, a `\` or a `:`,
+so a sender can't choose the folder: `../../.bashrc` is written as `.bashrc`,
+`C:fw.bin` as `fw.bin`. A name Windows keeps for a device (`NUL`, `COM1`,
+`con.txt`) is written as `received.bin`, on every system.
 
 XMODEM sends neither a name nor a size: the file keeps the padding of its last
 packet, up to 1023 `0x1A` bytes, and the progress row shows the bytes received
