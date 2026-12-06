@@ -157,6 +157,26 @@ to get the new `[comments]` section, `narration_banner` in `[ui]`,
 
 ### Fixed
 
+- A recording could load a profile from outside the profiles folder: its
+  session file names the profiles to replay with, and a name like
+  `../../Downloads/rec/evil` loaded that `.toml`, `on_load` included. A
+  profile name is now a file name only, never a path; any other is left out
+  as a profile not found.
+- Another user could freeze maxicom, or fill its memory, with a file in a
+  lock folder every user can write in (maxicom's own, `/run/lock`): a FIFO
+  named as a lock blocked the port list and opening a port, and a lock file
+  linked to `/dev/zero` was read without end. Lock files are now opened
+  without waiting, never through a link, and read a few KB at most.
+- A YMODEM sender giving a file a date far in the future crashed maxicom at
+  the end of the download. Such a date is now left out, and the file keeps
+  today's date.
+- A device that never ended its line, or sent an escape sequence with
+  parameters without end, grew maxicom's memory with every byte. A line is
+  now cut every 64 KB, shown and recorded as lines of their own, and a
+  sequence keeps 64 bytes of its parameters.
+- An OSC sequence without end (`ESC ]` and bytes that never stop) grew the
+  terminal's memory with every byte. One is now ended past 1 MB, the size
+  of the longest OSC 52 copy maxicom takes, and the rest of it is left out.
 - A YMODEM download could write outside the download folder on Windows,
   given a file name with a drive and no slash (`C:fw.bin`), or to a device
   given a device's name (`NUL`, `COM1`). The name is now cut after a `:` as

@@ -474,3 +474,55 @@ fn osc8_links_capped() {
     assert_eq!(links.len(), LINKS_MAX);
     assert_eq!(links[0].uri, "http://a");
 }
+
+/// `reads` through an `OscGuard`, one after the other: what the emulator is given
+fn guarded(reads: &[&[u8]]) -> Vec<u8> {
+    let mut guard = OscGuard::default();
+    let mut out = Vec::new();
+    for read in reads {
+        guard.feed(read, |bytes| out.extend_from_slice(bytes));
+    }
+    out
+}
+
+/// MAX-317 step 4b: what isn't an OSC past `OSC_MAX` goes to the emulator as it came, however
+/// the reads cut it: text, controls, CSI, strings, OSCs ended by BEL, ST, ESC, CAN or SUB.
+/// How: one stream cut at every byte into two reads, and into reads of one byte.
+#[test]
+fn osc_guard_passes_short_sequences() {
+    let stream: &[u8] = b"a\x1b[31mb\x1b]2;title\x07c\x1b]8;;http://x\x1b\\d\x1b]0;t\x1b[0m\
+        \x1b]52;c;aGk=\x18e\x1b]1;x\x1af\x1bPq\x1b\\\x1b\x1b]2;y\x07\xc3\xa9g";
+    assert_eq!(guarded(&[stream]), stream);
+    for cut in 0..=stream.len() {
+        assert_eq!(guarded(&[&stream[..cut], &stream[cut..]]), stream, "{cut}");
+    }
+    let bytes: Vec<&[u8]> = stream.chunks(1).collect();
+    assert_eq!(guarded(&bytes), stream);
+}
+
+/// MAX-317 step 4b: an OSC longer than `OSC_MAX` is ended there with a BEL, the rest of it
+/// left out up to its own end: a BEL, or an ST, both left out; an ESC starting another
+/// sequence, or a CAN, given. An OSC of `OSC_MAX` bytes is whole.
+/// How: an OSC 2 of `OSC_MAX` + 5000 bytes in 64 KB reads, ended each way, then text.
+#[test]
+fn osc_guard_ends_a_long_osc() {
+    let head = b"\x1b]2;";
+    let body = vec![b'a'; OSC_MAX + 5000];
+    // the OSC's bytes after `ESC ]`, `OSC_MAX` of them
+    let kept = [&head[..], &body[..OSC_MAX - 2], b"\x07"].concat();
+    let cases: [(&[u8], &[u8]); 4] = [
+        (b"\x07z", b"z"),
+        (b"\x1b\\z", b"z"),
+        (b"\x1b[1mz", b"\x1b[1mz"),
+        (b"\x18z", b"\x18z"),
+    ];
+    for (end, after) in cases {
+        let stream = [&head[..], &body, end].concat();
+        let reads: Vec<&[u8]> = stream.chunks(64 * 1024).collect();
+        assert_eq!(guarded(&reads), [&kept[..], after].concat(), "{end:?}");
+    }
+    let whole = [&head[..], &body[..OSC_MAX - 2], b"\x07z"].concat();
+    assert_eq!(guarded(&[&whole]), whole);
+    let reads: Vec<&[u8]> = whole.chunks(1000).collect();
+    assert_eq!(guarded(&reads), whole);
+}

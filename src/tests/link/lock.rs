@@ -88,6 +88,82 @@ fn links_in_the_lock_folder() {
     let _ = fs::remove_dir_all(&devices);
 }
 
+/// `f` run on a thread, its result; a panic naming `what` when it takes longer than 5 s: a
+/// trap in a lock folder hangs, and the test then fails instead of hanging the run
+#[cfg(unix)]
+fn at_once<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap_or_else(|_| panic!("{what} hangs"))
+}
+
+/// A FIFO at `path`
+#[cfg(unix)]
+fn fifo(path: &Path) {
+    let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o666) }, 0);
+}
+
+/// MAX-317 step 2: any user can put files in the shared lock folder and in `/run/lock`: a
+/// FIFO in place of a `.lock`, a `.info` or a UUCP lock file never blocks maxicom, a link to
+/// `/dev/zero` is never followed, a huge file read only at its start. The listing, the lock
+/// state, a take and `locked_by` all return at once; a UUCP lock file that doesn't read holds
+/// the port, its PID unknown, as a garbage one does.
+/// How: in temp folders, a `.lock` FIFO; a held lock whose `.info` is replaced by a FIFO, then
+/// a link to `/dev/zero`; `LCK..` files as a FIFO, a link to `/dev/zero`, and 10 MB of digits.
+#[cfg(unix)]
+#[test]
+fn lock_folder_traps() {
+    let dir = temp_dir("lock_traps");
+    let address: Address = "tcp://10.0.0.2:4000".parse().unwrap();
+    let (lock_path, info_path) = lock_paths(&dir, &address);
+    fifo(&lock_path);
+    let (d, a) = (dir.clone(), address.clone());
+    let state = at_once("lock state on a FIFO", move || lock_state_in(&d, &a));
+    assert_eq!(state, LockState::Free);
+    let (d, a) = (dir.clone(), address.clone());
+    assert!(at_once("take on a FIFO", move || LinkLock::take_in(&d, &a).is_err()));
+    let d = dir.clone();
+    assert!(at_once("listing a FIFO", move || held_locks(&d)).is_empty());
+    fs::remove_file(&lock_path).unwrap();
+
+    let _lock = LinkLock::take_in(&dir, &address).ok().unwrap();
+    for trap in [Some(Path::new("/dev/zero")), None] {
+        fs::remove_file(&info_path).unwrap();
+        match trap {
+            Some(target) => std::os::unix::fs::symlink(target, &info_path).unwrap(),
+            None => fifo(&info_path),
+        }
+        let (d, a) = (dir.clone(), address.clone());
+        let state = at_once("info trap", move || lock_state_in(&d, &a));
+        assert_eq!(state, LockState::Held(None), "{trap:?}");
+        let d = dir.clone();
+        assert!(at_once("listing an info trap", move || held_locks(&d)).is_empty());
+    }
+
+    let uucp = temp_dir("uucp_traps");
+    let lock = uucp.join("LCK..ttyUSB7");
+    let read = fs::canonicalize(&uucp).unwrap().join("LCK..ttyUSB7");
+    for trap in ["fifo", "zero", "huge"] {
+        let _ = fs::remove_file(&lock);
+        match trap {
+            "fifo" => fifo(&lock),
+            "zero" => std::os::unix::fs::symlink("/dev/zero", &lock).unwrap(),
+            _ => fs::write(&lock, vec![b'7'; 10 << 20]).unwrap(),
+        }
+        let u = uucp.clone();
+        let holder = at_once(trap, move || {
+            locked_by("/dev/ttyUSB7", &[u.to_str().unwrap()])
+        });
+        assert_eq!(holder, Some(UucpHolder::NoPid(read.clone())), "{trap}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&uucp);
+}
+
 /// MAX-186: the shared folder is made open to every user with the sticky bit, whatever
 /// the umask; a link in its place is refused.
 /// How: a folder made in a temp folder, then a symlink to a folder.

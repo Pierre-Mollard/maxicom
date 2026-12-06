@@ -153,9 +153,12 @@ impl Download {
     /// Flushed, dated as the sender said, renamed to its name
     fn finish(&mut self, current: Current) -> io::Result<()> {
         let file = current.writer.into_inner().map_err(|e| e.into_error())?;
-        if let Some(mtime) = current.mtime {
-            // a date the system can't set isn't worth failing the download for
-            let _ = file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(mtime));
+        // the sender's date: one past what a `SystemTime` holds is left out (MAX-317), and one
+        // the system can't set isn't worth failing the download for. The file keeps today's
+        let date = (current.mtime)
+            .and_then(|mtime| SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(mtime)));
+        if let Some(date) = date {
+            let _ = file.set_modified(date);
         }
         drop(file);
         fs::rename(&current.part, &current.path)?;

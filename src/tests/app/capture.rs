@@ -1210,7 +1210,7 @@ fn ask_dialog_holds_rx_until_the_answer() {
 }
 
 /// MAX-148: the held data is never stuck: when another popup replaced the dialog, or more
-/// than the cap came in, it is fed without a restore.
+/// than the cap came in, it is fed without a restore (MAX-317: as lines of `LINE_MAX`).
 #[test]
 fn ask_dialog_never_keeps_rx_stuck() {
     let (mut app, dir) = asking_app("ask_stuck");
@@ -1223,9 +1223,11 @@ fn ask_dialog_never_keeps_rx_stuck() {
     app.feed_rx(b"held\r\n");
     app.feed_rx(&vec![b'x'; HELD_RX_MAX]);
     assert!(app.overlay().is_none());
-    assert_eq!(texts(&app), ["held"]);
     app.feed_rx(b"\r\n");
-    assert_eq!(texts(&app)[1].len(), HELD_RX_MAX);
+    let texts = texts(&app);
+    assert_eq!(texts[0], "held");
+    assert_eq!(texts.len(), 1 + HELD_RX_MAX / crate::app::types::LINE_MAX);
+    assert_eq!(texts[1..].concat(), "x".repeat(HELD_RX_MAX));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

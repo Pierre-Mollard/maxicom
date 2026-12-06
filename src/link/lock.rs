@@ -235,14 +235,16 @@ fn open_lock(path: &Path, create: bool) -> io::Result<File> {
 }
 
 /// A file of the shared folder, never through a link and only a plain file, as anyone may
-/// put one there. Made `0666` when this user made it
+/// put one there. Made `0666` when this user made it. Opened without waiting (MAX-317): a
+/// FIFO in its place would block the open until someone writes to it; a plain file reads and
+/// locks the same
 fn open_shared(path: &Path, write: bool, create: bool) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(write).create(create);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW).mode(0o666);
+        (options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)).mode(0o666);
     }
     let file = options.open(path)?;
     let meta = file.metadata()?;
@@ -276,11 +278,22 @@ fn is_same_file(file: &File, path: &Path) -> bool {
     }
 }
 
+/// The most read of a lock file or a `.info`: they hold a few lines, and anyone may put a
+/// huge file in their place (MAX-317)
+const SHARED_READ_MAX: u64 = 4096;
+
+/// The start of the lock file or `.info` `path`, opened as [`open_shared`] does,
+/// `SHARED_READ_MAX` bytes at most
+fn read_shared(path: &Path) -> io::Result<Vec<u8>> {
+    let file = open_shared(path, false, false)?;
+    let mut bytes = Vec::new();
+    io::Read::read_to_end(&mut io::Read::take(file, SHARED_READ_MAX), &mut bytes)?;
+    Ok(bytes)
+}
+
 /// A lock's `.info`, `key=value` lines; none without a PID
 fn read_info(path: &Path) -> Option<LockInfo> {
-    let mut file = open_shared(path, false, false).ok()?;
-    let mut text = String::new();
-    io::Read::read_to_string(&mut file, &mut text).ok()?;
+    let text = String::from_utf8(read_shared(path).ok()?).ok()?;
     let value = |key: &str| {
         (text.lines())
             .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
@@ -476,7 +489,7 @@ fn uucp_name(port: &str) -> Option<String> {
 /// (`37 0C 00 00`) was the text `7` and a form feed
 #[cfg(unix)]
 fn lock_pid(path: &Path) -> Option<libc::pid_t> {
-    let bytes = fs::read(path).ok()?;
+    let bytes = read_shared(path).ok()?;
     let pid = match <[u8; 4]>::try_from(bytes.as_slice()) {
         Ok(binary) if binary.contains(&0) => libc::pid_t::from_ne_bytes(binary),
         _ => String::from_utf8_lossy(&bytes)
@@ -595,9 +608,7 @@ fn link_lock(temp: &Path, path: &Path) -> Result<(), Option<UucpHolder>> {
 #[cfg(unix)]
 impl Drop for UucpLock {
     fn drop(&mut self) {
-        let mine = fs::read_to_string(&self.path)
-            .is_ok_and(|text| text.trim() == std::process::id().to_string());
-        if mine {
+        if lock_pid(&self.path) == Some(std::process::id() as libc::pid_t) {
             let _ = fs::remove_file(&self.path);
         }
     }

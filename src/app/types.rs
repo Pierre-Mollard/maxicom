@@ -11,10 +11,14 @@ use crate::{
     overlays::PopupTarget,
 };
 
+/// The longest line in progress, in bytes: a longer one is cut into lines of this size, so a
+/// device that never ends its line (or a TCP peer, a replay) can't grow it without end (MAX-317)
+pub const LINE_MAX: usize = 64 * 1024;
+
 /// Received bytes cut into lines the way line mode shows them: LF ends a line, and a CR
-/// followed by anything else starts it over (add LF makes a lone CR end it, MAX-181). Shared
-/// by line mode and the recorder, so a recording has the same lines whatever the mode
-/// (MAX-147)
+/// followed by anything else starts it over (add LF makes a lone CR end it, MAX-181); a line
+/// past `LINE_MAX` is cut. Shared by line mode and the recorder, so a recording has the same
+/// lines whatever the mode (MAX-147)
 #[derive(Debug, Default)]
 pub struct RxLineSplitter {
     line: Vec<u8>,
@@ -72,10 +76,19 @@ impl RxLineSplitter {
         self.line.clear();
     }
 
-    /// With add LF, a CR not followed by LF ends its line instead of starting it over: true
-    /// when `byte` comes after such a CR, the line to take before `byte` is pushed (MAX-181)
-    pub fn ends_at_cr(&self, byte: u8, add_lf: bool) -> bool {
-        add_lf && self.pending_carriage_return && byte != b'\n'
+    /// True when the line ends before `byte`, to take before `byte` is pushed:
+    /// - with add LF, after a CR not followed by LF, which ends its line instead of starting
+    ///   it over (MAX-181);
+    /// - at `LINE_MAX` bytes, unless `byte` may end it (an LF, a first CR: the line keeps its
+    ///   CRLF) or continues a char, so a UTF-8 char isn't cut in two, 3 more bytes at most
+    ///   (MAX-317).
+    pub fn ends_before(&self, byte: u8, add_lf: bool) -> bool {
+        let at_cr = add_lf && self.pending_carriage_return && byte != b'\n';
+        let len = self.line.len();
+        let ending = byte == b'\n' || (byte == b'\r' && !self.pending_carriage_return);
+        let continues_char = byte & 0xC0 == 0x80 && len < LINE_MAX + 3;
+        let full = len >= LINE_MAX && !ending && !continues_char;
+        at_cr || full
     }
 
     /// When the line started, now if nothing was received

@@ -495,7 +495,7 @@ impl Recorder {
         // taken out while the lines are written, as the writes borrow the recorder
         let mut lines = std::mem::take(&mut self.lines);
         for &b in bytes {
-            if lines.ends_at_cr(b, add_lf) {
+            if lines.ends_before(b, add_lf) {
                 self.write_rx_line(&mut lines, encoding);
             }
             if lines.push(b, now) {

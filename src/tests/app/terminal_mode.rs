@@ -2665,6 +2665,34 @@ fn device_copies_kept_until_taken() {
     assert!(tm.take_dropped().is_empty());
 }
 
+/// MAX-317 step 4b: an OSC without end can't grow the emulator: an OSC 52 copy of
+/// `CLIPBOARD_MAX` is still taken; a longer one, ended at `OSC_MAX`, is dropped as before, one
+/// item, nothing of it drawn, the text after it drawn; with the byte trace on and off.
+/// How: a copy of `CLIPBOARD_MAX` base64 bytes, then one of 4 MB in 64 KB reads and `ok`.
+#[test]
+fn long_osc_ended_for_the_emulator() {
+    use crate::terminal::CLIPBOARD_MAX;
+    let copy = [&b"\x1b]52;c;"[..], &vec![b'A'; CLIPBOARD_MAX], b"\x07"].concat();
+    let mut tm = Term::new(100, 5, 40);
+    tm.process_device_rx(TextEncoding::Utf8, &copy, false, false, false);
+    assert_eq!(tm.take_device_copy().map(|c| c.len()), Some(CLIPBOARD_MAX));
+
+    let long = [&b"\x1b]52;c;"[..], &vec![b'A'; 4 << 20], b"\x07ok"].concat();
+    let reads: Vec<&[u8]> = long.chunks(64 * 1024).collect();
+    for trace in [true, false] {
+        assert_eq!(
+            dropped(&reads, trace),
+            [(DropKind::Osc, b"\x1b]52;c;...\x07".to_vec())]
+        );
+        let mut tm = Term::new(100, 5, 40);
+        for read in &reads {
+            tm.process_device_rx(TextEncoding::Utf8, read, false, false, trace);
+        }
+        assert_eq!(tm.take_device_copy(), None);
+        assert_eq!(tm.vt100_parser.screen().contents().trim(), "ok");
+    }
+}
+
 /// MAX-264: every C1 control, U+0080 to U+009F, is one `C1` item: in UTF-8 none starts a
 /// sequence (the 8-bit CSI, OSC, DCS are plain controls) and none is run.
 /// How: the 32 C1 chars, each after an `x`, trace on and off

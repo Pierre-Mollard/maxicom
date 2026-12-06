@@ -102,6 +102,11 @@ impl Profile {
             path: path.clone(),
             reason,
         };
+        if !is_name(name) {
+            return Err(error(
+                "not a profile name: a file name with no folder".to_string(),
+            ));
+        }
         if !path.exists() {
             return Err(error("no such file".to_string()));
         }
@@ -224,15 +229,23 @@ pub fn write_missing(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     Ok(written)
 }
 
+/// Whether `name` can name a profile: a bare file name, never a path (MAX-317). A replay's
+/// meta, a saved link or a client names profiles: none may load a `.toml` from outside the
+/// profiles folder
+pub fn is_name(name: &str) -> bool {
+    !matches!(name, "" | "." | "..") && !name.contains(['/', '\\', ':', '\0'])
+}
+
 /// The file of the profile `name` in the folder `dir`
 pub fn file_of(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{name}.toml"))
 }
 
-/// The profiles of `names` with no file in the folder `dir`, for a link saved with them
+/// The profiles of `names` with no file in the folder `dir`, for a link saved with them; a
+/// name that isn't one ([`is_name`]) among them
 pub fn missing<'a>(dir: &Path, names: &'a [String]) -> Vec<&'a str> {
     (names.iter())
-        .filter(|name| !file_of(dir, name).exists())
+        .filter(|name| !is_name(name) || !file_of(dir, name).exists())
         .map(String::as_str)
         .collect()
 }

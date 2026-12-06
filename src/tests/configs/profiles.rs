@@ -219,6 +219,31 @@ fn missing_profiles() {
     assert!(missing(&dir, &names[1..2]).is_empty());
 }
 
+/// MAX-317 step 1: a profile name is a bare file name: a path never loads a `.toml` from
+/// outside the profiles folder, even one that is there; it's missing for a saved link.
+/// How: `evil.toml` next to the profiles folder, then names reaching it or any path.
+#[test]
+fn profile_names_are_bare_names() {
+    let folder = Folder::new("profile-names", "");
+    write(&folder, "board", "");
+    fs::write(folder.path("evil.toml"), "").unwrap();
+    let dir = folder.path("profiles");
+    let evil = folder.path("evil").display().to_string();
+    let paths = [
+        "../evil", "..", ".", "", "a/b", "a\\b", "C:evil", "C:\\evil", "a\0b", &evil,
+    ];
+    for name in paths {
+        assert!(!is_name(name), "{name:?}");
+        let error = load(&folder, name).err().unwrap();
+        assert!(error.reason.starts_with("not a profile name"), "{error}");
+    }
+    for name in ["board", "esp32-s3", "a..b", ".hidden"] {
+        assert!(is_name(name), "{name:?}");
+    }
+    let names = ["board".to_string(), "../evil".to_string()];
+    assert_eq!(missing(&dir, &names), ["../evil"]);
+}
+
 /// MAX-240 step 3: a link opens with its profiles laid in order from the folder, a missing
 /// one stopping it with its name.
 /// How: a profile with a highlight, then a stack with a missing profile.

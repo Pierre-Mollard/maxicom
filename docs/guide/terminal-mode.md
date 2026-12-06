@@ -195,8 +195,11 @@ replace what you copied without you knowing.
 
 Set `device_clipboard = true` in `[terminal_mode]` to let it. Each copy then
 goes to your clipboard as maxicom's own do, and a notification says the device
-copied, even with `notify_copy` off. A replay or a restored session never
-copies. A program asking to read your clipboard never gets it, see
+copied, even with `notify_copy` off. A copy can be up to 1 MiB as the
+device sends it (base64, about 768 KB of text). A longer one never reaches
+your clipboard: it's dropped, and counted as an `OSC 52` when you watch `osc`
+(see [What the terminal doesn't handle](#what-the-terminal-doesnt-handle)).
+A replay or a restored session never copies. A program asking to read your clipboard never gets it, see
 [Never answered](#never-answered).
 
 ### Links

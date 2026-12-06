@@ -201,8 +201,8 @@ impl LineMode {
         }
         for (idx, &b) in bytes.iter().enumerate() {
             let at = offset + idx as u64;
-            if self.partial_line.ends_at_cr(b, add_lf) {
-                // the line ended at the CR, before this byte
+            if self.partial_line.ends_before(b, add_lf) {
+                // the line ended at the CR or at its longest, before this byte
                 self.commit_partial_line(encoding, at);
             }
             if self.partial_line.push_at(b, time) {

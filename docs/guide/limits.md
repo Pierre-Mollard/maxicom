@@ -133,6 +133,27 @@ lines, or the alternate screen scrolling (vi, `less`, `top`). Those cells
 show no bytes, and their bytes show their old cell as written over. Bytes
 older than the ones kept have no cell either.
 
+### Very long lines and sequences are cut
+
+A device can send a line that never ends, or an escape sequence that never
+ends, by mistake (a binary file printed) or on purpose. maxicom cuts them so
+its memory can't grow without end:
+
+| What | Cut at | What you see |
+| --- | --- | --- |
+| A line without an end | 64 KB | The rest goes on in a new line, in line mode and in text recordings |
+| An OSC sequence (`ESC ] …`) | 1 MiB | It's ended there, and the rest of it is left out |
+
+A line cut this way is only cut on screen and in the text: the session
+backup's `.raw` and a full recording keep every byte as received, and a
+replay cuts it again the same way. A line that ends on its own before 64 KB
+is never cut, and a character is never cut in two.
+
+The OSC limit leaves room for the longest copy a device can make (see
+[Copying from the device](terminal-mode.md#copying-from-the-device)), so it
+only ends sequences maxicom would drop anyway. The raw side panel and the
+byte trace still show all of the sequence's bytes.
+
 ### Some queries stay unanswered
 
 A program on the device can ask its terminal questions. A few never get an

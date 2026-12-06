@@ -63,7 +63,12 @@ pub const LINKS_MAX: usize = 4096;
 const URI_MAX: usize = 4096;
 
 /// The longest OSC 52 copy taken, in base64: about 768 KB of text
-const CLIPBOARD_MAX: usize = 1 << 20;
+pub const CLIPBOARD_MAX: usize = 1 << 20;
+
+/// The longest OSC the emulator reads, in bytes: the longest one used, an OSC 52 copy
+/// (`CLIPBOARD_MAX`), and room for its parameters. vte keeps an OSC whole until it ends, so
+/// one without end would grow its memory with every byte (MAX-317)
+pub const OSC_MAX: usize = CLIPBOARD_MAX + 1024;
 
 /// The most chars of a title kept: a binary dump can send a long one
 const TITLE_MAX: usize = 200;
@@ -402,6 +407,114 @@ fn csi_bytes(i1: Option<u8>, i2: Option<u8>, params: &[&[u16]], c: char) -> Vec<
 }
 
 pub type TerminalParser = vt100::Parser<ParserEvents>;
+
+/// The bytes on their way to the emulator with every OSC (`ESC ]`) ended at `OSC_MAX` bytes
+/// (MAX-317): a BEL ends it there, so vte runs what it holds (a copy too long is dropped, a
+/// title or a link cut as before), and the rest of it is left out up to its own end (BEL, ST,
+/// another ESC, CAN or SUB), which the tokenizer reads as one sequence too. Follows vte's
+/// states only as far as an OSC goes: ESC ends any sequence, and ESC `]` starts an OSC from
+/// any state
+#[derive(Debug, Default)]
+pub struct OscGuard {
+    state: OscState,
+}
+
+/// Where the bytes given to an `OscGuard` are
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum OscState {
+    /// Outside an OSC
+    #[default]
+    Ground,
+    /// After an ESC
+    Escape,
+    /// In an OSC, its bytes so far
+    Osc(usize),
+    /// In an OSC ended at `OSC_MAX`: left out up to its end
+    Skip,
+    /// An ESC in what's left out: ST if `\` comes, else a new sequence
+    SkipEscape,
+}
+
+impl OscGuard {
+    /// `bytes` to `process`, a piece at a time, as the emulator should read them
+    pub fn feed(&mut self, bytes: &[u8], mut process: impl FnMut(&[u8])) {
+        const ESC: u8 = 0x1B;
+        let is_end = |&byte: &u8| matches!(byte, 0x07 | 0x18 | 0x1A | ESC);
+        // `from`: the first byte not given yet
+        let (mut from, mut i) = (0, 0);
+        while i < bytes.len() {
+            match self.state {
+                OscState::Ground => match memchr::memchr(ESC, &bytes[i..]) {
+                    Some(at) => (i, self.state) = (i + at + 1, OscState::Escape),
+                    None => i = bytes.len(),
+                },
+                OscState::Escape => {
+                    self.state = match bytes[i] {
+                        b']' => OscState::Osc(0),
+                        ESC => OscState::Escape,
+                        _ => OscState::Ground,
+                    };
+                    i += 1;
+                }
+                OscState::Osc(len) => {
+                    let rest = &bytes[i..];
+                    let room = OSC_MAX - len;
+                    match rest[..rest.len().min(room)].iter().position(is_end) {
+                        Some(at) => {
+                            let ended_by_esc = rest[at] == ESC;
+                            self.state = if ended_by_esc {
+                                OscState::Escape
+                            } else {
+                                OscState::Ground
+                            };
+                            i += at + 1;
+                        }
+                        None if rest.len() <= room => {
+                            self.state = OscState::Osc(len + rest.len());
+                            i = bytes.len();
+                        }
+                        None => {
+                            process(&bytes[from..i + room]);
+                            process(b"\x07");
+                            self.state = OscState::Skip;
+                            (i, from) = (i + room, i + room);
+                        }
+                    }
+                }
+                OscState::Skip => match bytes[i..].iter().position(is_end) {
+                    None => (i, from) = (bytes.len(), bytes.len()),
+                    Some(at) => {
+                        let end = bytes[i + at];
+                        // CAN and SUB are controls of their own: given
+                        (from, i) = match end {
+                            0x07 | ESC => (i + at + 1, i + at + 1),
+                            _ => (i + at, i + at + 1),
+                        };
+                        self.state = if end == ESC {
+                            OscState::SkipEscape
+                        } else {
+                            OscState::Ground
+                        };
+                    }
+                },
+                OscState::SkipEscape => {
+                    if bytes[i] == b'\\' {
+                        self.state = OscState::Ground;
+                        (i, from) = (i + 1, i + 1);
+                    } else {
+                        // the ESC left out starts the next sequence: given back, this byte
+                        // read after it
+                        process(b"\x1b");
+                        self.state = OscState::Escape;
+                    }
+                }
+            }
+        }
+        if from < bytes.len() {
+            process(&bytes[from..]);
+        }
+    }
+}
 
 pub fn new_parser(rows: u16, cols: u16, max_history_lines: usize) -> TerminalParser {
     TerminalParser::new_with_callbacks(

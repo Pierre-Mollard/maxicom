@@ -57,6 +57,11 @@ enum State {
     StringEscape,
 }
 
+/// The most parameter and intermediate bytes of a CSI kept for its effect: a real one holds a
+/// few, and a device sending them without end can't grow the buffer (MAX-317). A longer one
+/// is read to its end as before, its effect `Other`
+const CSI_MAX: usize = 64;
+
 const ESC: u8 = 0x1B;
 const BEL: u8 = 0x07;
 const CAN: u8 = 0x18;
@@ -75,8 +80,10 @@ pub struct Tokenizer {
     utf8_next: (u8, u8),
     /// The char being read started with `C2`: U+0080..U+00BF, the C1 controls among them
     utf8_c2: bool,
-    /// A CSI's parameter and intermediate bytes, for its effect
+    /// A CSI's parameter and intermediate bytes, for its effect, `CSI_MAX` at most; `csi_long`
+    /// once more came
     csi: Vec<u8>,
+    csi_long: bool,
     /// The string being read is a DCS, SOS, PM or APC, not an OSC
     string: bool,
 }
@@ -96,6 +103,7 @@ impl Tokenizer {
             utf8_next: (0x80, 0xBF),
             utf8_c2: false,
             csi: Vec::new(),
+            csi_long: false,
             string: false,
         }
     }
@@ -159,9 +167,15 @@ impl Tokenizer {
                 _ => self.interrupt(byte, at, out),
             },
             State::Csi => match byte {
-                0x20..=0x3F => self.csi.push(byte),
+                0x20..=0x3F if self.csi.len() < CSI_MAX => self.csi.push(byte),
+                // too long: read to its end all the same, as vte does
+                0x20..=0x3F => self.csi_long = true,
                 0x40..=0x7E => {
-                    let effect = csi_effect(&self.csi, byte);
+                    let effect = if self.csi_long {
+                        Effect::Other
+                    } else {
+                        csi_effect(&self.csi, byte)
+                    };
                     self.close(at + 1, effect, out);
                 }
                 _ => self.interrupt(byte, at, out),
@@ -256,6 +270,7 @@ impl Tokenizer {
 
     fn enter(&mut self, state: State) {
         self.csi.clear();
+        self.csi_long = false;
         self.state = state;
     }
 

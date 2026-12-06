@@ -97,6 +97,27 @@ fn sequence_effects() {
     }
 }
 
+/// MAX-317 step 4: a CSI with parameters without end keeps `CSI_MAX` of them, read to its end
+/// as one sequence all the same, its effect `Other`; the next CSI reads its own again.
+/// How: `ESC [` and 1 MB of `;` in chunks, then `H`, then `ESC[2J`.
+#[test]
+fn long_csi_kept_short() {
+    let mut tokenizer = Tokenizer::new(TextEncoding::Utf8);
+    let mut out = Vec::new();
+    tokenizer.feed(b"\x1b[", 0, &mut out);
+    let chunk = [b';'; 64 * 1024];
+    for n in 0..16 {
+        tokenizer.feed(&chunk, 2 + n * chunk.len() as u64, &mut out);
+        assert!(tokenizer.csi.len() <= CSI_MAX);
+    }
+    let end = 2 + 16 * chunk.len() as u64;
+    tokenizer.feed(b"H\x1b[2J", end, &mut out);
+    assert_eq!(
+        out,
+        [token(0, end + 1, SEQ), token(end + 1, end + 5, CLEAR)]
+    );
+}
+
 /// OSC ends with BEL or ST; DCS with ST; an ESC starting another sequence ends a string.
 /// How: a title with BEL, with ST, a DCS, and an OSC cut by ESC[31m.
 #[test]

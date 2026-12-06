@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::search::{SearchDirection, SearchModeKind};
+use crate::app::types::LINE_MAX;
 use crate::inputs::SearchModeAction;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -26,6 +27,49 @@ fn crlf_line_is_committed_with_its_eol() {
     feed(&mut lm, false, TextEncoding::Utf8, b"abc\r\ndef\n");
     assert_eq!(texts(&lm), ["abc\r\n", "def\n"]);
     assert!(lm.partial_rx().is_empty());
+}
+
+/// MAX-317 step 4: a line that never ends is cut at `LINE_MAX` bytes into lines of its own,
+/// the line in progress never longer; a UTF-8 char at the cut isn't cut in two, and the next
+/// LF ends the line in progress as before, a CRLF right at the cut too.
+/// How: 1 MB with no LF in chunks, then `é` across the cut, then an LF; a line of
+/// `LINE_MAX` and a CRLF; 256 KB of CRs.
+#[test]
+fn line_without_end_is_cut() {
+    let mut lm = line_mode(100);
+    for _ in 0..16 {
+        feed(&mut lm, false, TextEncoding::Utf8, &[b'x'; 64 * 1024]);
+        assert!(lm.partial_rx().len() <= LINE_MAX);
+    }
+    assert_eq!(lm.history().len(), 15);
+    assert!(lm.history().iter().all(|e| e.text.len() == LINE_MAX));
+    assert_eq!(lm.partial_rx().len(), LINE_MAX);
+
+    let mut lm = line_mode(10);
+    let mut bytes = vec![b'x'; LINE_MAX - 1];
+    bytes.extend("é\n".as_bytes());
+    feed(&mut lm, false, TextEncoding::Utf8, &bytes);
+    assert_eq!(texts(&lm), [format!("{}é\n", "x".repeat(LINE_MAX - 1))]);
+
+    let mut lm = line_mode(10);
+    let mut bytes = vec![b'x'; LINE_MAX];
+    bytes.extend("é\n".as_bytes());
+    feed(&mut lm, false, TextEncoding::Utf8, &bytes);
+    assert_eq!(texts(&lm), ["x".repeat(LINE_MAX), "é\n".to_string()]);
+
+    // a line of exactly `LINE_MAX` keeps its CRLF; CRs without end are cut all the same
+    let mut lm = line_mode(10);
+    let mut bytes = vec![b'x'; LINE_MAX];
+    bytes.extend(b"\r\n");
+    feed(&mut lm, false, TextEncoding::Utf8, &bytes);
+    assert_eq!(texts(&lm), [format!("{}\r\n", "x".repeat(LINE_MAX))]);
+    feed(
+        &mut lm,
+        false,
+        TextEncoding::Utf8,
+        &vec![b'\r'; 4 * LINE_MAX],
+    );
+    assert!(lm.partial_rx().len() <= LINE_MAX);
 }
 
 /// A line split over two chunks is joined into one entry.

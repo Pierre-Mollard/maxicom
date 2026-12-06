@@ -54,6 +54,27 @@ fn part_then_renamed_and_dated() {
     let _ = fs::remove_dir_all(&folder);
 }
 
+/// MAX-317 step 3: the sender's date comes from the device: one past what the system holds
+/// (`u64::MAX` seconds, `1777777777777777777777` in the YMODEM header's octal) doesn't stop
+/// the download; the file keeps today's date.
+/// How: a file announced with that date, its data, its end.
+#[test]
+fn date_past_the_system_left_out() {
+    let folder = folder("far_date");
+    let mut download = Download::new(folder.clone(), None);
+    let before = SystemTime::now() - Duration::from_secs(60);
+    download
+        .apply(file("fw.bin", Some(5), Some(u64::MAX)))
+        .unwrap();
+    download.apply(Event::Data(b"hello".to_vec())).unwrap();
+    download.apply(Event::FileEnd).unwrap();
+    assert_eq!(fs::read(folder.join("fw.bin")).unwrap(), b"hello");
+    let modified = fs::metadata(folder.join("fw.bin")).unwrap().modified();
+    assert!(modified.unwrap() > before);
+    assert_eq!(download.count(), 1);
+    let _ = fs::remove_dir_all(&folder);
+}
+
 /// A name taken, as a file or a `.part`, gets `.1`, `.2`...: nothing is overwritten.
 #[test]
 fn never_overwrites() {

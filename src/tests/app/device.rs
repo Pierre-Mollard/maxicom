@@ -1096,6 +1096,41 @@ fn replay_lays_its_session_profiles() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// MAX-317 step 1: a replay's meta can't name a profile outside the profiles folder: a path
+/// is left out as a profile not found, the replay running all the same.
+/// How: a recording whose meta has `board` and `../evil`, `evil.toml` next to the folder.
+#[test]
+fn replay_meta_profile_paths_left_out() {
+    use crate::capture::{CaptureFormat, RecordingMeta};
+    let dir = crate::capture::tests::temp_dir("replay_profile_paths");
+    let profiles_dir = dir.join("profiles");
+    std::fs::create_dir_all(&profiles_dir).unwrap();
+    std::fs::write(profiles_dir.join("board.toml"), "").unwrap();
+    std::fs::write(dir.join("evil.toml"), "on_load = \"rts on\"\n").unwrap();
+    let raw = dir.join("rec.raw");
+    std::fs::write(&raw, b"x").unwrap();
+    let device = crate::capture::tests::device("/dev/ttyUSB0");
+    let mut meta = RecordingMeta::new(jiff::Timestamp::now(), device, CaptureFormat::default());
+    meta.profiles = vec!["board".to_string(), "../evil".to_string()];
+    meta.write(&RecordingMeta::path_of(&raw)).unwrap();
+
+    let (listener, address) = listener();
+    let (mut app, _peer) = connected(&listener, &address);
+    app.profiles_dir = profiles_dir.clone();
+    app.dispatch(Action::App(AppAction::Replay {
+        path: raw,
+        delay: Duration::ZERO,
+    }));
+    assert_eq!(app.link_kind(), LinkKind::Replay);
+    assert_eq!(app.take_profiles_due(), Some(vec!["board".to_string()]));
+    let warning = format!(
+        "Replay without profile '../evil': not in {}",
+        profiles_dir.display()
+    );
+    assert!(toasts(&app).contains(&warning), "{:?}", toasts(&app));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// MAX-171: `open` during a replay that set a live link aside ends the replay first: the live
 /// link comes back with its encoding and its session backup, then the new link opens with a
 /// session backup of its own, and the attach key no longer goes back to the old link. Opening

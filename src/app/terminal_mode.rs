@@ -42,7 +42,9 @@ use crate::{
         writes::Run,
     },
     rx_stream::RxStream,
-    terminal::{DropKind, Dropped, Hyperlink, TerminalParser, new_parser, vt100_dim, vt100_size},
+    terminal::{
+        DropKind, Dropped, Hyperlink, OscGuard, TerminalParser, new_parser, vt100_dim, vt100_size,
+    },
     ui::layout::TermLayout,
 };
 
@@ -415,6 +417,8 @@ pub struct TerminalMode {
     held_erase: Vec<u8>,
     /// Invalid UTF-8 as stand-ins vt100 draws, a char cut between two reads kept (MAX-249)
     invalid_bytes: InvalidBytes,
+    /// Every OSC ended at `OSC_MAX` on its way to vt100 (MAX-317)
+    osc_guard: OscGuard,
     /// The device's bytes as received, the raw side panel's dump (MAX-252)
     dump: Dump,
     /// The device's bytes cut into tokens while collecting what vt100 drops with the byte trace
@@ -490,6 +494,7 @@ impl TerminalMode {
             restoring: false,
             held_erase: Vec::new(),
             invalid_bytes: InvalidBytes::default(),
+            osc_guard: OscGuard::default(),
             dump: Dump::new(max_history_lines),
             drop_tokenizer: None,
             drop_tokens: false,
@@ -593,11 +598,12 @@ impl TerminalMode {
             TextEncoding::Ascii => invalid_bytes::ascii(&raw_bytes),
             TextEncoding::Latin1 | TextEncoding::Cp437 => encoding.to_utf8_bytes(&raw_bytes),
         };
+        let (guard, parser) = (&mut self.osc_guard, &mut self.vt100_parser);
         if self.restoring {
             let kept = keep_scrollback(&mut self.held_erase, &utf8_bytes);
-            self.vt100_parser.process(&kept);
+            guard.feed(&kept, |bytes| parser.process(bytes));
         } else {
-            self.vt100_parser.process(&utf8_bytes);
+            guard.feed(&utf8_bytes, |bytes| parser.process(bytes));
         }
     }
 
