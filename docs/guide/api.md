@@ -37,7 +37,10 @@ Each maxicom listens on its own socket, named after its process id:
 
 Only your user can connect. On Linux and macOS the folder belongs to you and
 nobody else can enter it; maxicom refuses to use a folder another user owns
-or can write to. On Windows the pipe lets only your account in.
+or can write to. On Windows the pipe lets only your account in, and the
+other way round, `maxicom cli` and `maxicom mcp` only talk to a pipe that a
+process of your account serves: another user's pipe named like maxicom's is
+left out.
 
 To find the maxicoms running, run `maxicom cli list`, or list the socket
 folder (or the pipes whose name starts with `maxicom-` on Windows). A socket

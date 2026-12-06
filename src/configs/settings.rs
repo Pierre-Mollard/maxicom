@@ -1346,6 +1346,27 @@ impl Default for SettingsConfig {
     }
 }
 
+/// In `file`, each value the same as in `before` (the file didn't change it) replaced by
+/// `running`'s, a table walked key by key
+fn keep_unchanged(
+    running: &serde_json::Value,
+    before: &serde_json::Value,
+    file: &mut serde_json::Value,
+) {
+    use serde_json::Value;
+    if let (Value::Object(running), Value::Object(before), Value::Object(file)) =
+        (running, before, &mut *file)
+    {
+        for (key, value) in file.iter_mut() {
+            if let (Some(running), Some(before)) = (running.get(key), before.get(key)) {
+                keep_unchanged(running, before, value);
+            }
+        }
+    } else if *file == *before {
+        *file = running.clone();
+    }
+}
+
 impl SettingsConfig {
     /// Loads configuration from path, creating default file if it doesn't exist; with the keys
     /// of the file it doesn't read (MAX-248)
@@ -1461,6 +1482,27 @@ impl SettingsConfig {
             (self.disabled_mode, mode),
             (DisabledMode::Line, Mode::Line) | (DisabledMode::Terminal, Mode::Terminal)
         )
+    }
+
+    /// `file`, the settings just read, with what changed while maxicom ran kept (MAX-317):
+    /// each value of `running` that the file didn't change since `file_before` was read
+    /// stays, one the file changed takes the file's. Value by value, any depth; a list is one
+    /// value. Edit a file and reload, and only what was edited moves
+    pub fn kept_over(running: &Self, file_before: &Self, file: Self) -> Self {
+        let values = (
+            serde_json::to_value(running),
+            serde_json::to_value(file_before),
+        );
+        let (Ok(running), Ok(before)) = values else {
+            return file;
+        };
+        let Ok(mut merged) = serde_json::to_value(&file) else {
+            return file;
+        };
+        keep_unchanged(&running, &before, &mut merged);
+        let mut merged: Self = serde_json::from_value(merged).unwrap_or(file);
+        merged.refresh_timestamp_width();
+        merged
     }
 
     pub fn refresh_timestamp_width(&mut self) {

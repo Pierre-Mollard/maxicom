@@ -323,6 +323,19 @@ impl App {
         }
     }
 
+    /// The client stopped reading and was cut (MAX-317): said in its box, which its going
+    /// then leaves as it is
+    pub fn client_too_slow(&mut self, conn: u64) {
+        let Some(client) = self.clients.get_mut(&conn) else {
+            return;
+        };
+        let (key, label) = (client.key(), client.label());
+        let text = format!("{label} stopped reading: disconnected");
+        client.said = Some(text.clone());
+        client.announced = true;
+        self.notify_keyed(key, ToastLevel::Warn, text);
+    }
+
     /// The client's coming said in its box, once: `×N` counts the same name coming again
     /// while the box shows
     fn announce_client(&mut self, conn: u64) {

@@ -102,6 +102,27 @@ fn never_overwrites() {
     let _ = fs::remove_dir_all(&folder);
 }
 
+/// MAX-317 step 8: a file made at the name during the download is never replaced: the
+/// complete file takes the next free number, the one there untouched, the `.part` gone.
+/// How: `fw.bin` started, `fw.bin` and `fw.bin.1` written by someone else, then its end.
+#[test]
+fn file_made_meanwhile_kept() {
+    let folder = folder("made_meanwhile");
+    let mut download = Download::new(folder.clone(), None);
+    download.apply(file("fw.bin", None, None)).unwrap();
+    download.apply(Event::Data(b"new".to_vec())).unwrap();
+    fs::write(folder.join("fw.bin"), b"theirs").unwrap();
+    fs::write(folder.join("fw.bin.1"), b"theirs too").unwrap();
+    download.apply(Event::FileEnd).unwrap();
+
+    assert_eq!(download.take_received(), [(folder.join("fw.bin.2"), 3)]);
+    assert_eq!(fs::read(folder.join("fw.bin.2")).unwrap(), b"new");
+    assert_eq!(fs::read(folder.join("fw.bin")).unwrap(), b"theirs");
+    assert_eq!(fs::read(folder.join("fw.bin.1")).unwrap(), b"theirs too");
+    assert!(!folder.join("fw.bin.part").exists());
+    let _ = fs::remove_dir_all(&folder);
+}
+
 /// XMODEM sends no name: its file is the one given, opened at the first data; an XMODEM
 /// file with no data is written empty.
 #[test]

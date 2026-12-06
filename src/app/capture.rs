@@ -63,6 +63,7 @@ impl App {
         if !sessions.enabled {
             return;
         }
+        self.session_checked = 0;
         let device = self.session_device();
         let text = self.capture_format();
         let result = match dir {
@@ -84,6 +85,43 @@ impl App {
                 let error = err.to_string();
                 self.emit(Event::BackupOff { error });
             }
+        }
+    }
+
+    /// The session folder kept within `sessions.max_size` while a session runs (MAX-317): an
+    /// eighth of the size written (1 MiB to 64 MiB) and the older sessions are pruned as at a
+    /// start; once the running one alone is past the size, a new one starts on the same link,
+    /// as a device's new line settings start one, and the one it ends is pruned then as any
+    /// other. Without a size limit, one session can't fill anything `keep` counts
+    pub fn keep_sessions_in_size(&mut self) {
+        let limits = self.settings.sessions.limits();
+        let (Some(max), Some(size)) = (limits.max_size, self.recorder.session_size()) else {
+            return;
+        };
+        let step = (max / 8).clamp(1 << 20, 64 << 20);
+        if size < self.session_checked + step {
+            return;
+        }
+        self.session_checked = size;
+        let Some(dir) = self.sessions_dir.clone() else {
+            return;
+        };
+        if size > max {
+            self.emit(Event::SessionRolled { size });
+            self.save_comments(CommentsSave::Last);
+            // ended first, its lock with it: the new one's start prunes it when it must
+            drop(self.recorder.take_session());
+            self.restart_session();
+            return;
+        }
+        if let Ok(report) = self.recorder.prune_sessions(&dir, limits)
+            && report.removed > 0
+        {
+            self.emit(Event::SessionsPruned {
+                removed: report.removed,
+                up_to: report.newest_day(),
+                size: report.size,
+            });
         }
     }
 

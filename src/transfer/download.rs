@@ -9,7 +9,10 @@ use super::modem_rx::Event;
 
 /// The file being written
 struct Current {
-    /// Its name once complete
+    /// The name it was sent with, and the number its name took (0: none)
+    name: String,
+    index: usize,
+    /// Its name once complete, when no file takes it meanwhile
     path: PathBuf,
     /// Where it's written meanwhile: `<path>.part`
     part: PathBuf,
@@ -19,8 +22,9 @@ struct Current {
 }
 
 /// Where a download's files go (MAX-162): the receiver's events applied to the disk. Each file
-/// is written as `<name>.part`, renamed when complete, and never over an existing file: a
-/// name taken gets `.1`, `.2`... A failed download leaves its `.part`
+/// is written as `<name>.part`, given its name when complete, and never over an existing
+/// file, one made during the download included (MAX-317): a name taken gets `.1`, `.2`... A
+/// failed download leaves its `.part`
 pub struct Download {
     folder: PathBuf,
     /// XMODEM's file name, as it sends none
@@ -123,10 +127,7 @@ impl Download {
         fs::create_dir_all(&self.folder)?;
         let mut index = 0;
         loop {
-            let candidate = match index {
-                0 => name.to_string(),
-                index => format!("{name}.{index}"),
-            };
+            let candidate = numbered(name, index);
             let path = self.folder.join(&candidate);
             let part = self.folder.join(format!("{candidate}.part"));
             if !path.exists() {
@@ -134,6 +135,8 @@ impl Download {
                 match File::create_new(&part) {
                     Ok(file) => {
                         self.current = Some(Current {
+                            name: name.to_string(),
+                            index,
                             path,
                             part,
                             writer: BufWriter::new(file),
@@ -150,7 +153,7 @@ impl Download {
         }
     }
 
-    /// Flushed, dated as the sender said, renamed to its name
+    /// Flushed, dated as the sender said, given its name
     fn finish(&mut self, current: Current) -> io::Result<()> {
         let file = current.writer.into_inner().map_err(|e| e.into_error())?;
         // the sender's date: one past what a `SystemTime` holds is left out (MAX-317), and one
@@ -161,12 +164,51 @@ impl Download {
             let _ = file.set_modified(date);
         }
         drop(file);
-        fs::rename(&current.part, &current.path)?;
-        self.received.push((current.path.clone(), current.written));
-        self.last = Some((current.path, current.written));
+        let path = self.publish(&current.part, &current.name, current.index, current.path)?;
+        self.received.push((path.clone(), current.written));
+        self.last = Some((path, current.written));
         self.count += 1;
         self.total += current.written;
         Ok(())
+    }
+
+    /// The `.part` given its name without replacing a file made there during the download
+    /// (MAX-317): linked to the name, which fails when the name is taken, the `.part` then
+    /// removed; a name taken goes on to the next number. Where the disk makes no links (FAT,
+    /// exFAT), renamed once the name is checked free, as before. `path` is `name` numbered
+    /// `index`; where it went
+    fn publish(
+        &self,
+        part: &Path,
+        name: &str,
+        mut index: usize,
+        mut path: PathBuf,
+    ) -> io::Result<PathBuf> {
+        loop {
+            match fs::hard_link(part, &path) {
+                Ok(()) => {
+                    // the file is in place: a `.part` left is only a second name of it
+                    let _ = fs::remove_file(part);
+                    return Ok(path);
+                }
+                Err(_) if !path.exists() => {
+                    fs::rename(part, &path)?;
+                    return Ok(path);
+                }
+                Err(_) => {
+                    index += 1;
+                    path = self.folder.join(numbered(name, index));
+                }
+            }
+        }
+    }
+}
+
+/// `name`, or `name.<index>` past 0
+fn numbered(name: &str, index: usize) -> String {
+    match index {
+        0 => name.to_string(),
+        index => format!("{name}.{index}"),
     }
 }
 

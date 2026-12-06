@@ -8,7 +8,9 @@ set -euo pipefail
 # Each connection gets its own shell (fork): detach / attach in maxicom starts a new one.
 # Ctrl-C stops the server: maxicom shows the device lost, then reconnects when it runs again.
 # Local only (bind=127.0.0.1): use bind=0.0.0.0 to reach it from another machine, it is a shell
-# with no password.
+# with no password. Even local, every user of this machine can connect while it runs (MAX-317):
+# the shell is yours, so run it on a machine of your own. A shared one: share a serial port, or
+# use a virtual one only you can open (`socat pty,link=$HOME/ttyV0,mode=600 exec:zsh,pty`).
 
 PORT="${1:-4000}"
 DEVICE="${2:-}"
@@ -29,6 +31,8 @@ if [[ -n "$DEVICE" ]]; then
   TARGET="$DEVICE,raw,echo=0,b$BAUD"
 else
   TARGET="exec:zsh -l,pty,stderr,setsid,ctty,sigint,sane"
+  echo "WARNING: any user of this machine who connects to port $PORT gets a shell as $USER," >&2
+  echo "with no password, until you stop this (Ctrl-C). Run it on a machine only you use." >&2
 fi
 
 echo "listening on tcp://127.0.0.1:$PORT"

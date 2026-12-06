@@ -177,6 +177,25 @@ to get the new `[comments]` section, `narration_banner` in `[ui]`,
 - An OSC sequence without end (`ESC ]` and bytes that never stop) grew the
   terminal's memory with every byte. One is now ended past 1 MB, the size
   of the longest OSC 52 copy maxicom takes, and the rest of it is left out.
+- A reload of the config armed the triggers you had disarmed, and turned
+  the query answers back on, which a program with only `control` access
+  could do. A reload now keeps what you changed while maxicom runs (settings,
+  options given at start, triggers armed or disarmed), and applies only what
+  you changed in the files.
+- A file made at a download's name while the download ran was replaced by
+  it at the end. The download now takes the next free number instead.
+- A program connected to the API that stopped reading, with its
+  subscriptions still going, grew maxicom's memory without end. Past 64 MiB
+  waiting for it, maxicom now closes its connection, and says so. At most 64
+  programs can be connected at once.
+- One session running for days could fill the disk: `sessions.max_size` was
+  only checked when a session started. The older sessions are now removed
+  as the session grows, and once it alone is past the size, a new session
+  starts on the same link and the full one is removed.
+- On Windows, `maxicom cli` and `maxicom mcp` trusted any pipe named like
+  maxicom's: another user of the machine could make one, receive their
+  commands and answer in maxicom's place. They now check that the pipe is
+  served by a process of your account, and leave out any other.
 - A YMODEM download could write outside the download folder on Windows,
   given a file name with a drive and no slash (`C:fw.bin`), or to a device
   given a device's name (`NUL`, `COM1`). The name is now cut after a `:` as

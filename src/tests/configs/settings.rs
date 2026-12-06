@@ -232,3 +232,43 @@ fn api_levels_parse() {
     );
     assert!(parse("read = \"ask\"").is_err());
 }
+
+/// MAX-317: a reload keeps what changed while running, value by value: a value the file
+/// didn't change keeps the running one, a value the file changed takes the file's, a list
+/// as one value, a value set to none while running stays none; with nothing changed while
+/// running, the result is the file.
+/// How: running settings with a toggle, a split, an emptied list and a path; files changing
+/// the wrap mode and the list.
+#[test]
+fn kept_over_keeps_what_changed_while_running() {
+    let before = SettingsConfig::default();
+    let mut running = before.clone();
+    running.local_echo = !before.local_echo;
+    running.raw_side.split_percent = 33;
+    running.terminal_mode.answer_groups = Vec::new();
+    running.theme_path = Some(PathBuf::from("/tmp/dark.toml"));
+    let mut file = before.clone();
+    file.line_mode.wrap_mode = WrapMode::Truncate;
+    file.terminal_mode.answer_groups = vec![QueryGroup::Size];
+
+    let kept = SettingsConfig::kept_over(&running, &before, file.clone());
+    assert_eq!(kept.local_echo, running.local_echo);
+    assert_eq!(kept.raw_side.split_percent, 33);
+    assert_eq!(kept.theme_path, running.theme_path);
+    assert_eq!(kept.line_mode.wrap_mode, WrapMode::Truncate);
+    assert_eq!(kept.terminal_mode.answer_groups, [QueryGroup::Size]);
+
+    assert_eq!(
+        SettingsConfig::kept_over(&before, &before, file.clone()),
+        file
+    );
+    let mut none = running.clone();
+    none.theme_path = None;
+    let mut file_with = before.clone();
+    file_with.theme_path = Some(PathBuf::from("/tmp/light.toml"));
+    let before_with = file_with.clone();
+    assert_eq!(
+        SettingsConfig::kept_over(&none, &before_with, file_with).theme_path,
+        None
+    );
+}

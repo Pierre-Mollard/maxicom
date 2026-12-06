@@ -220,5 +220,8 @@ A rule that doesn't parse (an empty `match`, an unknown command, a misspelt
 field) stops the file from loading, naming the rule. On a reload, the
 running triggers stay.
 
-A successful reload applies the file, each trigger armed or not as it says.
-The triggers added with `trigger add` stay as they are.
+A successful reload applies the file, but a trigger you armed or disarmed
+while maxicom runs stays so, unless you changed its `armed` line in the
+file: then the file wins. Its count and its last fire stay too. A profile
+change keeps them the same way. The triggers added with `trigger add` stay
+as they are.

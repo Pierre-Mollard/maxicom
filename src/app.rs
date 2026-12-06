@@ -308,6 +308,9 @@ pub struct App {
     next_search: u64,
     /// The session the history was filled from, for the session browser's mark (MAX-202)
     restored_session: Option<String>,
+    /// The session backup's size when the sessions were last checked against
+    /// `sessions.max_size` while it runs (MAX-317)
+    session_checked: u64,
     pub is_window_focused: bool,
     /// When the window last gained focus, until the next press: one this soon after only
     /// focused it
@@ -502,6 +505,7 @@ impl App {
             session_searches: Vec::new(),
             next_search: 0,
             restored_session: None,
+            session_checked: 0,
             is_window_focused: true,
             focused_at: None,
             unfocused_press_at: None,
@@ -1481,14 +1485,14 @@ impl App {
     }
 
     /// The rules of `triggers.toml`, at startup and on a reload (MAX-6)
-    /// The triggers of the config and its profiles, each keeping the count and the last fire
-    /// of the one of the same name it replaces (MAX-220): a reload or a profile lay doesn't
-    /// reset them. The added ones stay, after them, over one of the same name (MAX-302)
+    /// The triggers of the config and its profiles, each keeping the count, the last fire
+    /// (MAX-220) and the armed state (MAX-317) of the one of the same name it replaces: a
+    /// reload or a profile lay doesn't reset them. The added ones stay, after them, over one
+    /// of the same name (MAX-302)
     pub fn set_triggers(&mut self, mut triggers: Vec<Trigger>) {
         for trigger in &mut triggers {
             if let Some(old) = self.triggers.iter().find(|old| old.name == trigger.name) {
-                trigger.hits = old.hits;
-                trigger.last_hit = old.last_hit;
+                trigger.keep_state_of(old);
             }
         }
         let added: Vec<Trigger> = std::mem::take(&mut self.triggers)
@@ -1693,6 +1697,7 @@ impl App {
         let rx = (self.rx_bytes.end(), chunk);
         self.recorder
             .record_rx(settings.add_lf, settings.encoding, timestamp_format, rx);
+        self.keep_sessions_in_size();
 
         // kept whatever the modes fed (MAX-290)
         let offset = self.rx_bytes.push(chunk);
@@ -3217,14 +3222,17 @@ impl App {
         UpdateEffect::None
     }
 
-    /// Applies reloaded config files (MAX-112): their settings win over the session toggles,
-    /// except the ones only read at startup (history sizes, emulator size, logging), which keep
-    /// their running value and are named in the note it gives
+    /// Applies reloaded config files (MAX-112): the settings the files changed since
+    /// `file_before` was read, the others keeping what they were set to while running
+    /// (MAX-317), except the ones only read at startup (history sizes, emulator size,
+    /// logging), which keep their running value and are named in the note it gives
     pub fn apply_reload(
         &mut self,
-        mut settings: SettingsConfig,
+        file_before: &SettingsConfig,
+        settings: SettingsConfig,
         key_resolver: KeyResolver,
     ) -> Note {
+        let mut settings = SettingsConfig::kept_over(&self.settings, file_before, settings);
         let old = &self.settings;
         let mut restart_needed = Vec::new();
         let mut keep = |name: &'static str, is_changed: bool| {
@@ -3269,9 +3277,11 @@ impl App {
         new_sessions.max_size = sessions.max_size;
 
         settings.refresh_timestamp_width();
+        // the file's `answer_groups` rule when it changed them: what the switch kept aside goes
+        if settings.terminal_mode.answer_groups != old.terminal_mode.answer_groups {
+            self.answer_groups_off = None;
+        }
         self.settings = settings;
-        // the file's `answer_groups` rule now, what the switch kept aside goes
-        self.answer_groups_off = None;
         self.fit_mode_to_link();
         self.key_resolver = key_resolver;
         self.prefix_active = false;

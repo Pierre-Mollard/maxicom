@@ -178,8 +178,10 @@ maxicom. The API is off by default: `enabled = true` in `[api]`, or
 - **Who can connect:** only your own user. On Unix the API is a socket in a
   folder only you can enter (mode 700, refused if another user owns it or
   can write to it), the socket itself mode 600. On Windows it's a named pipe
-  whose security allows only you. There is no network port: from another
-  computer, a program goes through your `ssh`.
+  whose security allows only you, and maxicom's clients (`maxicom cli`,
+  `maxicom mcp`) check that the pipe they reach is served by a process of
+  your account. Another user can't pose as your maxicom. There is no network
+  port: from another computer, a program goes through your `ssh`.
 - **What it may do:** three levels in `[api]`. `read` (the state) and
   `control` (maxicom itself: the view, marks, settings, recording) are on;
   `device` (sending, DTR and RTS, line settings, opening links, triggers,

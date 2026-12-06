@@ -756,6 +756,45 @@ fn arming_triggers() {
     assert_eq!(last_toast(&app), "triggers.toml has no trigger");
 }
 
+/// MAX-317: a reload keeps what was switched while running unless the files changed it:
+/// the query answers switched off stay off, switched on again they give back the groups put
+/// aside; files changing `answer_groups` win. A trigger armed or disarmed while running
+/// stays so, unless its file changed `armed`.
+/// How: the answers switched off, a reload of the same files, switched on, off again, then
+/// files with other groups; `login` armed, a reload, then files arming `u-boot` and `login`
+/// after `login` was disarmed.
+#[test]
+fn reload_keeps_what_changed_while_running() {
+    let mut app = app();
+    let keys = || KeyResolver::try_new(&KeyBindingsConfig::default()).unwrap();
+    let files = SettingsConfig::default();
+    app.toggle_setting(&Origin::Input, SettingKey::AnswerQueries);
+    let _ = app.apply_reload(&files, files.clone(), keys());
+    assert!(app.settings.terminal_mode.answer_groups.is_empty());
+    app.toggle_setting(&Origin::Input, SettingKey::AnswerQueries);
+    assert_eq!(app.settings.terminal_mode.answer_groups, QueryGroup::ALL);
+    app.toggle_setting(&Origin::Input, SettingKey::AnswerQueries);
+    let mut size = files.clone();
+    size.terminal_mode.answer_groups = vec![QueryGroup::Size];
+    let _ = app.apply_reload(&files, size, keys());
+    assert_eq!(app.settings.terminal_mode.answer_groups, [QueryGroup::Size]);
+    assert_eq!(app.answer_groups_off, None);
+
+    let triggers = crate::configs::triggers::tests::two_examples;
+    app.set_triggers(triggers().compile().unwrap());
+    let _ = app.arm_triggers(true, Some("login"));
+    app.set_triggers(triggers().compile().unwrap());
+    assert_eq!(app.armed_triggers(), ["login"]);
+    let mut armed = triggers();
+    armed.rules.get_mut("u-boot").unwrap().armed = true;
+    app.set_triggers(armed.compile().unwrap());
+    assert_eq!(app.armed_triggers(), ["login", "u-boot"]);
+    let _ = app.arm_triggers(false, Some("login"));
+    armed.rules.get_mut("login").unwrap().armed = true;
+    app.set_triggers(armed.compile().unwrap());
+    assert_eq!(app.armed_triggers(), ["login", "u-boot"]);
+}
+
 /// MAX-302: `trigger add` makes a trigger at runtime, armed unless `disarmed`, checked as a
 /// file rule, its options set; added again it replaces the added one; over a config trigger
 /// it is refused, and so is removing one. A reload keeps the added ones, over a config one of
@@ -2255,10 +2294,15 @@ fn redraw_action_gives_the_effect() {
     );
 }
 
-/// A reload takes the file's settings over the session toggles, the new keymap, and the
-/// new timestamp format's width; the view is laid out again and the prefix dropped.
+/// A reload takes the settings the files changed, the new keymap, and the new timestamp
+/// format's width; the view is laid out again and the prefix dropped. MAX-317: a setting
+/// changed while running and not in the files' changes keeps its running value; one both
+/// changed takes the file's.
+/// How: local echo and the timestamps changed while running, then files changing the mode
+/// (from terminal mode), the timestamps, the wrap mode, the timestamp format and the prefix
+/// key.
 #[test]
-fn reload_takes_the_files_settings() {
+fn reload_takes_what_the_files_changed() {
     let mut app = app();
     // only the terminal view is laid out yet: the reload into line mode lays out that one
     app.settings.mode = Mode::Terminal;
@@ -2267,19 +2311,23 @@ fn reload_takes_the_files_settings() {
     app.toggle_setting(&Origin::Input, SettingKey::DisplayTimestamp);
     app.update(Action::App(AppAction::SetPrefix(true)));
 
+    let mut before = SettingsConfig::default();
+    before.mode = Mode::Terminal;
     let mut settings = SettingsConfig::default();
     settings.mode = Mode::Line;
+    settings.show_timestamps = !before.show_timestamps;
     settings.line_mode.wrap_mode = WrapMode::Truncate;
     settings.timestamp_format = "%H:%M".to_string();
     let keymap = KeyBindingsConfig {
         prefix: "ctrl-b".to_string(),
         ..Default::default()
     };
-    let reloaded = app.apply_reload(settings, KeyResolver::try_new(&keymap).unwrap());
+    let reloaded = app.apply_reload(&before, settings, KeyResolver::try_new(&keymap).unwrap());
 
     assert_eq!(app.settings.mode, Mode::Line);
-    assert!(!app.settings.local_echo);
-    assert!(!app.settings.show_timestamps);
+    assert!(app.settings.local_echo);
+    assert_eq!(app.settings.show_timestamps, !before.show_timestamps);
+    assert_eq!(app.settings.line_mode.wrap_mode, WrapMode::Truncate);
     assert_eq!(app.settings.timestamp_width(), 5);
     assert_eq!(app.key_resolver.prefix.to_string(), "Ctrl-b");
     assert!(!app.is_prefix_active());
@@ -2389,34 +2437,37 @@ fn popup_is_published() {
 
 /// MAX-288 (step 3): a reload publishes each setting the files changed, its cause `config`,
 /// then `config-reloaded` naming them with who asked; one changing nothing names none.
-/// How: local echo and the encoding toggled by the user, a reload of the default files by a
-/// trigger, then the same reload again.
+/// How: files turning local echo on and changing the encoding, reloaded by a trigger, then
+/// the same files reloaded again (MAX-317: a change read once isn't read again).
 #[test]
 fn reload_publishes_what_the_files_changed() {
     let mut app = app();
-    app.toggle_setting(&Origin::Input, SettingKey::LocalEcho);
-    app.toggle_setting(&Origin::Input, SettingKey::TextEncoding);
+    let defaults = SettingsConfig::default();
+    let mut file = SettingsConfig::default();
+    file.local_echo = true;
+    file.encoding.toggle();
+    let encoding = serde_json::to_value(file.encoding).unwrap();
     let keys = || KeyResolver::try_new(&KeyBindingsConfig::default()).unwrap();
     let trigger = Origin::Trigger("boot".to_string());
-    let reload = |app: &mut App| {
+    let reload = |app: &mut App, before: &SettingsConfig| {
         let since = app.events.last();
-        let before = app.setting_values();
-        let _ = app.apply_reload(SettingsConfig::default(), keys());
-        app.publish_reload(&trigger, before);
+        let values = app.setting_values();
+        let _ = app.apply_reload(before, file.clone(), keys());
+        app.publish_reload(&trigger, values);
         (app.events.after(since))
             .map(|logged| serde_json::to_value(&logged.event).unwrap())
             .collect::<Vec<_>>()
     };
     let config = serde_json::json!({ "kind": "config" });
     assert_eq!(
-        reload(&mut app),
+        reload(&mut app, &defaults),
         [
             serde_json::json!({
-                "kind": "setting-changed", "setting": "local-echo", "value": false,
+                "kind": "setting-changed", "setting": "local-echo", "value": true,
                 "cause": config,
             }),
             serde_json::json!({
-                "kind": "setting-changed", "setting": "encoding", "value": "utf8",
+                "kind": "setting-changed", "setting": "encoding", "value": encoding,
                 "cause": config,
             }),
             serde_json::json!({
@@ -2426,7 +2477,7 @@ fn reload_publishes_what_the_files_changed() {
         ]
     );
     assert_eq!(
-        reload(&mut app),
+        reload(&mut app, &file),
         [serde_json::json!({
             "kind": "config-reloaded", "settings": [],
             "cause": { "kind": "trigger", "name": "boot" },
@@ -2452,12 +2503,12 @@ fn replay_keeps_terminal_mode() {
 
     let mut app = App::new(line_settings(), keys(), on("file:///tmp/boot.raw"));
     assert_eq!(app.settings.mode, Mode::Terminal);
-    let _ = app.apply_reload(line_settings(), keys());
+    let _ = app.apply_reload(&line_settings(), line_settings(), keys());
     assert_eq!(app.settings.mode, Mode::Terminal);
 
     let mut app = App::new(line_settings(), keys(), on("/dev/ttyUSB0"));
     assert_eq!(app.settings.mode, Mode::Line);
-    let _ = app.apply_reload(line_settings(), keys());
+    let _ = app.apply_reload(&line_settings(), line_settings(), keys());
     assert_eq!(app.settings.mode, Mode::Line);
 }
 
@@ -2474,6 +2525,7 @@ fn reload_keeps_startup_only_settings() {
     settings.rx_buffer_size = 512;
     settings.encoding.toggle();
     let reloaded = app.apply_reload(
+        &SettingsConfig::default(),
         settings,
         KeyResolver::try_new(&KeyBindingsConfig::default()).unwrap(),
     );

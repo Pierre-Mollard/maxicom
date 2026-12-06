@@ -22,6 +22,8 @@ const FLUSH_INTERVAL: Duration = Duration::from_millis(250);
 struct LogFile {
     writer: BufWriter<File>,
     last_flush: Instant,
+    /// The bytes appended since it was opened (MAX-317)
+    written: u64,
 }
 
 impl LogFile {
@@ -37,7 +39,14 @@ impl LogFile {
         Ok(Self {
             writer: BufWriter::new(file),
             last_flush: Instant::now(),
+            written: 0,
         })
+    }
+
+    /// `bytes` appended, counted
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.written += bytes.len() as u64;
+        self.writer.write_all(bytes)
     }
 
     fn flush_if_due(&mut self) -> io::Result<()> {
@@ -353,6 +362,20 @@ impl Recorder {
         self.session.as_mut()
     }
 
+    /// The bytes the session backup running wrote to its files, none without one (MAX-317)
+    pub fn session_size(&self) -> Option<u64> {
+        let session = self.session.as_ref()?;
+        Some(session.text.written + session.raw.written + session.times.written)
+    }
+
+    /// The sessions of `dir` past `limits` removed, as at a session's start, the one running
+    /// kept (MAX-317)
+    pub fn prune_sessions(&self, dir: &Path, limits: SessionLimits) -> io::Result<PruneReport> {
+        let folder = self.session_raw().and_then(Path::parent);
+        let current = (folder.and_then(Path::file_name)).map(|name| name.to_string_lossy());
+        prune_sessions(dir, limits, current.as_deref().unwrap_or_default())
+    }
+
     /// The `.raw` of the session backup running, none without one
     pub fn session_raw(&self) -> Option<&Path> {
         self.session.as_ref().map(RecordingWriter::raw_path)
@@ -577,7 +600,7 @@ impl Recorder {
                 build_line(&mut self.line_buf, format, time, mark, text);
                 built = Some(key);
             }
-            let _ = file.writer.write_all(&self.line_buf);
+            let _ = file.write_all(&self.line_buf);
         };
         let (text_file, full) = match self.recording.as_mut().map(|recording| &mut recording.kind) {
             Some(RecordingKind::Text { file, timestamp }) => (Some((file, &*timestamp)), None),
@@ -703,8 +726,8 @@ impl RecordingWriter {
     /// bytes without a time, not a time past the bytes (MAX-175)
     fn record_raw(&mut self, bytes: &[u8], time: Timestamp) {
         let line = times_line(self.raw_len, time);
-        let _ = self.times.writer.write_all(line.as_bytes());
-        let _ = self.raw.writer.write_all(bytes);
+        let _ = self.times.write_all(line.as_bytes());
+        let _ = self.raw.write_all(bytes);
         self.raw_len += bytes.len() as u64;
     }
 

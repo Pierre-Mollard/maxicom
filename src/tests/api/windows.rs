@@ -11,3 +11,21 @@ fn owner_only_allows_this_user() {
     assert_eq!(owner_only_sddl(&sid), format!("D:P(A;;GA;;;{sid})"));
     owner_only().unwrap();
 }
+
+/// MAX-317 step 6: a client connects to a pipe served by this user's maxicom, its server
+/// checked; what can't be checked, a handle that isn't a pipe's, is refused. Another user's
+/// pipe needs two accounts: checked by hand on the released maxicom.
+/// How: a server on a pipe of its own name, `connect` to it; a file's handle.
+#[test]
+fn pipe_served_by_this_user() {
+    use std::os::windows::io::AsRawHandle;
+    let name = format!("maxicom-test-{}-owner", std::process::id());
+    let server = crate::api::Server::start(None, &name).unwrap();
+    assert!(crate::api::connect(server.location()).is_ok());
+
+    let file = std::env::temp_dir().join(format!("maxicom-owner-{}", std::process::id()));
+    let handle = std::fs::File::create(&file).unwrap();
+    assert!(!served_by_me(handle.as_raw_handle()));
+    drop(handle);
+    let _ = std::fs::remove_file(&file);
+}

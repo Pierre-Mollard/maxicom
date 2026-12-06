@@ -28,6 +28,8 @@ pub struct Trigger {
     /// The config's, or added by `trigger add` (MAX-302)
     pub source: TriggerSource,
     armed: bool,
+    /// Armed as its file said when read, to tell a reload's change from a runtime one (MAX-317)
+    armed_in_file: bool,
     matcher: StreamMatcher,
 }
 
@@ -53,6 +55,7 @@ impl Trigger {
             last_hit: None,
             source: TriggerSource::Config,
             armed,
+            armed_in_file: armed,
             matcher,
         }
     }
@@ -87,6 +90,17 @@ impl Trigger {
             self.matcher.reset();
         }
         self.armed = on;
+    }
+
+    /// What it keeps of `old`, the same trigger before a reload or a profile change: its
+    /// count and last fire, and its state, armed or not while running, unless its file
+    /// changed `armed` since (MAX-317). A text half seen is forgotten all the same
+    pub fn keep_state_of(&mut self, old: &Trigger) {
+        self.hits = old.hits;
+        self.last_hit = old.last_hit;
+        if self.armed_in_file == old.armed_in_file {
+            self.armed = old.armed;
+        }
     }
 
     /// Its count back to zero, and its last fire forgotten (MAX-220, MAX-283)

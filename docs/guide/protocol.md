@@ -84,6 +84,16 @@ maxicom closes a connection when a line isn't JSON or is too long (see
 [Framing](#framing)), when you run `disconnect-clients`, and when it quits.
 A program sees the end of its input then.
 
+Two limits keep a program from growing maxicom's memory:
+
+- **A program that stops reading.** maxicom keeps what it has to write to a
+  program while the program doesn't read it, up to 64 MiB. Past that, it
+  closes the connection and says so in a notification. A program that
+  reads, even slowly, never gets near it.
+- **64 connections at once.** One more is closed as soon as it comes. A
+  program that connects for each request, as `maxicom cli` does, is never
+  near it either.
+
 `hello` isn't required: a program can send any request first. It is still
 the place to start, to check the version and learn what the levels allow.
 
@@ -561,6 +571,7 @@ link that couldn't be saved publish nothing.
 | `restore-overflowed` | None |
 | `sessions-pruned` | `removed` (number): the oldest sessions removed; `up_to` (string): the day the newest of them started, like `"2026-10-12"`, left out when its name doesn't say it; `size` (number): the bytes they took |
 | `backup-off` | `error` (string) |
+| `session-rolled` | `size` (number): the bytes the session backup reached past `sessions.max_size`, a new one started |
 | `recording-stopped` | `cause`, as above, when someone stopped it; left out when a full recording stopped as the device changed |
 | `group-loaded` | `sessions` (number): the sessions asked; `unreadable` (number): the ones not read; `kept` (number): the ones with lines still in line mode's history; `lines` (number): what line mode's history holds; `line_cut` (boolean): line mode misses something; `terminal_rows` (number): what terminal mode keeps; `terminal_cut` (boolean): terminal mode misses something. Its toast warns when `line_cut` or `unreadable` |
 | `config-warning` | `text` (string) |

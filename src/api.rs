@@ -10,8 +10,8 @@ use std::{
     io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Weak,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, Receiver, Sender},
     },
     thread::{self, JoinHandle},
@@ -44,6 +44,15 @@ pub const API_VERSION: u32 = 1;
 
 /// How often the accept thread looks whether it should stop
 const ACCEPT_POLL: Duration = Duration::from_millis(50);
+
+/// The most bytes waiting to be written to one connection (MAX-317): a client that stops
+/// reading, its subscriptions still told, is disconnected past it instead of growing
+/// maxicom's memory. A client reading, even slowly, never gets near it
+const QUEUED_MAX: usize = 64 << 20;
+
+/// The most connections open at once (MAX-317): two threads each. One more is closed as it
+/// comes
+const CONNECTIONS_MAX: usize = 64;
 
 /// The socket files' start and end, `maxicom-<pid>.sock`
 const PREFIX: &str = "maxicom-";
@@ -187,8 +196,18 @@ pub fn connect(location: &str) -> io::Result<Stream> {
     #[cfg(not(unix))]
     {
         use interprocess::local_socket::GenericNamespaced;
+        use std::os::windows::io::{AsHandle, AsRawHandle};
         let name = location.strip_prefix(r"\\.\pipe\").unwrap_or(location);
-        Stream::connect(name.to_ns_name::<GenericNamespaced>()?)
+        let stream = Stream::connect(name.to_ns_name::<GenericNamespaced>()?)?;
+        // another user's pipe of a maxicom name: dropped, never written to (MAX-317)
+        let Stream::NamedPipe(pipe) = &stream;
+        if !windows::served_by_me(pipe.as_handle().as_raw_handle()) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the pipe isn't served by this user's maxicom",
+            ));
+        }
+        Ok(stream)
     }
 }
 
@@ -316,9 +335,24 @@ pub fn json(value: &Value) -> Json {
 /// What a connection tells the loop, by its number
 enum Message {
     /// A connection, and where its replies go
-    Opened(u64, Sender<Outgoing>),
+    Opened(u64, Connection),
     Request(u64, Request),
     Closed(u64),
+}
+
+/// A connection's way back, as the loop holds it: its writer's lines, the bytes of them not
+/// written yet, and its stream, shut down when too many wait (MAX-317). The stream is only
+/// seen: the connection's threads hold it, and it closes once they end
+struct Connection {
+    replies: Sender<Outgoing>,
+    queued: Arc<AtomicUsize>,
+    stream: Weak<Stream>,
+}
+
+impl Connection {
+    fn send(&self, outgoing: Outgoing) -> bool {
+        self.replies.send(outgoing).is_ok()
+    }
 }
 
 /// What a connection's writer does next
@@ -343,7 +377,10 @@ pub struct Server {
     accept: Option<JoinHandle<()>>,
     messages: Receiver<Message>,
     /// Each connection's way back
-    replies: HashMap<u64, Sender<Outgoing>>,
+    replies: HashMap<u64, Connection>,
+    /// The connections cut for not reading since the loop's last pass, for the app to say
+    /// (MAX-317)
+    slow: Vec<u64>,
     /// What each subscribed connection is told (MAX-284)
     subscriptions: HashMap<u64, Subscription>,
     /// What the subscribers were told of: set on the first pass, the events before it being
@@ -534,6 +571,7 @@ impl Server {
             accept: Some(accept),
             messages,
             replies: HashMap::new(),
+            slow: Vec::new(),
             subscriptions: HashMap::new(),
             published: None,
             names: HashMap::new(),
@@ -571,11 +609,23 @@ impl Server {
         requests
     }
 
-    /// Sends a reply line to a connection; nothing when it closed meanwhile
+    /// Sends a reply line to a connection; nothing when it closed meanwhile. One past
+    /// `QUEUED_MAX` bytes waiting shuts the connection down instead (MAX-317): its client
+    /// stopped reading, its threads end and the connection closes as any other
     pub fn reply(&mut self, conn: u64, line: String) {
-        if let Some(replies) = self.replies.get(&conn)
-            && replies.send(Outgoing::Line(line)).is_err()
-        {
+        let Some(connection) = self.replies.get(&conn) else {
+            return;
+        };
+        let len = line.len() + 1;
+        let queued = connection.queued.fetch_add(len, Ordering::Relaxed) + len;
+        let too_many = queued > QUEUED_MAX;
+        if too_many {
+            if let Some(stream) = connection.stream.upgrade() {
+                shut_down(&stream);
+            }
+            self.slow.push(conn);
+        }
+        if too_many || !connection.send(Outgoing::Line(line)) {
             self.replies.remove(&conn);
             self.subscriptions.remove(&conn);
         }
@@ -586,10 +636,10 @@ impl Server {
     /// subscription and its other `run`s gone. False when it was gone already
     pub fn disconnect(&mut self, app: &mut App, conn: u64) -> bool {
         self.answer_runs(app);
-        let Some(replies) = self.replies.remove(&conn) else {
+        let Some(connection) = self.replies.remove(&conn) else {
             return false;
         };
-        let _ = replies.send(Outgoing::Disconnect);
+        connection.send(Outgoing::Disconnect);
         self.subscriptions.remove(&conn);
         self.names.remove(&conn);
         self.runs.retain(|_, (of, _)| *of != conn);
@@ -601,8 +651,8 @@ impl Server {
     /// subscriptions gone; the server goes on listening. How many there were
     pub fn disconnect_all(&mut self, app: &mut App) -> usize {
         self.answer_runs(app);
-        for replies in self.replies.values() {
-            let _ = replies.send(Outgoing::Disconnect);
+        for connection in self.replies.values() {
+            connection.send(Outgoing::Disconnect);
         }
         self.subscriptions.clear();
         self.names.clear();
@@ -666,6 +716,9 @@ impl Server {
             }
         }
         // a client gone: its jobs with it (MAX-284), those its last requests started too
+        for conn in std::mem::take(&mut self.slow) {
+            app.client_too_slow(conn);
+        }
         for conn in std::mem::take(&mut self.closed) {
             app.client_gone(conn);
         }
@@ -914,8 +967,8 @@ impl Drop for Server {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         // each writer stops: a connection closes once its client sends or leaves
-        for replies in self.replies.values() {
-            let _ = replies.send(Outgoing::Close);
+        for connection in self.replies.values() {
+            connection.send(Outgoing::Close);
         }
         // the listener goes with its thread, its socket file with it
         if let Some(accept) = self.accept.take() {
@@ -1023,19 +1076,29 @@ fn accept_loop(
     to_loop: &Sender<Message>,
 ) {
     let next = AtomicU64::new(1);
+    let open = Arc::new(AtomicUsize::new(0));
     while !stop.load(Ordering::Relaxed) {
         match listener.accept() {
             // blocking reads: macOS (BSD) gives an accepted stream the listener's non-blocking
             // mode, and a read would end the connection at once
             Ok(stream) if stream.set_nonblocking(false).is_err() => drop(stream),
+            // too many: closed as it comes, the client sees it end (MAX-317)
+            Ok(stream) if open.load(Ordering::Relaxed) >= CONNECTIONS_MAX => drop(stream),
             Ok(stream) => {
                 let conn = next.fetch_add(1, Ordering::Relaxed);
                 let to_loop = to_loop.clone();
+                open.fetch_add(1, Ordering::Relaxed);
+                let done = Arc::clone(&open);
                 let spawned = thread::Builder::new()
                     .name(format!("api-conn-{conn}"))
-                    .spawn(move || serve(conn, stream, &to_loop));
+                    .spawn(move || {
+                        serve(conn, stream, &to_loop);
+                        done.fetch_sub(1, Ordering::Relaxed);
+                    });
                 // no thread for it: the stream dropped closes it
-                drop(spawned);
+                if spawned.is_err() {
+                    open.fetch_sub(1, Ordering::Relaxed);
+                }
             }
             Err(err) if err.kind() == io::ErrorKind::WouldBlock => thread::sleep(ACCEPT_POLL),
             Err(_) => thread::sleep(ACCEPT_POLL),
@@ -1049,7 +1112,9 @@ fn serve(conn: u64, stream: Stream, to_loop: &Sender<Message>) {
     // `&Stream` reads and writes: the writer shares it
     let stream = Arc::new(stream);
     let (replies, to_write) = mpsc::channel::<Outgoing>();
+    let queued = Arc::new(AtomicUsize::new(0));
     let sending = Arc::clone(&stream);
+    let written_out = Arc::clone(&queued);
     let writer = thread::Builder::new()
         .name(format!("api-write-{conn}"))
         .spawn(move || {
@@ -1069,13 +1134,20 @@ fn serve(conn: u64, stream: Stream, to_loop: &Sender<Message>) {
                 if written.is_err() {
                     break;
                 }
+                written_out.fetch_sub(line.len() + 1, Ordering::Relaxed);
             }
         });
-    if writer.is_err()
-        || to_loop
-            .send(Message::Opened(conn, replies.clone()))
-            .is_err()
-    {
+    // the reader's own lines (refusals) counted as the loop's are, for the writer to take off
+    let refuse = |line: String| {
+        queued.fetch_add(line.len() + 1, Ordering::Relaxed);
+        let _ = replies.send(Outgoing::Line(line));
+    };
+    let connection = Connection {
+        replies: replies.clone(),
+        queued: Arc::clone(&queued),
+        stream: Arc::downgrade(&stream),
+    };
+    if writer.is_err() || to_loop.send(Message::Opened(conn, connection)).is_err() {
         return;
     }
     let mut reader = BufReader::new(&*stream);
@@ -1089,7 +1161,7 @@ fn serve(conn: u64, stream: Stream, to_loop: &Sender<Message>) {
         }
         if line.last() != Some(&b'\n') && line.len() >= rpc::MAX_LINE {
             let error = RpcError::parse(format!("a line is {} bytes at most", rpc::MAX_LINE));
-            let _ = replies.send(Outgoing::Line(rpc::reply(&Json::Null, Err(error))));
+            refuse(rpc::reply(&Json::Null, Err(error)));
             break;
         }
         let text = line.trim_ascii();
@@ -1103,8 +1175,7 @@ fn serve(conn: u64, stream: Stream, to_loop: &Sender<Message>) {
                 }
             }
             Err(refusal) => {
-                let refused = rpc::reply(&refusal.id, Err(refusal.error));
-                let _ = replies.send(Outgoing::Line(refused));
+                refuse(rpc::reply(&refusal.id, Err(refusal.error)));
                 if refusal.close {
                     break;
                 }

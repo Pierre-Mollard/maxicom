@@ -1149,4 +1149,89 @@ mod socket {
         assert!(scrolled > 0);
         assert_eq!(rows["params"]["newest"], json!(scrolled));
     }
+
+    /// MAX-317 step 7: a client that stops reading can't grow maxicom's memory: past
+    /// `QUEUED_MAX` bytes waiting for it, its connection is shut down and forgotten, the app
+    /// told; the client then sees its connection end.
+    /// How: a client answered once, then 9 lines of 8 MiB sent to it while it doesn't read.
+    #[test]
+    fn client_not_reading_is_cut() {
+        let mut server = TestServer::start("slow");
+        let mut app = crate::app::tests::app();
+        let mut client = Client::connect(&server);
+        client.send(r#"{"jsonrpc":"2.0","id":1,"method":"hello"}"#);
+        let start = Instant::now();
+        let conn = loop {
+            assert!(start.elapsed() < Duration::from_secs(5), "no request");
+            if let Some((conn, request)) = server.requests().pop() {
+                let reply = answer(&mut app, &Instance::now(), &request).unwrap();
+                server.reply(conn, reply);
+                break conn;
+            }
+            thread::sleep(Duration::from_millis(5));
+        };
+        app.client_connected(conn);
+        assert_eq!(client.reply()["id"], json!(1));
+
+        let line = "x".repeat(8 << 20);
+        for _ in 0..9 {
+            server.reply(conn, line.clone());
+        }
+        assert!(!server.replies.contains_key(&conn));
+        assert_eq!(server.slow, [conn]);
+        serve_requests(&mut server, &mut app, 0);
+        assert!(
+            (app.notifications.active_toasts().iter())
+                .any(|toast| toast.message.ends_with("stopped reading: disconnected")),
+        );
+        // what was written before the cut is read, then the end
+        let mut rest = Vec::new();
+        let ended = loop {
+            rest.clear();
+            match client.reader.read_until(b'\n', &mut rest) {
+                Ok(0) => break true,
+                Ok(_) if rest.ends_with(b"\n") => continue,
+                Ok(_) => break true,
+                Err(err) => break err.kind() != std::io::ErrorKind::WouldBlock,
+            }
+        };
+        assert!(ended, "the client still connected");
+    }
+
+    /// MAX-317 step 7: `CONNECTIONS_MAX` connections at once: one more is closed as it comes,
+    /// the others answered; once one leaves, a new one is taken again.
+    /// How: `CONNECTIONS_MAX` clients, one more, a `hello` from the first, then the first
+    /// dropped and a new client's `hello`.
+    #[test]
+    fn connections_are_capped() {
+        let mut server = TestServer::start("cap");
+        let mut clients: Vec<Client> = (0..CONNECTIONS_MAX)
+            .map(|_| Client::connect(&server))
+            .collect();
+        let mut extra = Client::connect(&server);
+        assert!(extra.closed(), "one past the cap taken");
+        clients[0].send(r#"{"jsonrpc":"2.0","id":1,"method":"hello"}"#);
+        answer_requests(&mut server, 1);
+        assert_eq!(clients[0].reply()["id"], json!(1));
+
+        // its threads end once it's gone: a new client is closed until then, so tried again
+        drop(clients.remove(0));
+        let mut app = crate::app::tests::app();
+        let start = Instant::now();
+        'retry: loop {
+            assert!(start.elapsed() < Duration::from_secs(5), "no room again");
+            let mut client = Client::connect(&server);
+            client.send(r#"{"jsonrpc":"2.0","id":2,"method":"hello"}"#);
+            let tried = Instant::now();
+            while tried.elapsed() < Duration::from_millis(300) {
+                if let Some((conn, request)) = server.requests().pop() {
+                    let reply = answer(&mut app, &Instance::now(), &request).unwrap();
+                    server.reply(conn, reply);
+                    assert_eq!(client.reply()["id"], json!(2));
+                    break 'retry;
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
 }

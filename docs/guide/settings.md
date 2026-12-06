@@ -243,8 +243,12 @@ the filter; a second Esc closes the help. Picking another tab clears it too.
 `Ctrl-a r` reads all the files again and applies them. Edit a file, reload,
 and see the change without quitting.
 
-The changes made in the settings popup are lost then: the files' values
-win.
+Only what you edited moves. A setting you changed while maxicom runs, in the
+settings popup, with `set` or a key, or with an option at start, keeps its
+value through a reload, unless you also changed that setting in the file:
+then the file's value wins. A list, like `answer_groups`, counts as one
+value. Triggers follow the same rule, see
+[Errors and reloads](triggers.md#errors-and-reloads).
 
 ### Settings that need a restart
 

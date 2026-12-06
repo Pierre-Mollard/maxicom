@@ -165,9 +165,10 @@ without a percent. Use it only when the device has nothing else.
 
 ### Existing files and partial files
 
-A file is written as `<name>.part`, then renamed when complete. A name already
-taken gets a number instead of overwriting anything: `logs.tar.gz.1`,
-`logs.tar.gz.2`.
+A file is written as `<name>.part`, then given its name when complete. A name
+already taken gets a number instead of overwriting anything: `logs.tar.gz.1`,
+`logs.tar.gz.2`. That holds for a file made at that name during the download
+too: the download then takes the next number when it ends.
 
 A download that stops in the middle of a file keeps its `.part`, and the
 notification says where: `Stopped receiving logs.tar.gz, kept as

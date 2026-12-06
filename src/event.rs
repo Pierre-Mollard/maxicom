@@ -134,6 +134,9 @@ pub enum Event {
     },
     /// The session backup didn't start, `error` why: the app runs on without it
     BackupOff { error: String },
+    /// The session backup passed `sessions.max_size`, `size` bytes: a new one started on the
+    /// same link, the full one pruned as the others (MAX-317)
+    SessionRolled { size: u64 },
     /// A past session restored into the history, `span` when it ran
     SessionRestored { span: String },
     /// A past session not restored, `error` why
@@ -353,7 +356,7 @@ pub enum Opened {
 }
 
 /// Every event's kind, as `kind()` names it: what a subscriber may ask for (MAX-284)
-pub const KINDS: [&str; 63] = [
+pub const KINDS: [&str; 64] = [
     "link-opened",
     "link-shared",
     "link-not-opened",
@@ -377,6 +380,7 @@ pub const KINDS: [&str; 63] = [
     "replay-finished",
     "sessions-pruned",
     "backup-off",
+    "session-rolled",
     "session-restored",
     "restore-failed",
     "restore-overflowed",
@@ -446,6 +450,7 @@ impl Event {
             Self::ReplayFinished => "replay-finished",
             Self::SessionsPruned { .. } => "sessions-pruned",
             Self::BackupOff { .. } => "backup-off",
+            Self::SessionRolled { .. } => "session-rolled",
             Self::SessionRestored { .. } => "session-restored",
             Self::RestoreFailed { .. } => "restore-failed",
             Self::RestoreOverflowed => "restore-overflowed",
@@ -623,6 +628,10 @@ impl Event {
                 ))
             }
             Self::BackupOff { error } => Note::warn(format!("Session backup off: {error}")),
+            Self::SessionRolled { size } => Note::info(format!(
+                "Session backup past {}: a new session started",
+                sessions::size(*size)
+            )),
             Self::SessionRestored { span } => Note::info(format!("Restored the session of {span}")),
             Self::RestoreFailed { error } => Note::warn(format!("Session not restored: {error}")),
             Self::RestoreOverflowed => {

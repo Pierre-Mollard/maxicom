@@ -2,6 +2,10 @@
 # version, the Cargo crates and the GitHub Actions of the workflows. CI runs on
 # each one, cargo deny included. Minor and patch updates come grouped in one
 # pull request per ecosystem; a major update comes alone, since it may break.
+# The actions are pinned to a commit with its version in a comment (MAX-317):
+# Dependabot bumps both. It doesn't see the tool versions (`tool:` of
+# taiki-e/install-action, cargo-wix, setup-zig's `version`) nor mdBook's
+# version and checksum in docs.yml: those are bumped by hand.
 version: 2
 updates:
   - package-ecosystem: cargo

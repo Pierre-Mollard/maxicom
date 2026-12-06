@@ -584,7 +584,7 @@ impl Runtime {
                         eprintln!("maxicom: {change}");
                     }
                 }
-                self.global = files;
+                let file_before = std::mem::replace(&mut self.global, files).settings;
                 (self.input_buffer).resize(config.settings.rx_buffer_size, 0);
                 self.theme = config.theme;
                 self.highlight_rules = config.highlight_rules;
@@ -593,7 +593,7 @@ impl Runtime {
                 app.set_plots(config.plots);
                 self.status_bar = config.status_bar;
                 let before = app.setting_values();
-                let reloaded = app.apply_reload(config.settings, config.key_resolver);
+                let reloaded = app.apply_reload(&file_before, config.settings, config.key_resolver);
                 app.publish_reload(&caller.origin, before);
                 app.present(caller, Report::from(reloaded));
                 sync_api(&mut self.api_server, &self.instance, app);

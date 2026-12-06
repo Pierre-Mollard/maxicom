@@ -1231,6 +1231,59 @@ fn ask_dialog_never_keeps_rx_stuck() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// MAX-317 step 9: a session that runs on is kept within `sessions.max_size` too: as it
+/// grows the older sessions are pruned, without waiting for the next start; once it alone is
+/// past the size, a new session starts on the same link and the full one is pruned, only the
+/// new one left. Each said by its event.
+/// How: a past session of 1 MiB, a 2 MiB limit, then lines received 256 KiB at a time.
+#[test]
+fn session_kept_within_size_while_running() {
+    use crate::configs::settings::ByteSize;
+    let dir = crate::capture::tests::temp_dir("size_running");
+    let text = CaptureFormat::default();
+    let old = crate::capture::tests::write_test_session(
+        &dir,
+        "/dev/ttyUSB0",
+        &text,
+        &b"old line\r\n".repeat(100 << 10),
+        b"",
+    );
+    std::thread::sleep(Duration::from_millis(2));
+    let mut app = app();
+    app.settings.sessions.max_size = ByteSize(2 << 20);
+    app.start_session(Some(dir.clone()));
+    let first = app.recorder.session_raw().unwrap().to_path_buf();
+    assert!(old.folder.exists());
+
+    let chunk = b"a line of the device\r\n".repeat(256 << 10 >> 5);
+    let kinds = |app: &App| -> Vec<&'static str> {
+        (app.events.after(0))
+            .map(|logged| logged.event.kind())
+            .filter(|kind| kind.starts_with("session"))
+            .collect()
+    };
+    let start = std::time::Instant::now();
+    while !kinds(&app).contains(&"session-rolled") {
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "{:?}",
+            kinds(&app)
+        );
+        app.feed_rx(&chunk);
+    }
+    assert_eq!(
+        kinds(&app),
+        ["sessions-pruned", "session-rolled", "sessions-pruned"]
+    );
+    assert!(!old.folder.exists(), "the past session pruned first");
+    let now = app.recorder.session_raw().unwrap().to_path_buf();
+    assert_ne!(now, first);
+    assert!(!first.exists(), "the full session pruned after it");
+    let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// MAX-202: a session start that prunes sessions says what went, once; one that removes
 /// nothing says nothing. MAX-288: its event gives how many, the newest's day and the size,
 /// the toast built from them.

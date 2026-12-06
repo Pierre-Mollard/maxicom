@@ -141,6 +141,15 @@ next to its buttons.
 The current session, and any still running in another maxicom, count in the
 size but are never removed.
 
+A session that runs for days keeps the folder within `sessions.max_size`
+too. As it grows, the oldest sessions are removed the same way, without
+waiting for the next start. Once the current session alone is past
+`sessions.max_size`, a new session starts on the same link, and the one it
+ends is removed like any other. The newest output is always kept, and a
+notification says `Session backup past 5.0GB: a new session started`. The
+session browser then shows the run as several sessions, each with its own
+comments.
+
 ### Recovering a session by hand
 
 Open its `.log` to read it, or replay it:

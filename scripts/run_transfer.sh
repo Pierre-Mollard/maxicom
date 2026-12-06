@@ -3,26 +3,37 @@ set -euo pipefail
 
 # Fake devices for maxicom's `upload` and `download` (MAX-162), on tcp://127.0.0.1:PORT
 # (default 4100)
-#   ./scripts/run_transfer.sh ymodem [port]       lrzsz rb: files land in /tmp/maxicom-rcv/
-#   ./scripts/run_transfer.sh xmodem [port]       lrzsz rx, checksum: /tmp/maxicom-rcv/out.bin
-#   ./scripts/run_transfer.sh xmodem-crc [port]   lrzsz rx -c, CRC: /tmp/maxicom-rcv/out.bin
+#   ./scripts/run_transfer.sh ymodem [port]       lrzsz rb: files land in $BASE/rcv/
+#   ./scripts/run_transfer.sh xmodem [port]       lrzsz rx, checksum: $BASE/rcv/out.bin
+#   ./scripts/run_transfer.sh xmodem-crc [port]   lrzsz rx -c, CRC: $BASE/rcv/out.bin
 #   ./scripts/run_transfer.sh uboot [port]        U-Boot in QEMU: press a key to stop autoboot,
 #                                                 `loady ${loadaddr}` (or `loadx`), upload, then
 #                                                 `crc32 ${loadaddr} ${filesize}`
-#   ./scripts/run_transfer.sh files               test files in /tmp/maxicom-files/, CRC-32 listed
+#   ./scripts/run_transfer.sh files               test files in $BASE/files/, CRC-32 listed
 #   ./scripts/run_transfer.sh send-ymodem [port]  lrzsz sb sends 3 test files, for `download ymodem`
 #   ./scripts/run_transfer.sh send-xmodem [port]  lrzsz sx sends rand-54321.bin with 1K blocks,
 #                                                 for `download xmodem`
-# Then: maxicom tcp://127.0.0.1:4100 and `upload ymodem /tmp/maxicom-files/rand-100k.bin`,
+# Then: maxicom tcp://127.0.0.1:4100 and `upload ymodem $BASE/files/rand-100k.bin`,
 # checked with `cmp` (XMODEM pads the last block with 0x1A: `cmp -n <size>`).
+# $BASE is $MAXICOM_TEST_DIR, else maxicom-test in $XDG_RUNTIME_DIR (or ~/.cache): a folder only
+# you can open, not /tmp, where another user could make the folders first, or links in their
+# place, and have the files written where they like (MAX-317). The receivers and senders still
+# listen on 127.0.0.1, which every user of the machine can reach while they run.
 # The fake receivers start a new receiver per connection: detach / attach to send again. rx and
 # rb ask again every 10 s or so: an upload typed after their first ask waits for the next one.
 # U-Boot waits for maxicom to connect before it boots. Ctrl-C stops it.
 
 MODE="${1:-}"
 PORT="${2:-4100}"
-RCV=/tmp/maxicom-rcv
-FILES=/tmp/maxicom-files
+BASE="${MAXICOM_TEST_DIR:-${XDG_RUNTIME_DIR:-$HOME/.cache}/maxicom-test}"
+mkdir -p -m 700 "$BASE"
+if [[ -L "$BASE" || ! -O "$BASE" ]]; then
+  echo "$BASE is a link or isn't yours: set MAXICOM_TEST_DIR to a folder of your own" >&2
+  exit 1
+fi
+chmod 700 "$BASE"
+RCV="$BASE/rcv"
+FILES="$BASE/files"
 UBOOT=/usr/lib/u-boot/qemu_arm64/u-boot.bin
 
 need() {
@@ -78,7 +89,8 @@ for name in sorted(os.listdir(sys.argv[1])):
 EOF
     ;;
   *)
-    sed -n '4,20p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '4,24p' "$0" | sed 's/^# \{0,1\}//'
+    echo "\$BASE here: $BASE"
     exit 1
     ;;
 esac

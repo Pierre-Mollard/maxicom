@@ -245,6 +245,10 @@ fn capture_events_say_their_notes() {
             Note::warn("Session backup off: no cache folder"),
         ),
         (
+            Event::SessionRolled { size: 5 << 30 },
+            Note::info("Session backup past 5.0GB: a new session started"),
+        ),
+        (
             Event::SessionRestored {
                 span: "today 10:00-10:05".to_string(),
             },
@@ -403,6 +407,7 @@ fn one_of_each() -> Vec<Event> {
             size: 1,
         },
         Event::BackupOff { error: text() },
+        Event::SessionRolled { size: 1 },
         Event::SessionRestored { span: text() },
         Event::RestoreFailed { error: text() },
         Event::RestoreOverflowed,
