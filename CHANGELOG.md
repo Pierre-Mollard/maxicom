@@ -8,6 +8,8 @@ you says so in an "Upgrading" section.
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-06
+
 ### Upgrading
 
 The status bar conditions `client_busy` (`client_acting`) and
@@ -22,8 +24,54 @@ after `{port}` with the new `device` condition (see Changed). In a
 `[ |](muted prio=3)` after `{port}` in `left` to
 `[ |](device?muted:hide prio=3)`.
 
+Run [`maxicom --write-config`](https://pierre-mollard.github.io/maxicom/settings.html#updating-the-files)
+to get the new `[comments]` section, `narration_banner` in `[ui]`,
+`work_idle` in `[api]` and the theme's `comment` style in your files, and
+`z` / `Z` in copy mode (collapse comments) in your `keymap.toml`.
+
 ### Added
 
+- Comments: notes between the lines of the history that don't come from the
+  device, in both modes. `comment <text>` puts one under the last line,
+  `comment-at <line> <text>` under a given line, from the command line, a
+  key, a trigger, a profile or an API program (an AI agent through MCP can
+  write what it found under the line that shows it). Each has a `┃` bar in
+  the color of who wrote it, its name, and a tick on the scrollbar. `z` and
+  `Z` in copy mode collapse them, `comments` hides, shows or clears them.
+  The session backup keeps them: a restore or a replay brings them back,
+  each when its byte is played. In terminal mode they show once you scroll
+  up or start copy mode, the live screen staying as the device drew it. New
+  `[comments]` settings and theme `comment` style. See
+  [Comments](https://pierre-mollard.github.io/maxicom/comments.html).
+- `trigger add <name> <match> <run> [options]` adds a trigger until you
+  quit, without touching `triggers.toml`, and `trigger remove <name>` removes
+  it: a test or an agent sets up the triggers it needs. The triggers popup
+  and the `triggers` query say where each trigger comes from. See
+  [Adding triggers at runtime](https://pierre-mollard.github.io/maxicom/triggers.html#adding-triggers-at-runtime).
+- `select <from> <to>` enters copy mode with a selection and brings it into
+  view, to show something on screen; the `selection` getter reads copy
+  mode's selection, its ends and its text, whoever made it.
+- `matches <text>` and `matches-bytes <hex>` find where a text or bytes are,
+  as a search does, without opening the search.
+- `status` gives more: DTR and RTS, the encoding, the recording, the session
+  backup, the file being sent, the profiles laid and the popup shown.
+- `raw-time <offset>` gives when a byte came in, to the millisecond.
+- The MCP `send` and `reset` tools give the offset they started at and can
+  wait for an answer themselves; `wait_for` gives when its text came and how
+  long after the start (`at`, `elapsed_ms`): a boot or an answer time in one
+  call. See [MCP](https://pierre-mollard.github.io/maxicom/mcp.html).
+- An event log: `event-log` and `event-log-since` give the last events, and
+  the MCP `events` tool polls them, for programs that can't wait for
+  notifications. Many more events are published: the link opening, opened,
+  lost or failing, transfers stopped, sessions pruned, groups loaded,
+  session actions, triggers added or armed, comments, config reloads, the
+  terminal's modes, title and size, and the popup shown. See
+  [Events](https://pierre-mollard.github.io/maxicom/protocol.html#events).
+- `help`, `sessions [filter]...`, `directory` and `plots` give their content
+  to a program, as `marks`, `triggers`, `notifications`, `clients` and
+  `profiles` now do in a trigger's or a profile's line: the keys by where
+  they work, the session backups, the saved links and ports, the plots with
+  their last values.
 - The directory finds more on Linux, without opening or connecting to
   anything:
   - a USB port's udev names (`/dev/serial/by-id/...`, your own rules'
@@ -70,6 +118,15 @@ after `{port}` with the new `device` condition (see Changed). In a
 
 ### Changed
 
+- A popup's key hints are buttons: the key and its action light up together
+  under the mouse, filled in the `secondary` color, and a click anywhere on
+  one runs it. The action reads in the text's color, the key in the accent.
+- The command line popup sits a third of the way down the window, its
+  completion list centered with it.
+- A failed MCP `reset` names the named command it ran (`board-reset`,
+  `bootloader`), why it failed and where that command is defined. A `run`
+  stopped part way gives what the commands before it did, and an error in a
+  named command starts with its name.
 - Before a link is picked, the status bar says `no device` instead of the
   first port or saved link waiting behind, without its line settings. The
   new status bar condition `device` (`picked`) is true once a link is picked
@@ -963,7 +1020,8 @@ The first release. Everything below is described in the
   [status bar](https://pierre-mollard.github.io/maxicom/status-bar.html),
   reloaded while it runs (`Ctrl-a r`).
 
-[Unreleased]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.6...HEAD
+[Unreleased]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.7...HEAD
+[0.1.7]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.3...v0.1.4
