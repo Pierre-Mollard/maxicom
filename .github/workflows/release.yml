@@ -83,7 +83,7 @@ jobs:
       # The .deb and .rpm, from the same static binary: Cargo.toml's
       # [package.metadata.deb] and [package.metadata.generate-rpm]
       - if: contains(matrix.target, 'linux-musl')
-        uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-deb@3.8.0,cargo-generate-rpm@0.21.1
       - if: contains(matrix.target, 'linux-musl')
@@ -158,7 +158,7 @@ jobs:
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.14.1
-      - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-zigbuild@0.24.1
       - run: cargo zigbuild --release --locked --target "$TARGET.${{ matrix.glibc }}"
@@ -210,7 +210,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
         with:
           toolchain: stable
-      - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-cyclonedx@0.5.10
       # every crate built into maxicom, for every target the release ships, as
