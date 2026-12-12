@@ -9,7 +9,8 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 
 use super::App;
 use crate::capture::{
-    Direction, SearchReport, Session, SessionFilter, line_end, list_sessions, spawn_search,
+    Direction, SearchReport, Session, SessionFilter, line_end, list_sessions, read_one_session,
+    spawn_search,
 };
 use crate::commands::{
     Origin,
@@ -146,10 +147,8 @@ impl App {
     /// `.raw` ends, for `replay-at` (MAX-221)
     pub fn session_hit(&self, stem: &str, offset: u64) -> Result<(Session, u64), String> {
         let dir = self.sessions_dir.as_deref().ok_or("no session folder")?;
-        let sessions = list_sessions(dir).map_err(|e| e.to_string())?;
-        let session = (sessions.into_iter())
-            .find(|session| session.stem == stem)
-            .ok_or_else(|| format!("no session {stem}"))?;
+        // that one alone, not the whole folder (MAX-320)
+        let session = read_one_session(dir, stem).ok_or_else(|| format!("no session {stem}"))?;
         let raw = session
             .raw_path()
             .ok_or_else(|| format!("{stem} has no .raw"))?;

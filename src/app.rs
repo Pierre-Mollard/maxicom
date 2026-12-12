@@ -1895,9 +1895,9 @@ impl App {
         let tested = self.poll_link_test();
         let loaded = self.load_group_slice(now);
         let searched = self.poll_session_searches();
-        // the browser's own search, its wheel turning (MAX-221)
+        // the browser's folder being read (MAX-320) and its own search (MAX-221), its wheel turning
         let browsing = match &mut self.overlay {
-            Some(Overlay::Sessions(browser)) => browser.poll_search(),
+            Some(Overlay::Sessions(browser)) => browser.poll(),
             _ => false,
         };
         // the line heights counted a slice a frame, the busy indicator turning (MAX-272)

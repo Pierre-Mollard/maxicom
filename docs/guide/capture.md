@@ -254,6 +254,10 @@ starts.
 left, for any device, as a tree. It opens on the session running now, with the
 groups above it open.
 
+The folder is read on a thread of its own: on a slow network drive the browser
+opens at once on `Reading the folder` and fills in when it's read, and a reload
+(`r`) keeps the rows on show meanwhile. The link keeps being read.
+
 Before a link is picked, the "No device" popup opens it with `j` and the
 [directory](directory.md) with `J`. So you can start maxicom just to read
 past sessions, with no board plugged in. See
@@ -425,7 +429,13 @@ holding the running session stops just before it.
 
 A big group takes a moment to load. A popup shows how it goes: which mode
 is being filled and which session, a gauge, the bytes read, the speed and the
-time left. Line mode's part loads first, then terminal mode's.
+time left. Line mode's part loads first, then terminal mode's. Before that,
+the popup says `Counting the lines to load` while maxicom finds how much of
+the group the two modes can hold.
+
+The sessions are read on a thread of their own, so the screen keeps moving
+and Esc works at any time, even when the session folder is on a slow network
+drive.
 
 ```text
 ┌ Loading 12 sessions ─────────────────────────┐

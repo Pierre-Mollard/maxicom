@@ -4,8 +4,9 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, TryRecvError},
+        mpsc::{self, Receiver, TryRecvError},
     },
+    thread,
     time::Instant,
 };
 
@@ -89,6 +90,40 @@ pub struct SearchHits {
     pub selected: usize,
 }
 
+/// The session folder being read on a thread of its own (MAX-320): a slow file system never
+/// holds the loop, the browser shows a spinner meanwhile
+#[derive(Debug, Clone)]
+pub struct Listing {
+    pub started: Instant,
+    done: Arc<Mutex<Receiver<Vec<Session>>>>,
+}
+
+impl Listing {
+    fn start(dir: PathBuf) -> Self {
+        let (sender, done) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = sender.send(list_sessions(&dir).unwrap_or_default());
+        });
+        Self {
+            started: Instant::now(),
+            done: Arc::new(Mutex::new(done)),
+        }
+    }
+
+    /// The sessions once read; none while the thread reads (a thread gone gave none)
+    fn take(&self) -> Option<Vec<Session>> {
+        let received = self
+            .done
+            .lock()
+            .map_or(Err(TryRecvError::Disconnected), |done| done.try_recv());
+        match received {
+            Ok(sessions) => Some(sessions),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Vec::new()),
+        }
+    }
+}
+
 /// How the session browser shows the sessions: as the tree of groups, or newest first
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BrowserView {
@@ -163,6 +198,11 @@ pub struct SessionBrowser {
     pub naming: Option<Input>,
     pub preview: Vec<PreviewLine>,
     pub search: Option<BrowserSearch>,
+    /// The folder being read, the rows shown until it is (MAX-320)
+    pub listing: Option<Listing>,
+    /// Read once at least: the first reading opens the groups down to `focus`
+    listed: bool,
+    focus: Option<PathBuf>,
 }
 
 impl SessionBrowser {
@@ -187,13 +227,11 @@ impl SessionBrowser {
             naming: None,
             preview: Vec::new(),
             search: None,
+            listing: None,
+            listed: false,
+            focus: None,
         };
         browser.reload();
-        // the newest device's months at once: most folders have one device
-        let first_group = browser.tree.iter().find(|node| !node.children.is_empty());
-        browser
-            .open
-            .extend(first_group.map(|node| node.key.clone()));
         browser
     }
 
@@ -208,12 +246,36 @@ impl SessionBrowser {
     /// open so it shows as a leaf (MAX-202). Without it, the newest device stays open and its row
     /// selected
     pub fn with_focus(mut self, raw: Option<&Path>) -> Self {
+        if self.listed {
+            self.focus_on(raw);
+        } else {
+            // once the folder is read
+            self.focus = raw.map(Path::to_path_buf);
+        }
+        self
+    }
+
+    /// The first reading of the folder: down to the focus, else the newest device's groups
+    /// open, its first row selected
+    fn open_first(&mut self) {
+        let focus = self.focus.take();
+        if self.focus_on(focus.as_deref()) {
+            return;
+        }
+        // the newest device's months at once: most folders have one device
+        let first_group = self.tree.iter().find(|node| !node.children.is_empty());
+        self.open.extend(first_group.map(|node| node.key.clone()));
+        self.select(0);
+    }
+
+    /// `with_focus` on the sessions read: false, nothing changed, when `raw` isn't one
+    fn focus_on(&mut self, raw: Option<&Path>) -> bool {
         let index = raw.and_then(|raw| {
             let is_it = |session: &Session| session.raw_path() == Some(raw);
             self.sessions.iter().position(is_it)
         });
         let Some(index) = index else {
-            return self;
+            return false;
         };
         self.open.clear();
         let mut nodes = self.tree.as_slice();
@@ -225,7 +287,7 @@ impl SessionBrowser {
             nodes = &node.children;
         }
         self.select(self.row_holding(index).unwrap_or(0));
-        self
+        true
     }
 
     /// A replay set the live link aside: the browser can go back to it, and `raw` is its
@@ -359,16 +421,43 @@ impl SessionBrowser {
         self.list = session_list(&self.sessions);
     }
 
-    /// Reads the folder again, the groups staying open and the same row staying selected when
-    /// it is still there, else the row holding its newest session
+    /// Reads the folder again on a thread (MAX-320), the rows shown until it is read
     pub fn reload(&mut self) {
+        self.listing = Some(Listing::start(self.dir.clone()));
+        // the tests read it at once; `listing_never_holds_the_browser` the wait
+        #[cfg(test)]
+        while self.listing.is_some() {
+            self.poll();
+        }
+    }
+
+    /// The folder read, its rows shown when it is: true when the screen changes, the spinner
+    /// turning meanwhile
+    pub fn poll(&mut self) -> bool {
+        let listed = (self.listing.as_ref()).and_then(Listing::take);
+        let reading = self.listing.is_some();
+        if let Some(sessions) = listed {
+            self.listing = None;
+            self.show(sessions);
+        }
+        self.poll_search() || reading
+    }
+
+    /// The sessions read, the groups staying open and the same row staying selected when it is
+    /// still there, else the row holding its newest session
+    fn show(&mut self, sessions: Vec<Session>) {
         let kept = self.selected_row().map(|row| {
             let newest = row.node.sessions.last();
             let stem = newest.map(|&index| self.sessions[index].stem.clone());
             (row.node.key.clone(), stem)
         });
-        self.sessions = list_sessions(&self.dir).unwrap_or_default();
+        self.sessions = sessions;
         self.build();
+        if !self.listed {
+            self.listed = true;
+            self.open_first();
+            return;
+        }
         let kept = kept.and_then(|(key, stem)| {
             let same_key = self.rows().iter().position(|row| row.node.key == key);
             same_key.or_else(|| {

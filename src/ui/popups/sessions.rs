@@ -184,8 +184,12 @@ pub fn render_sessions_popup(
             (key('/'), PopupTarget::SessionSearch, "Search"),
         ]);
         let at = Rect::new(inner.x, inner.y + 1, inner.width, 1).intersection(inner);
-        // how full the folder is, on the right when it fits next to the buttons (MAX-202)
-        let usage = browser.usage();
+        // how full the folder is, on the right when it fits next to the buttons (MAX-202); the
+        // spinner there while it is read again (MAX-320)
+        let usage = match &browser.listing {
+            Some(listing) => format!("{} Reading the folder", spinner(listing.started.elapsed())),
+            None => browser.usage(),
+        };
         let room = at.width as usize;
         if line.width() + 2 + usage.chars().count() <= room {
             let usage = Line::styled(usage, muted).right_aligned();
@@ -271,6 +275,13 @@ pub fn render_sessions_popup(
         None => {}
     }
 
+    if let (true, Some(listing)) = (browser.sessions.is_empty(), &browser.listing) {
+        let wheel = spinner(listing.started.elapsed());
+        let accent = Style::default().fg(theme.palette.ternary);
+        let text = format!("{wheel} Reading the folder");
+        frame.render_widget(Paragraph::new(Span::styled(text, accent)), inner);
+        return area;
+    }
     if browser.sessions.is_empty() {
         let empty = format!("No session backups in {}", browser.dir.display());
         frame.render_widget(Paragraph::new(Span::styled(empty, muted)), inner);

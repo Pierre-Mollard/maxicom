@@ -4,6 +4,8 @@
 use std::{
     ops::Range,
     path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -25,7 +27,7 @@ use crate::{
         Origin,
         report::{Note, Report},
     },
-    comments,
+    comments::{self, Comment},
     configs::{Mode, settings::RestoreMode},
     event::{Cause, Event},
     notification::ToastLevel,
@@ -403,10 +405,14 @@ impl App {
     /// they show as they did, with new ids, each once its byte is received (a replay's come
     /// with their bytes). The new session doesn't write them: those bytes aren't its own
     fn load_comments(&mut self, path: Option<&Path>, raw: Range<u64>, rx_start: u64) {
-        let Some(path) = path else {
-            return;
-        };
-        for mut comment in comments::read_file(path) {
+        if let Some(path) = path {
+            self.place_comments(comments::read_file(path), raw, rx_start);
+        }
+    }
+
+    /// `load_comments` on comments read already: a group load's reader read them (MAX-320)
+    fn place_comments(&mut self, comments: Vec<Comment>, raw: Range<u64>, rx_start: u64) {
+        for mut comment in comments {
             if raw.contains(&comment.anchor) {
                 comment.anchor = rx_start + (comment.anchor - raw.start);
                 self.comments.wait(comment);
@@ -496,46 +502,50 @@ impl App {
         true
     }
 
-    /// A group load on a new line mode history of `lines`, nothing read yet (MAX-272)
+    /// A group load on a new line mode history of `lines`, its files read by a thread of its
+    /// own, so a slow file system never holds the loop (MAX-320): nothing read yet (MAX-272)
     pub fn start_group_load(&mut self, sessions: Vec<Session>, lines: usize) -> GroupLoad {
         let send_history = self.settings.line_mode.send_history_size;
         self.line_mode = LineMode::new(lines, send_history);
         let rows = self.settings.terminal_mode.history_size;
-        let line_tail = group_tail(&sessions, lines, lines as u64 * GROUP_LINE_BYTES);
-        let terminal_tail = group_tail(
-            &sessions,
-            rows.saturating_mul(GROUP_TERMINAL_LINES_PER_ROW),
-            rows as u64 * GROUP_TERMINAL_BYTES_PER_ROW,
-        );
-        let stream_tail = widest_tail(&line_tail, &terminal_tail);
-        let total = (stream_tail.iter().chain(&terminal_tail))
-            .map(|&(_, take)| take)
-            .sum();
-        let in_stream = vec![None; sessions.len()];
+        // no room between the two: the reader reads one session ahead of the feeding
+        let (sender, parts) = mpsc::sync_channel(0);
+        let read = sessions.clone();
+        thread::spawn(move || read_group(read, (lines, rows), sender));
         GroupLoad {
+            in_stream: vec![None; sessions.len()],
             sessions,
             lines,
-            line_tail,
-            terminal_tail,
-            stream_tail,
-            in_stream,
+            parts,
+            counted: false,
+            line_tail: Vec::new(),
+            terminal_tail: Vec::new(),
+            stream_tail: Vec::new(),
             phase: Mode::Line,
             next: 0,
             feeding: None,
             ends: Vec::new(),
             done: 0,
-            total,
+            total: 0,
             started: Instant::now(),
             last_separator: None,
         }
     }
 
-    /// Feeds `load` piece by piece until `until`, at least one piece: true once it is all
-    /// loaded (MAX-272)
+    /// Feeds `load` piece by piece until `until`, waiting for its reader within that time only:
+    /// true once it is all loaded (MAX-272, MAX-320)
     pub fn step_group_load(&mut self, load: &mut GroupLoad, until: Instant) -> bool {
         loop {
-            if load.feeding.is_none() && !self.open_group_session(load) {
-                return true;
+            if load.feeding.is_none() {
+                let wait = until.saturating_duration_since(Instant::now());
+                match load.parts.recv_timeout(wait) {
+                    Ok(GroupRead::Tails { line, terminal }) => load.count(line, terminal),
+                    Ok(GroupRead::Part(part)) => self.open_group_session(load, part),
+                    Err(RecvTimeoutError::Timeout) => return false,
+                    // the reader read the whole group
+                    Err(RecvTimeoutError::Disconnected) => return true,
+                }
+                continue;
             }
             self.feed_group_piece(load);
             if Instant::now() >= until {
@@ -544,67 +554,65 @@ impl App {
         }
     }
 
-    /// The next session of the mode being loaded, line mode's then terminal mode's, read; one
-    /// that can't be read is passed. False when none is left
-    fn open_group_session(&mut self, load: &mut GroupLoad) -> bool {
-        loop {
-            let Some(&(index, take)) = load.tail().get(load.next) else {
-                if load.phase == Mode::Terminal {
-                    return false;
-                }
-                load.phase = Mode::Terminal;
-                load.next = 0;
-                continue;
-            };
-            load.next += 1;
-            let session = &load.sessions[index];
-            let end = session.raw_len;
-            let read = (session.raw_path()).and_then(|path| read_tail_bytes(path, end, take).ok());
-            let Some((start, raw)) = read else {
-                load.done += take;
-                continue;
-            };
-            let times = session_times(session, start);
-            let chunks = timed_ranges(start, raw.len(), &times);
-            let comments = session.comments_path().map(Path::to_path_buf);
-            let read = start..start + raw.len() as u64;
-            let (mut line_from, mut rx_at) = (None, None);
-            if load.phase == Mode::Line {
-                // the line part pushes the bytes both modes read; line mode gets its own end
-                load.in_stream[index] = Some((self.rx_bytes.end(), start));
-                // its comments come with those bytes (MAX-304)
-                self.load_comments(comments.as_deref(), read, self.rx_bytes.end());
-                line_from = (load.line_tail.iter())
-                    .find(|&&(line, _)| line == index)
-                    .map(|&(_, line_take)| (tail_start(start, &raw, line_take) - start) as usize);
-            } else {
-                if let Some(size) = session.meta.as_ref().and_then(|meta| meta.terminal) {
-                    self.terminal_mode.set_vt100_size(size.rows, size.cols);
-                }
-                // its markers come back with its bytes (MAX-253)
-                self.sync_unhandled();
-                // the line part pushed them: terminal mode's end is in what it read
-                rx_at = load.in_stream[index]
-                    .filter(|&(_, raw_start)| start >= raw_start)
-                    .map(|(rx_start, raw_start)| rx_start + (start - raw_start));
-                // else this part pushes them, its comments with them
-                if rx_at.is_none() {
-                    self.load_comments(comments.as_deref(), read, self.rx_bytes.end());
-                }
-            }
-            load.feeding = Some(Feeding {
-                session: index,
-                take,
-                done_before: load.done,
-                raw,
-                chunks,
-                chunk: 0,
-                at: 0,
-                line_from,
-                rx_at,
-            });
-            return true;
+    /// The next session's part, as the reader read it: line mode's sessions, then terminal
+    /// mode's. One that couldn't be read is passed
+    fn open_group_session(&mut self, load: &mut GroupLoad, part: SessionPart) {
+        if load.phase == Mode::Line && load.next == load.stream_tail.len() {
+            load.phase = Mode::Terminal;
+            load.next = 0;
         }
+        load.next += 1;
+        let SessionPart {
+            index,
+            take,
+            read,
+            times,
+            comments,
+        } = part;
+        let Some((start, raw)) = read else {
+            load.done += take;
+            return;
+        };
+        let session = &load.sessions[index];
+        let chunks = timed_ranges(start, raw.len(), &times);
+        let read = start..start + raw.len() as u64;
+        let (mut line_from, mut rx_at) = (None, None);
+        if load.phase == Mode::Line {
+            // the line part pushes the bytes both modes read; line mode gets its own end
+            load.in_stream[index] = Some((self.rx_bytes.end(), start));
+            // its comments come with those bytes (MAX-304)
+            if let Some(comments) = comments {
+                self.place_comments(comments, read, self.rx_bytes.end());
+            }
+            line_from = (load.line_tail.iter())
+                .find(|&&(line, _)| line == index)
+                .map(|&(_, line_take)| (tail_start(start, &raw, line_take) - start) as usize);
+        } else {
+            if let Some(size) = session.meta.as_ref().and_then(|meta| meta.terminal) {
+                self.terminal_mode.set_vt100_size(size.rows, size.cols);
+            }
+            // its markers come back with its bytes (MAX-253)
+            self.sync_unhandled();
+            // the line part pushed them: terminal mode's end is in what it read
+            rx_at = load.in_stream[index]
+                .filter(|&(_, raw_start)| start >= raw_start)
+                .map(|(rx_start, raw_start)| rx_start + (start - raw_start));
+            // else this part pushes them, its comments with them
+            if let (None, Some(comments)) = (rx_at, comments) {
+                self.place_comments(comments, read, self.rx_bytes.end());
+            }
+        }
+        load.feeding = Some(Feeding {
+            session: index,
+            take,
+            done_before: load.done,
+            raw,
+            chunks,
+            chunk: 0,
+            at: 0,
+            line_from,
+            rx_at,
+        });
     }
 
     /// A piece of the session being fed, at most `GROUP_PIECE` bytes, its end once fed whole
@@ -900,6 +908,64 @@ fn group_tail(sessions: &[Session], lines: usize, bytes: u64) -> Vec<(usize, u64
     tail
 }
 
+/// What a group load's reader sends (MAX-320): the ends of the group once counted, then each
+/// session's part in the order the load feeds them
+enum GroupRead {
+    Tails {
+        line: Vec<(usize, u64)>,
+        terminal: Vec<(usize, u64)>,
+    },
+    Part(SessionPart),
+}
+
+/// A session's part of a group load, read by its reader: its `.raw` from where it starts,
+/// none when it couldn't be read, the times of its chunks and its saved comments
+struct SessionPart {
+    index: usize,
+    take: u64,
+    read: Option<(u64, Vec<u8>)>,
+    times: Vec<(u64, Timestamp)>,
+    comments: Option<Vec<Comment>>,
+}
+
+/// A group load's file work, on a thread of its own (MAX-320): the ends of the group that line
+/// mode's `lines` and terminal mode's `rows` hold, counted, then each session's part read in
+/// the order the load feeds them. It ends once the load is gone, when a send fails
+fn read_group(sessions: Vec<Session>, (lines, rows): (usize, usize), parts: SyncSender<GroupRead>) {
+    let line = group_tail(&sessions, lines, lines as u64 * GROUP_LINE_BYTES);
+    let terminal = group_tail(
+        &sessions,
+        rows.saturating_mul(GROUP_TERMINAL_LINES_PER_ROW),
+        rows as u64 * GROUP_TERMINAL_BYTES_PER_ROW,
+    );
+    let order: Vec<_> = (widest_tail(&line, &terminal).into_iter())
+        .chain(terminal.iter().copied())
+        .collect();
+    if parts.send(GroupRead::Tails { line, terminal }).is_err() {
+        return;
+    }
+    for (index, take) in order {
+        let part = read_part(&sessions[index], index, take);
+        if parts.send(GroupRead::Part(part)).is_err() {
+            return;
+        }
+    }
+}
+
+/// The last `take` bytes of `session`, the times of their chunks and its comments
+fn read_part(session: &Session, index: usize, take: u64) -> SessionPart {
+    let read =
+        (session.raw_path()).and_then(|path| read_tail_bytes(path, session.raw_len, take).ok());
+    let times = (read.as_ref()).map_or_else(Vec::new, |(start, _)| session_times(session, *start));
+    SessionPart {
+        index,
+        take,
+        read,
+        times,
+        comments: session.comments_path().map(comments::read_file),
+    }
+}
+
 /// Both tails' sessions in order, each with the most either reads: tails of the same group, so
 /// one holds the other's bytes (MAX-304)
 fn widest_tail(one: &[(usize, u64)], other: &[(usize, u64)]) -> Vec<(usize, u64)> {
@@ -922,10 +988,13 @@ fn tail_is_cut(sessions: &[Session], tail: &[(usize, u64)]) -> bool {
 /// A group replay being loaded (MAX-272): line mode's part of the group, then terminal mode's,
 /// a session at a time, each fed a piece at a time so the loop draws between slices. The line
 /// part also puts in the RX stream what terminal mode reads (MAX-304), so it reads the sessions
-/// of both parts
+/// of both parts. Its reader thread counts the group's ends and reads the sessions (MAX-320)
 pub struct GroupLoad {
     sessions: Vec<Session>,
     lines: usize,
+    parts: Receiver<GroupRead>,
+    /// The ends are counted: the tails below are known
+    counted: bool,
     /// Each mode's end of the group: session index, bytes to read
     line_tail: Vec<(usize, u64)>,
     terminal_tail: Vec<(usize, u64)>,
@@ -957,6 +1026,31 @@ impl GroupLoad {
         Self {
             last_separator: Some(separator),
             ..self
+        }
+    }
+
+    /// The group's ends counted by the reader: what each mode's part reads, and what the gauge
+    /// counts
+    fn count(&mut self, line: Vec<(usize, u64)>, terminal: Vec<(usize, u64)>) {
+        self.stream_tail = widest_tail(&line, &terminal);
+        self.total = (self.stream_tail.iter().chain(&terminal))
+            .map(|&(_, take)| take)
+            .sum();
+        self.line_tail = line;
+        self.terminal_tail = terminal;
+        self.counted = true;
+    }
+
+    /// Whether the group's ends are counted yet: before, nothing is read (MAX-320)
+    pub fn is_counted(&self) -> bool {
+        self.counted
+    }
+
+    /// Waits for the reader to count the group's ends, its first word (MAX-320)
+    #[cfg(test)]
+    pub fn wait_counted(&mut self) {
+        if let Ok(GroupRead::Tails { line, terminal }) = self.parts.recv() {
+            self.count(line, terminal);
         }
     }
 
@@ -997,8 +1091,12 @@ impl GroupLoad {
         (self.done, self.total)
     }
 
-    /// How much is done, the gauge's: terminal mode's bytes weigh `TERMINAL_WEIGHT` each
+    /// How much is done, the gauge's: terminal mode's bytes weigh `TERMINAL_WEIGHT` each.
+    /// Nothing before the ends are counted (MAX-320)
     pub fn percent(&self) -> u64 {
+        if !self.counted {
+            return 0;
+        }
         let (done, total) = self.work();
         (done * 100).checked_div(total).unwrap_or(100)
     }

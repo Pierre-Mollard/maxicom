@@ -1067,3 +1067,34 @@ fn search_the_selected_row_and_stop_it() {
     assert!(stop.load(Ordering::Relaxed));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// MAX-320: the folder is read on a thread: until it answers, the browser keeps its rows, its
+/// keys work and its spinner turns; the sessions it sends are then shown, the selection kept.
+/// How: the browser's listing swapped for one whose answer the test sends.
+#[test]
+fn listing_never_holds_the_browser() {
+    let (dir, running) = folder("browser_listing");
+    let mut browser = list_view(&dir);
+    select(&mut browser, "b");
+    let (answer, done) = std::sync::mpsc::channel();
+    browser.listing = Some(Listing {
+        started: Instant::now(),
+        done: Arc::new(Mutex::new(done)),
+    });
+    assert!(browser.poll());
+    assert_eq!(tags(&browser).len(), 3);
+    browser.handle_action(DialogAction::Home);
+    assert_eq!(browser.selected, 0);
+
+    let sessions: Vec<Session> = browser.sessions[1..].to_vec();
+    answer.send(sessions).unwrap();
+    assert!(browser.poll());
+    assert!(browser.listing.is_none());
+    assert_eq!(tags(&browser).len(), 2);
+    assert!(matches!(
+        browser.handle_action(DialogAction::Close),
+        OverlayResponse::Close
+    ));
+    drop(running);
+    let _ = std::fs::remove_dir_all(&dir);
+}

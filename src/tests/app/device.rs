@@ -2905,15 +2905,18 @@ fn group_load_progress() {
     ];
     let mut app = crate::app::tests::app();
     let mut load = app.start_group_load(sessions, 100_000);
+    load.wait_counted();
     let (done, total) = load.progress();
     assert_eq!((done, total), (0, 2 * (7 + big.len() as u64)));
     assert_eq!(load.sessions(), 2);
     assert_eq!(load.at(), (crate::configs::Mode::Line, 1, 2));
     assert_eq!(load.rate(Instant::now()), None);
 
-    // the small session, then the big one's first piece
-    app.step_group_load(&mut load, Instant::now());
-    app.step_group_load(&mut load, Instant::now());
+    // the small session, then the big one's first piece: a slice out of time feeds one, once
+    // the reader read it
+    while load.progress().0 <= 7 {
+        app.step_group_load(&mut load, Instant::now());
+    }
     assert_eq!(load.at(), (crate::configs::Mode::Line, 2, 2));
     let percent = load.percent();
     assert!(percent > 0 && percent < 50, "{percent}%");
@@ -2993,7 +2996,8 @@ fn group_load_reads_lines_not_bytes() {
     let mut app = crate::app::tests::app();
     app.settings.terminal_mode.history_size = 50;
     app.terminal_mode = crate::app::TerminalMode::new(50, 24, 80);
-    let load = app.start_group_load(sessions.clone(), 300);
+    let mut load = app.start_group_load(sessions.clone(), 300);
+    load.wait_counted();
     // 299 lines of 9 bytes and the `\n` before them, the separator the 300th; 99 for terminal
     // mode's 100
     assert_eq!(load.progress().1, (299 * 9 + 1) + (99 * 9 + 1));

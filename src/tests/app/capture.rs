@@ -322,6 +322,58 @@ fn group_load_streams_the_widest_tail_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// MAX-320: a group load waits for its reader only within its slice: with nothing read, the
+/// slice ends at its time, nothing fed; what the reader sends is fed by the next slices, and
+/// the reader's end ends the load.
+/// How: the reader's channel swapped for the test's, the ends and the parts sent by hand.
+#[test]
+fn group_load_waits_for_its_reader() {
+    let dir = crate::capture::tests::temp_dir("group_waits");
+    let text = CaptureFormat::default();
+    let write = crate::capture::tests::write_test_session;
+    let raws: [&[u8]; 2] = [b"a1\r\n", b"b1\r\n"];
+    let sessions: Vec<_> = (raws.iter().enumerate())
+        .map(|(i, raw)| write(&dir.join(i.to_string()), "/dev/a", &text, raw, b""))
+        .collect();
+    let mut app = app();
+    let mut load = app.start_group_load(sessions.clone(), 100);
+    let (reader, parts) = std::sync::mpsc::sync_channel(8);
+    load.parts = parts;
+    let started = Instant::now();
+    assert!(!app.step_group_load(&mut load, started + Duration::from_millis(20)));
+    assert!(started.elapsed() >= Duration::from_millis(20));
+    assert!(!load.is_counted());
+
+    let both = vec![(0, 4), (1, 4)];
+    let tails = GroupRead::Tails {
+        line: both.clone(),
+        terminal: both,
+    };
+    reader.send(tails).unwrap();
+    reader
+        .send(GroupRead::Part(read_part(&sessions[0], 0, 4)))
+        .unwrap();
+    // a slice out of time feeds what was read, a piece
+    assert!(!app.step_group_load(&mut load, Instant::now()));
+    assert!(load.is_counted());
+    assert_eq!(texts(&app)[..1], ["a1"]);
+
+    for (phase, index) in [(Mode::Line, 1), (Mode::Terminal, 0), (Mode::Terminal, 1)] {
+        reader
+            .send(GroupRead::Part(read_part(&sessions[index], index, 4)))
+            .unwrap();
+        assert!(!app.step_group_load(&mut load, Instant::now()));
+        assert_eq!(load.phase, phase);
+    }
+    drop(reader);
+    assert!(app.step_group_load(&mut load, Instant::now()));
+    app.end_group_load(&load);
+    let mut rows = app.terminal_mode.all_text_lines();
+    rows.retain(|row| !row.is_empty() && !row.starts_with("──"));
+    assert_eq!(rows, ["a1", "b1"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// MAX-304: a line restored from a past session, by a restore or a group load, takes a comment
 /// like a live one: `comment-at` puts it on the line's last byte, which line mode finds on that
 /// line and terminal mode on that line's row (the byte is the same in both modes).

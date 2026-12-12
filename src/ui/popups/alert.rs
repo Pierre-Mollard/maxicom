@@ -317,7 +317,8 @@ pub fn spinner(elapsed: Duration) -> char {
 }
 
 /// A group replay loading (MAX-272): a spinner with the mode and the session being read, the
-/// gauge, the bytes, the rate and the time left; the close key stops it
+/// gauge, the bytes, the rate and the time left; the close key stops it. Before, while its
+/// reader counts the lines to load, the spinner alone (MAX-320)
 pub fn render_loading_popup(
     load: &GroupLoad,
     resolver: &KeyResolver,
@@ -338,11 +339,20 @@ pub fn render_loading_popup(
         Mode::Line => "Line mode",
         Mode::Terminal => "Terminal mode",
     };
+    let counted = load.is_counted();
+    let doing = match counted {
+        true => format!("{mode}, session {session} of {of}"),
+        false => "Counting the lines to load".to_string(),
+    };
     let (done, total) = load.progress();
     let percent = load.percent();
     let mut gauge_line = gauge(percent, LOADING_GAUGE, accent, muted).to_vec();
     gauge_line.push(Span::styled(format!(" {percent:>3}%"), text));
-    let mut numbers = vec![Span::styled(bytes_text(done, Some(total)), muted)];
+    let mut numbers = Vec::new();
+    if counted {
+        numbers.push(Span::styled(bytes_text(done, Some(total)), muted));
+    }
+    // none before a byte is fed
     if let Some(rate) = load.rate(now) {
         numbers.push(Span::styled(format!("  {}", rate_text(rate)), muted));
     }
@@ -352,7 +362,7 @@ pub fn render_loading_popup(
     let lines = vec![
         Line::from(vec![
             Span::styled(format!("{spinner} "), accent),
-            Span::styled(format!("{mode}, session {session} of {of}"), text),
+            Span::styled(doing, text),
         ]),
         Line::from(""),
         Line::from(gauge_line),

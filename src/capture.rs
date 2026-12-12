@@ -21,7 +21,7 @@ pub use search::{Direction, SearchReport, SessionFilter, line_end, spawn_search}
 pub use session::{
     CaptureDevice, CaptureFormat, CaptureLine, CaptureSource, RecordingMeta, Session,
     SessionLimits, TerminalSize, clean_session_name, delete_sessions, find_last_session, hostname,
-    list_sessions, name_finished_session, recording_raw, session_name_notice,
+    list_sessions, name_finished_session, read_one_session, recording_raw, session_name_notice,
 };
 pub use tree::{DEFAULT_GROUP_BY, GroupLevel, NodeKind, SessionNode, session_list, session_tree};
 

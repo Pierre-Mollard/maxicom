@@ -775,3 +775,36 @@ fn comments_file_is_a_session_file() {
     assert!(!session.folder.exists());
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// MAX-320: a pipe in place of a session's `.meta` or `.raw` is no file of it: the listing
+/// never opens it, which would wait for a writer forever, and the session still lists.
+/// How: a session whose `.meta` and `.raw` are pipes, listed on a thread with a time limit.
+#[cfg(unix)]
+#[test]
+fn pipes_never_block_the_listing() {
+    let dir = temp_dir("pipes");
+    let folder = dir.join("20261201_120000000_ttyUSB0");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder_file(&folder, "log"), "a line\n").unwrap();
+    for extension in ["meta", "raw"] {
+        let path = std::ffi::CString::new(
+            folder_file(&folder, extension)
+                .into_os_string()
+                .into_encoded_bytes(),
+        )
+        .unwrap();
+        // SAFETY: a valid C string for the path
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    }
+    let (done, listed) = std::sync::mpsc::channel();
+    let listing = dir.clone();
+    std::thread::spawn(move || done.send(list_sessions(&listing).unwrap()));
+    let sessions = listed
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the listing hangs");
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].meta, None);
+    assert_eq!(sessions[0].raw_path(), None);
+    assert!(!sessions[0].running);
+    let _ = fs::remove_dir_all(&dir);
+}

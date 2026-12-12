@@ -5482,13 +5482,24 @@ fn session_browser_replays_a_group() {
         crossterm::event::KeyEvent::new(crossterm::event::KeyCode::Char('p'), KeyModifiers::NONE);
     h.app.dispatch(Action::Overlay(DialogAction::HandleKey(p)));
     assert_eq!(h.app.replay_group(), Some(2));
+    // its reader counts the lines first (MAX-320)
     let rows = h.draw();
     assert!(has(&rows, "Loading 2 sessions"), "{rows:#?}");
-    assert!(has(&rows, "Line mode, session 1 of 2"), "{rows:#?}");
+    assert!(has(&rows, "Counting the lines to load"), "{rows:#?}");
     assert!(
         has(&rows, "[░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]   0%"),
         "{rows:#?}"
     );
+    // a slice out of time feeds one piece: once counted, the first session's
+    let now = std::time::Instant::now();
+    let past = now
+        .checked_sub(std::time::Duration::from_secs(1))
+        .unwrap_or(now);
+    while h.app.group_load().is_some_and(|load| !load.is_counted()) {
+        h.app.load_group_slice(past);
+    }
+    let rows = h.draw();
+    assert!(has(&rows, "Line mode, session 1 of 2"), "{rows:#?}");
     assert!(has(&rows, "Esc Stop"), "{rows:#?}");
     while h.app.load_group_slice(std::time::Instant::now()) {}
     assert!(h.app.overlay().is_none());

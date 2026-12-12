@@ -252,34 +252,27 @@ pub fn prune_sessions(dir: &Path, limits: SessionLimits, current: &str) -> io::R
     let removable = |stem: &str| stem != current && !is_running(&dir.join(stem));
     let remove = |stem: &str| fs::remove_dir_all(dir.join(stem));
     // a launch that received nothing leaves an empty session, which would fill `keep`
-    sessions.retain(|stem, _| {
-        let raw = session_file(dir, stem, "raw");
-        let empty = fs::metadata(raw).map_or(true, |raw| raw.len() == 0);
+    sessions.retain(|stem, files| {
+        let empty = file_of(files, "raw").is_none_or(|(_, raw)| raw.len() == 0);
         if !empty || !removable(stem) {
             return true;
         }
         let _ = remove(stem);
         false
     });
-    let files_size = |paths: &[PathBuf]| -> u64 {
-        paths
-            .iter()
-            .filter_map(|p| fs::metadata(p).ok())
-            .map(|m| m.len())
-            .sum()
-    };
-    let mut size: u64 = sessions.values().map(|paths| files_size(paths)).sum();
+    let files_size = |files: &[SessionFile]| -> u64 { files.iter().map(|file| file.1.len()).sum() };
+    let mut size: u64 = sessions.values().map(|files| files_size(files)).sum();
     let mut left = sessions.len();
     let mut report = PruneReport::default();
     // the oldest first
-    for (stem, paths) in &sessions {
+    for (stem, files) in &sessions {
         let too_many = limits.keep.is_some_and(|keep| left > keep);
         let too_big = limits.max_size.is_some_and(|max| size > max);
         if !too_many && !too_big {
             break;
         }
         if removable(stem) {
-            let freed = files_size(paths);
+            let freed = files_size(files);
             if remove(stem).is_ok() {
                 size = size.saturating_sub(freed);
                 left -= 1;
@@ -292,30 +285,50 @@ pub fn prune_sessions(dir: &Path, limits: SessionLimits, current: &str) -> io::R
     Ok(report)
 }
 
+/// A file of a session and what its one `metadata` call said (MAX-320)
+type SessionFile = (PathBuf, fs::Metadata);
+
 /// The session files in `dir` by stem, which starts with the date so they sort by age: the
 /// `.log`, `.raw`, `.meta`, `.times`, `.notices` (MAX-276) and `.comments` (MAX-304) files in
 /// the folder of each stem, the ones pruning and the browser count in its size. A folder with
 /// none of them, and the files in `dir` itself, aren't sessions
-fn session_files(dir: &Path) -> io::Result<BTreeMap<String, Vec<PathBuf>>> {
-    let mut sessions: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let Some(stem) = entry.file_name().to_str().map(str::to_string) else {
-            continue;
-        };
-        if !entry.file_type()?.is_dir() {
-            continue;
-        }
-        let files: Vec<PathBuf> = ["log", "raw", "meta", "times", "notices", "comments"]
-            .iter()
-            .map(|extension| session_file(dir, &stem, extension))
-            .filter(|path| path.is_file())
-            .collect();
+fn session_files(dir: &Path) -> io::Result<BTreeMap<String, Vec<SessionFile>>> {
+    let mut sessions = BTreeMap::new();
+    for stem in session_stems(dir)? {
+        let files = files_of(dir, &stem);
         if !files.is_empty() {
             sessions.insert(stem, files);
         }
     }
     Ok(sessions)
+}
+
+/// The names of the folders in `dir`, a session's each, from the folder's listing alone
+fn session_stems(dir: &Path) -> io::Result<Vec<String>> {
+    let mut stems = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if let (Some(stem), true) = (entry.file_name().to_str(), entry.file_type()?.is_dir()) {
+            stems.push(stem.to_string());
+        }
+    }
+    Ok(stems)
+}
+
+/// The files of the session `stem` in `dir`, one `metadata` call each (MAX-320). Only plain
+/// files: a pipe or a device in their place would block a read
+fn files_of(dir: &Path, stem: &str) -> Vec<SessionFile> {
+    (["log", "raw", "meta", "times", "notices", "comments"].iter())
+        .map(|extension| session_file(dir, stem, extension))
+        .filter_map(|path| Some((fs::metadata(&path).ok()?, path)))
+        .filter(|(metadata, _)| metadata.is_file())
+        .map(|(metadata, path)| (path, metadata))
+        .collect()
+}
+
+/// The file of `files` with `extension`
+fn file_of<'a>(files: &'a [SessionFile], extension: &str) -> Option<&'a SessionFile> {
+    (files.iter()).find(|(path, _)| path.extension().is_some_and(|ext| ext == extension))
 }
 
 /// The time at the start of a session's name, to the millisecond: it sorts as it reads
@@ -326,8 +339,9 @@ pub const STEM_TIME: &str = "%Y%m%d_%H%M%S%3f";
 /// session sorts last, for the date order, the pruning and the restore's last session
 /// (MAX-199)
 pub fn session_start(dir: &Path, now: Timestamp) -> Timestamp {
-    let newest = session_files(dir).ok().and_then(|sessions| {
-        (sessions.into_keys())
+    // from the names alone (MAX-320)
+    let newest = session_stems(dir).ok().and_then(|stems| {
+        (stems.into_iter())
             .filter_map(|stem| civil::DateTime::strptime(STEM_TIME, stem.get(..18)?).ok())
             .max()
     });
@@ -472,9 +486,10 @@ pub fn list_sessions(dir: &Path) -> io::Result<Vec<Session>> {
     Ok(entries)
 }
 
-fn read_session(dir: &Path, stem: String, files: Vec<PathBuf>) -> Session {
+fn read_session(dir: &Path, stem: String, files: Vec<SessionFile>) -> Session {
     let folder = dir.join(&stem);
-    let meta = RecordingMeta::read(&folder_file(&folder, "meta"));
+    // only a plain file is opened: a pipe would block (MAX-320)
+    let meta = file_of(&files, "meta").and_then(|(path, _)| RecordingMeta::read(path));
     let started = match &meta {
         Some(meta) => Timestamp::from_second(meta.started).ok(),
         None => stem
@@ -482,15 +497,12 @@ fn read_session(dir: &Path, stem: String, files: Vec<PathBuf>) -> Session {
             .and_then(|date| civil::DateTime::strptime("%Y%m%d_%H%M%S", date).ok())
             .and_then(clock::from_local),
     };
-    let raw = fs::metadata(folder_file(&folder, "raw")).ok();
-    let raw_len = raw.as_ref().map_or(0, |raw| raw.len());
+    let raw = file_of(&files, "raw").map(|(_, raw)| raw);
+    let raw_len = raw.map_or(0, |raw| raw.len());
     // all its files, as pruning counts them (MAX-175)
-    let size = (files.iter())
-        .filter_map(|path| fs::metadata(path).ok())
-        .map(|file| file.len())
-        .sum();
+    let size = files.iter().map(|(_, file)| file.len()).sum();
     Session {
-        running: is_running(&folder),
+        running: raw.is_some() && is_running(&folder),
         ended: (raw.and_then(|raw| raw.modified().ok()))
             .and_then(|time| Timestamp::try_from(time).ok()),
         raw_len,
@@ -499,8 +511,15 @@ fn read_session(dir: &Path, stem: String, files: Vec<PathBuf>) -> Session {
         started,
         stem,
         folder,
-        files,
+        files: files.into_iter().map(|(path, _)| path).collect(),
     }
+}
+
+/// The session `stem` of `dir` alone, without listing the others (MAX-320); none when it has
+/// no file
+pub fn read_one_session(dir: &Path, stem: &str) -> Option<Session> {
+    let files = files_of(dir, stem);
+    (!files.is_empty()).then(|| read_session(dir, stem.to_string(), files))
 }
 
 /// Deletes the folder of `entry`, refused while it is still running
@@ -620,15 +639,23 @@ pub fn find_last_session(
             })
         })
     };
-    list_sessions(dir).ok()?.into_iter().find(|session| {
-        session
-            .meta
-            .as_ref()
-            .is_some_and(|meta| meta.device == *device)
-            && session.raw_len > 0
-            && !session.running
-            && is_recent(session.ended)
-    })
+    // newest first, only the device's by their names: its meta read, not every session's
+    // (MAX-320)
+    let tag = session_tag(&device.address);
+    let mut stems = session_stems(dir).ok()?;
+    stems.sort_unstable_by(|a, b| b.cmp(a));
+    (stems.iter())
+        .filter(|stem| stem.splitn(3, '_').nth(2) == Some(tag.as_str()))
+        .filter_map(|stem| read_one_session(dir, stem))
+        .find(|session| {
+            session
+                .meta
+                .as_ref()
+                .is_some_and(|meta| meta.device == *device)
+                && session.raw_len > 0
+                && !session.running
+                && is_recent(session.ended)
+        })
 }
 
 /// The machine's name, empty when it can't be read

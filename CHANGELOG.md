@@ -8,6 +8,29 @@ you says so in an "Upgrading" section.
 
 ## [Unreleased]
 
+### Changed
+
+- A group replay reads its sessions on a thread of its own: the loading popup
+  shows at once, `Counting the lines to load` first, the screen keeps moving
+  and Esc stops it at any time, even on a session folder on a slow network
+  drive. Before, the screen froze until the group was counted, and again
+  while each session was read.
+- The session browser reads the session folder on a thread of its own: it
+  opens at once, `Reading the folder` with a spinner until its rows show, and
+  the link keeps being read. On a slow network drive the screen used to freeze
+  for seconds, the serial port not read meanwhile.
+- Reading the session folder takes half the file calls: one per file, and at
+  start (or on a device switch) only the device's own sessions are read to find
+  the one to restore, no longer every session. `replay-at` reads its session
+  alone. On a network drive this shortens the start and the browser's opening
+  by seconds.
+
+### Fixed
+
+- A pipe or a device file in place of a session's `.meta` or `.raw` no longer
+  freezes maxicom at start and in the session browser: only plain files are
+  read.
+
 ## [0.1.7] - 2026-12-06
 
 ### Upgrading
