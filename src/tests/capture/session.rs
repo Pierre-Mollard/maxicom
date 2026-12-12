@@ -237,12 +237,7 @@ fn prune_keeps_a_running_session() {
 
     let mut recorder = Recorder::default();
     recorder
-        .start_session(
-            &dir,
-            &device("x"),
-            &CaptureFormat::default(),
-            SessionLimits::keep(20),
-        )
+        .start_session(&dir, &device("x"), &CaptureFormat::default())
         .unwrap();
     let session = file_names(&dir)
         .into_iter()
@@ -473,9 +468,7 @@ fn session_is_found_again() {
         timestamp: Some("[%H:%M]".to_string()),
         tx_mark: None,
     };
-    recorder
-        .start_session(&dir, &mine, &text, SessionLimits::keep(20))
-        .unwrap();
+    recorder.start_session(&dir, &mine, &text).unwrap();
     record(&mut recorder, b"hello\n");
     drop(recorder);
     let session = find_last_session(&dir, &mine, None).unwrap();
@@ -559,12 +552,7 @@ fn sessions_are_listed() {
     put(&dir, "notes.txt", "x");
     let mut running = Recorder::default();
     running
-        .start_session(
-            &dir,
-            &device("live"),
-            &CaptureFormat::default(),
-            SessionLimits::keep(20),
-        )
+        .start_session(&dir, &device("live"), &CaptureFormat::default())
         .unwrap();
 
     let entries = list_sessions(&dir).unwrap();
@@ -611,12 +599,7 @@ fn sessions_are_deleted_but_running_ones() {
     put(&dir, "notes.txt", "x");
     let mut running = Recorder::default();
     running
-        .start_session(
-            &dir,
-            &device("live"),
-            &CaptureFormat::default(),
-            SessionLimits::keep(20),
-        )
+        .start_session(&dir, &device("live"), &CaptureFormat::default())
         .unwrap();
 
     let entries = list_sessions(&dir).unwrap();
@@ -632,8 +615,11 @@ fn sessions_are_deleted_but_running_ones() {
     let deleted: u64 = (entries.iter().filter(|e| !e.running))
         .map(|e| e.size)
         .sum();
-    let report = delete_sessions(&entries);
+    let done = std::sync::atomic::AtomicUsize::new(0);
+    let report = delete_sessions(&entries, &done);
     assert_eq!((report.deleted, report.running), (1, 1));
+    // the running one counted too: gone through, kept (MAX-320)
+    assert_eq!(done.into_inner(), 2);
     assert_eq!(report.size, deleted);
     assert!(report.error.is_none());
     let left: Vec<_> = list_sessions(&dir).unwrap();
@@ -738,9 +724,7 @@ fn session_names() {
 
     let device = device("/dev/ttyUSB1");
     let mut recorder = Recorder::default();
-    recorder
-        .start_session(&dir, &device, &text, SessionLimits::keep(20))
-        .unwrap();
+    recorder.start_session(&dir, &device, &text).unwrap();
     let running = list_sessions(&dir).unwrap().remove(0);
     assert!(running.running);
     assert!(name_finished_session(&running, Some("no".into())).is_err());

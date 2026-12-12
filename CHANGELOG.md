@@ -15,10 +15,25 @@ you says so in an "Upgrading" section.
   and Esc stops it at any time, even on a session folder on a slow network
   drive. Before, the screen froze until the group was counted, and again
   while each session was read.
+- A group replay reads each session once: terminal mode's part is taken from
+  the received bytes the line part kept, no longer read from disk a second
+  time. Terminal mode now gets at most `rx_bytes` of a group (48 MiB by
+  default), the newest end; raise `rx_bytes` for more.
 - The session browser reads the session folder on a thread of its own: it
   opens at once, `Reading the folder` with a spinner until its rows show, and
   the link keeps being read. On a slow network drive the screen used to freeze
   for seconds, the serial port not read meanwhile.
+- The session browser's preview (the selected row's last lines) is read on a
+  thread too: moving through the rows never waits on the disk. A slow read
+  shows `Reading` with a spinner, and only the row selected last is read.
+- Deleting sessions in the browser happens on its thread too: the rows stay
+  while `Deleting 12 sessions, 3 done` counts, the toast says what was deleted
+  as soon as it's done, then the folder is read again. A big group on a
+  network drive used to freeze the screen until every session was gone.
+- The session folder is cleaned up on a thread: at start, on a device switch
+  and while a long session grows. maxicom no longer waits for it to check
+  every session's files before its first frame (5 s on a slow network drive
+  with 415 sessions), and the notification comes once it's done.
 - Reading the session folder takes half the file calls: one per file, and at
   start (or on a device switch) only the device's own sessions are read to find
   the one to restore, no longer every session. `replay-at` reads its session

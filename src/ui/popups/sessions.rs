@@ -7,7 +7,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Clear, Paragraph},
 };
-use std::time::Duration;
+use std::{sync::atomic::Ordering, time::Duration};
 use unicode_width::UnicodeWidthStr;
 
 use crate::{
@@ -19,7 +19,7 @@ use crate::{
     },
     overlays::{
         PopupTarget, SessionBrowser,
-        sessions::{BrowserRow, BrowserSearch, BrowserView, SearchHits, sessions, size},
+        sessions::{BrowserRow, BrowserSearch, BrowserView, Listing, SearchHits, sessions, size},
     },
     ui::{
         common::popup_area,
@@ -31,6 +31,9 @@ use crate::{
     },
 };
 
+/// How long the preview of the row selected before stays while the new one is read (MAX-320):
+/// on a fast disk, long enough that moving through the rows never blinks
+const PREVIEW_PATIENCE: Duration = Duration::from_millis(150);
 /// Width of the session list, the preview takes the rest
 const LIST_WIDTH: u16 = 52;
 
@@ -187,7 +190,7 @@ pub fn render_sessions_popup(
         // how full the folder is, on the right when it fits next to the buttons (MAX-202); the
         // spinner there while it is read again (MAX-320)
         let usage = match &browser.listing {
-            Some(listing) => format!("{} Reading the folder", spinner(listing.started.elapsed())),
+            Some(listing) => listing_text(listing),
             None => browser.usage(),
         };
         let room = at.width as usize;
@@ -584,6 +587,22 @@ fn date_color(session: &Session, now: Timestamp, theme: &ThemeConfig) -> Color {
     }
 }
 
+/// The folder being read, or deleted from first with how many sessions are done (MAX-320)
+fn listing_text(listing: &Listing) -> String {
+    let wheel = spinner(listing.started.elapsed());
+    match &listing.deleting {
+        Some((total, done)) => {
+            let done = done.load(Ordering::Relaxed);
+            match *total {
+                1 => format!("{wheel} Deleting 1 session"),
+                total if done < total => format!("{wheel} Deleting {total} sessions, {done} done"),
+                _ => format!("{wheel} Reading the folder"),
+            }
+        }
+        None => format!("{wheel} Reading the folder"),
+    }
+}
+
 /// The selected session's details from its meta file, then its last text lines that fit; a
 /// group's count, time span and size
 fn render_preview(browser: &SessionBrowser, area: Rect, frame: &mut Frame, theme: &ThemeConfig) {
@@ -601,6 +620,16 @@ fn render_preview(browser: &SessionBrowser, area: Rect, frame: &mut Frame, theme
     };
     lines.push(Line::from(""));
     lines.push(section("Last lines", theme));
+    // the lines of the row selected before shown a moment, then the spinner (MAX-320)
+    if let Some(read) = &browser.preview_read
+        && read.started.elapsed() >= PREVIEW_PATIENCE
+    {
+        let wheel = spinner(read.started.elapsed());
+        let accent = Style::default().fg(theme.palette.ternary);
+        lines.push(Line::styled(format!("{wheel} Reading"), accent));
+        frame.render_widget(Paragraph::new(lines), area);
+        return;
+    }
     let room = (area.height as usize).saturating_sub(lines.len());
     let tail = browser.preview.len().saturating_sub(room);
     let dim = Style::default().add_modifier(Modifier::DIM);

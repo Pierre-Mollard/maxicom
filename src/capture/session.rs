@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 pub const SESSION_META_VERSION: u32 = 1;
@@ -540,8 +541,9 @@ pub struct DeleteReport {
     pub error: Option<io::Error>,
 }
 
-/// Deletes every session of `entries` but the running ones
-pub fn delete_sessions(entries: &[Session]) -> DeleteReport {
+/// Deletes every session of `entries` but the running ones, `done` counting the sessions gone
+/// through (MAX-320)
+pub fn delete_sessions(entries: &[Session], done: &AtomicUsize) -> DeleteReport {
     let mut report = DeleteReport::default();
     for entry in entries {
         match delete_session(entry) {
@@ -554,6 +556,7 @@ pub fn delete_sessions(entries: &[Session]) -> DeleteReport {
                 report.error.get_or_insert(err);
             }
         }
+        done.fetch_add(1, Ordering::Relaxed);
     }
     report
 }

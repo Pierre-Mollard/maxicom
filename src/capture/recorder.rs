@@ -1,8 +1,7 @@
 use super::restore::times_line;
 use super::session::{
-    CaptureDevice, CaptureFormat, CaptureSource, PruneReport, RecordingMeta, STEM_TIME,
-    SessionLimits, TerminalSize, folder_file, lock_running, prune_sessions, session_start,
-    session_tag,
+    CaptureDevice, CaptureFormat, CaptureSource, RecordingMeta, STEM_TIME, TerminalSize,
+    folder_file, lock_running, session_start, session_tag,
 };
 use crate::app::types::RxLineSplitter;
 use crate::clock;
@@ -297,16 +296,14 @@ impl Recorder {
     }
 
     /// Starts the session backup in a folder of its own in `dir` (MAX-175), named after now and
-    /// the port, its text written as `text` says, with its meta file for a later restore, then
-    /// removes the oldest sessions there past `limits` (at least the new one stays) and says
-    /// what went (MAX-202)
+    /// the port, its text written as `text` says, with its meta file for a later restore. The
+    /// app prunes the folder then, on a thread (MAX-320)
     pub fn start_session(
         &mut self,
         dir: &Path,
         device: &CaptureDevice,
         text: &CaptureFormat,
-        limits: SessionLimits,
-    ) -> io::Result<PruneReport> {
+    ) -> io::Result<()> {
         let now = session_start(dir, Timestamp::now());
         // to the millisecond: a relaunch within the second must not append to the last
         // session and overwrite its meta (MAX-148)
@@ -322,7 +319,7 @@ impl Recorder {
         // one (MAX-148). The OS drops it with the process, even killed
         lock_running(session.raw.writer.get_ref());
         self.session = Some(session);
-        prune_sessions(dir, limits, &stem)
+        Ok(())
     }
 
     /// The device the session backup's meta says it records (MAX-173)
@@ -368,12 +365,10 @@ impl Recorder {
         Some(session.text.written + session.raw.written + session.times.written)
     }
 
-    /// The sessions of `dir` past `limits` removed, as at a session's start, the one running
-    /// kept (MAX-317)
-    pub fn prune_sessions(&self, dir: &Path, limits: SessionLimits) -> io::Result<PruneReport> {
+    /// The session backup's name, its folder's: what pruning keeps (MAX-320)
+    pub fn session_stem(&self) -> Option<String> {
         let folder = self.session_raw().and_then(Path::parent);
-        let current = (folder.and_then(Path::file_name)).map(|name| name.to_string_lossy());
-        prune_sessions(dir, limits, current.as_deref().unwrap_or_default())
+        (folder.and_then(Path::file_name)).map(|name| name.to_string_lossy().into_owned())
     }
 
     /// The `.raw` of the session backup running, none without one

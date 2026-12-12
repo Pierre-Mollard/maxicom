@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, Receiver, TryRecvError},
     },
     thread,
@@ -16,13 +16,13 @@ use tui_input::Input;
 
 use crate::{
     capture::{
-        DEFAULT_GROUP_BY, Direction, GroupLevel, NodeKind, SearchReport, Session, SessionNode,
-        clean_session_name, delete_sessions, group_separator, hostname, list_sessions,
+        DEFAULT_GROUP_BY, DeleteReport, Direction, GroupLevel, NodeKind, SearchReport, Session,
+        SessionNode, clean_session_name, delete_sessions, group_separator, hostname, list_sessions,
         name_finished_session, read_tail_lines, session_list, session_name_notice, session_tree,
         spawn_search,
     },
     clock,
-    commands::query::MAX_COUNT,
+    commands::{query::MAX_COUNT, report::Note},
     configs::ThemeConfig,
     inputs::{DialogAction, dispatch_input_key, paste_into_input},
     link::Address,
@@ -91,37 +91,99 @@ pub struct SearchHits {
 }
 
 /// The session folder being read on a thread of its own (MAX-320): a slow file system never
-/// holds the loop, the browser shows a spinner meanwhile
+/// holds the loop, the browser shows a spinner meanwhile. The sessions to delete are deleted
+/// first, `deleting` their count and how many are done
 #[derive(Debug, Clone)]
 pub struct Listing {
     pub started: Instant,
-    done: Arc<Mutex<Receiver<Vec<Session>>>>,
+    pub deleting: Option<(usize, Arc<AtomicUsize>)>,
+    done: Arc<Mutex<Receiver<Listed>>>,
+}
+
+/// What the listing thread sends: what its delete did, once done, then the folder's sessions
+#[derive(Debug)]
+pub enum Listed {
+    /// the delete done, the folder not read yet
+    Deleted(DeleteReport),
+    /// the folder read, the thread done
+    Sessions(Vec<Session>),
 }
 
 impl Listing {
-    fn start(dir: PathBuf) -> Self {
+    fn start(dir: PathBuf, delete: Vec<Session>) -> Self {
         let (sender, done) = mpsc::channel();
+        let count = Arc::new(AtomicUsize::new(0));
+        let deleting = (!delete.is_empty()).then(|| (delete.len(), count.clone()));
         thread::spawn(move || {
-            let _ = sender.send(list_sessions(&dir).unwrap_or_default());
+            if !delete.is_empty() {
+                let _ = sender.send(Listed::Deleted(delete_sessions(&delete, &count)));
+            }
+            let _ = sender.send(Listed::Sessions(list_sessions(&dir).unwrap_or_default()));
         });
         Self {
             started: Instant::now(),
+            deleting,
             done: Arc::new(Mutex::new(done)),
         }
     }
 
-    /// The sessions once read; none while the thread reads (a thread gone gave none)
-    fn take(&self) -> Option<Vec<Session>> {
+    /// What the thread sent; none while it works (a thread gone read no session)
+    fn take(&self) -> Option<Listed> {
         let received = self
             .done
             .lock()
             .map_or(Err(TryRecvError::Disconnected), |done| done.try_recv());
         match received {
-            Ok(sessions) => Some(sessions),
+            Ok(listed) => Some(listed),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Listed::Sessions(Vec::new())),
+        }
+    }
+}
+
+/// The selected row's last lines being read on a thread of its own (MAX-320): one read at a
+/// time, the row selected meanwhile read next, the answer for a row no longer selected dropped
+#[derive(Debug, Clone)]
+pub struct PreviewRead {
+    pub started: Instant,
+    done: Arc<Mutex<Receiver<Vec<PreviewLine>>>>,
+    next: Option<Vec<PreviewPart>>,
+}
+
+impl PreviewRead {
+    fn start(parts: Vec<PreviewPart>, started: Instant) -> Self {
+        let (sender, done) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = sender.send(read_preview(parts));
+        });
+        Self {
+            started,
+            done: Arc::new(Mutex::new(done)),
+            next: None,
+        }
+    }
+
+    /// The lines once read; none while the thread reads (a thread gone gave none)
+    fn take(&self) -> Option<Vec<PreviewLine>> {
+        let received = self
+            .done
+            .lock()
+            .map_or(Err(TryRecvError::Disconnected), |done| done.try_recv());
+        match received {
+            Ok(lines) => Some(lines),
             Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Disconnected) => Some(Vec::new()),
         }
     }
+}
+
+/// A session of the selected row for its preview, newest first: its index, its `.log`, and the
+/// separator under it in a group
+#[derive(Debug, Clone)]
+pub struct PreviewPart {
+    index: usize,
+    log: Option<PathBuf>,
+    separator: Option<String>,
 }
 
 /// How the session browser shows the sessions: as the tree of groups, or newest first
@@ -197,9 +259,13 @@ pub struct SessionBrowser {
     pub confirm_delete: Option<ConfirmDelete>,
     pub naming: Option<Input>,
     pub preview: Vec<PreviewLine>,
+    /// The preview being read, `preview` shown until it is (MAX-320)
+    pub preview_read: Option<PreviewRead>,
     pub search: Option<BrowserSearch>,
-    /// The folder being read, the rows shown until it is (MAX-320)
+    /// The folder being read, the rows shown until it is, and the delete's toast for the app
+    /// once done (MAX-320)
     pub listing: Option<Listing>,
+    pub notice: Option<Note>,
     /// Read once at least: the first reading opens the groups down to `focus`
     listed: bool,
     focus: Option<PathBuf>,
@@ -226,8 +292,10 @@ impl SessionBrowser {
             confirm_delete: None,
             naming: None,
             preview: Vec::new(),
+            preview_read: None,
             search: None,
             listing: None,
+            notice: None,
             listed: false,
             focus: None,
         };
@@ -423,7 +491,16 @@ impl SessionBrowser {
 
     /// Reads the folder again on a thread (MAX-320), the rows shown until it is read
     pub fn reload(&mut self) {
-        self.listing = Some(Listing::start(self.dir.clone()));
+        self.read_folder(Vec::new());
+    }
+
+    /// Deletes `delete` on a thread, then reads the folder (MAX-320). A delete running reads it
+    /// once done: nothing else starts meanwhile
+    fn read_folder(&mut self, delete: Vec<Session>) {
+        if self.is_deleting() {
+            return;
+        }
+        self.listing = Some(Listing::start(self.dir.clone(), delete));
         // the tests read it at once; `listing_never_holds_the_browser` the wait
         #[cfg(test)]
         while self.listing.is_some() {
@@ -431,16 +508,48 @@ impl SessionBrowser {
         }
     }
 
-    /// The folder read, its rows shown when it is: true when the screen changes, the spinner
-    /// turning meanwhile
+    fn is_deleting(&self) -> bool {
+        (self.listing.as_ref()).is_some_and(|listing| listing.deleting.is_some())
+    }
+
+    /// The folder read, its rows shown when it is, then the preview: true when the screen
+    /// changes, the spinner turning meanwhile
     pub fn poll(&mut self) -> bool {
-        let listed = (self.listing.as_ref()).and_then(Listing::take);
-        let reading = self.listing.is_some();
-        if let Some(sessions) = listed {
-            self.listing = None;
-            self.show(sessions);
+        let reading = self.listing.is_some() || self.preview_read.is_some();
+        while let Some(listing) = &mut self.listing
+            && let Some(listed) = listing.take()
+        {
+            match listed {
+                // the toast at once, the rows once the folder is read
+                Listed::Deleted(report) => {
+                    listing.deleting = None;
+                    self.notice = Some(deleted_note(report));
+                }
+                Listed::Sessions(sessions) => {
+                    self.listing = None;
+                    self.show(sessions);
+                }
+            }
         }
+        self.poll_preview();
         self.poll_search() || reading
+    }
+
+    /// The preview read shown, unless another row was selected meanwhile: that one is read then
+    fn poll_preview(&mut self) {
+        let Some(read) = &mut self.preview_read else {
+            return;
+        };
+        let Some(lines) = read.take() else {
+            return;
+        };
+        match read.next.take() {
+            Some(next) => *read = PreviewRead::start(next, read.started),
+            None => {
+                self.preview = lines;
+                self.preview_read = None;
+            }
+        }
     }
 
     /// The sessions read, the groups staying open and the same row staying selected when it is
@@ -452,6 +561,8 @@ impl SessionBrowser {
             (row.node.key.clone(), stem)
         });
         self.sessions = sessions;
+        // its lines name sessions by their index in the old list
+        self.preview.clear();
         self.build();
         if !self.listed {
             self.listed = true;
@@ -471,45 +582,30 @@ impl SessionBrowser {
 
     fn select(&mut self, idx: usize) {
         self.selected = idx.min(self.rows().len().saturating_sub(1));
-        self.preview = self.read_preview();
+        let parts = self.preview_parts();
+        match &mut self.preview_read {
+            Some(read) => read.next = Some(parts),
+            None => self.preview_read = Some(PreviewRead::start(parts, Instant::now())),
+        }
     }
 
-    /// The selected row's last text lines, at most `PREVIEW_LINES`: a session's, or a group's,
-    /// oldest first, a separator after each session. Read from the newest back, so a big group
-    /// costs what the preview shows (MAX-202)
-    fn read_preview(&self) -> Vec<PreviewLine> {
+    /// What the selected row's preview reads: its sessions newest first, a separator under each
+    /// in a group (MAX-202)
+    fn preview_parts(&self) -> Vec<PreviewPart> {
         let Some(row) = self.selected_row() else {
             return Vec::new();
         };
-        let separators = usize::from(row.node.kind != NodeKind::Session);
-        let mut left = PREVIEW_LINES;
-        let mut parts = Vec::new();
-        for &index in row.node.sessions.iter().rev() {
-            if left == 0 {
-                break;
-            }
-            let session = &self.sessions[index];
-            let tail = session
-                .text_path()
-                .and_then(|path| read_tail_lines(path, left - separators).ok())
-                .unwrap_or_default();
-            let mut part: Vec<PreviewLine> = String::from_utf8_lossy(&tail)
-                .lines()
-                .map(|line| PreviewLine {
-                    text: line.to_string(),
-                    session: Some(index),
-                })
-                .collect();
-            if separators > 0 {
-                part.push(PreviewLine {
-                    text: group_separator(session),
-                    session: None,
-                });
-            }
-            left = left.saturating_sub(part.len());
-            parts.push(part);
-        }
-        parts.into_iter().rev().flatten().collect()
+        let group = row.node.kind != NodeKind::Session;
+        (row.node.sessions.iter().rev())
+            .map(|&index| {
+                let session = &self.sessions[index];
+                PreviewPart {
+                    index,
+                    log: session.text_path().map(Path::to_path_buf),
+                    separator: group.then(|| group_separator(session)),
+                }
+            })
+            .collect()
     }
 
     /// Tree to list and back, on the row holding the selected row's newest session
@@ -982,6 +1078,9 @@ impl SessionBrowser {
     }
 
     fn ask_delete(&mut self, confirm: ConfirmDelete) -> OverlayResponse {
+        if self.is_deleting() {
+            return notify("Still deleting".to_string(), false);
+        }
         if self.deletable_in(&confirm.sessions).0 == 0 {
             return notify("No session to delete".to_string(), false);
         }
@@ -989,24 +1088,61 @@ impl SessionBrowser {
         OverlayResponse::Handled
     }
 
+    /// Deletes on the listing thread (MAX-320): the rows stay until it's done, then a toast says
+    /// what it did
     fn delete_confirmed(&mut self, indexes: &[usize]) -> OverlayResponse {
         let entries: Vec<Session> = (indexes.iter())
             .map(|&index| self.sessions[index].clone())
             .collect();
-        let report = delete_sessions(&entries);
-        self.reload();
-        let mut message = format!(
-            "Deleted {} ({})",
-            sessions(report.deleted),
-            size(report.size)
-        );
-        if report.running > 0 {
-            message.push_str(&format!(", {} running kept", report.running));
+        self.read_folder(entries);
+        OverlayResponse::Handled
+    }
+}
+
+/// The selected row's last text lines, at most `PREVIEW_LINES`: a session's, or a group's,
+/// oldest first, a separator after each session. Read from the newest back, so a big group costs
+/// what the preview shows (MAX-202)
+fn read_preview(parts: Vec<PreviewPart>) -> Vec<PreviewLine> {
+    let mut left = PREVIEW_LINES;
+    let mut read = Vec::new();
+    for part in parts {
+        if left == 0 {
+            break;
         }
-        match report.error {
-            Some(err) => notify(format!("{message}; one failed: {err}"), true),
-            None => notify(message, false),
-        }
+        let separators = usize::from(part.separator.is_some());
+        let tail = (part.log.as_deref())
+            .and_then(|log| read_tail_lines(log, left - separators).ok())
+            .unwrap_or_default();
+        let mut lines: Vec<PreviewLine> = String::from_utf8_lossy(&tail)
+            .lines()
+            .map(|line| PreviewLine {
+                text: line.to_string(),
+                session: Some(part.index),
+            })
+            .collect();
+        lines.extend(part.separator.map(|text| PreviewLine {
+            text,
+            session: None,
+        }));
+        left = left.saturating_sub(lines.len());
+        read.push(lines);
+    }
+    read.into_iter().rev().flatten().collect()
+}
+
+/// The toast of a delete: how many sessions and how much, the running ones kept, an error
+fn deleted_note(report: DeleteReport) -> Note {
+    let mut message = format!(
+        "Deleted {} ({})",
+        sessions(report.deleted),
+        size(report.size)
+    );
+    if report.running > 0 {
+        message.push_str(&format!(", {} running kept", report.running));
+    }
+    match report.error {
+        Some(err) => Note::warn(format!("{message}; one failed: {err}")),
+        None => Note::info(message),
     }
 }
 

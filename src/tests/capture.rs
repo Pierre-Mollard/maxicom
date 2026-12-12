@@ -61,9 +61,7 @@ pub fn write_test_session(
         TextEncoding::Utf8,
     );
     let mut recorder = Recorder::default();
-    recorder
-        .start_session(dir, &device, text, SessionLimits::keep(20))
-        .unwrap();
+    recorder.start_session(dir, &device, text).unwrap();
     recorder.record_rx(false, TextEncoding::Utf8, None, (0, rx));
     if !tx.is_empty() {
         recorder.record_tx(TextEncoding::Utf8, None, None, tx);

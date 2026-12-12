@@ -323,8 +323,8 @@ fn group_load_streams_the_widest_tail_once() {
 }
 
 /// MAX-320: a group load waits for its reader only within its slice: with nothing read, the
-/// slice ends at its time, nothing fed; what the reader sends is fed by the next slices, and
-/// the reader's end ends the load.
+/// slice ends at its time, nothing fed; what the reader sends is fed by the next slices. Then
+/// terminal mode's part comes from the RX stream: the load ends without the reader.
 /// How: the reader's channel swapped for the test's, the ends and the parts sent by hand.
 #[test]
 fn group_load_waits_for_its_reader() {
@@ -358,20 +358,68 @@ fn group_load_waits_for_its_reader() {
     assert!(load.is_counted());
     assert_eq!(texts(&app)[..1], ["a1"]);
 
-    for (phase, index) in [(Mode::Line, 1), (Mode::Terminal, 0), (Mode::Terminal, 1)] {
-        reader
-            .send(GroupRead::Part(read_part(&sessions[index], index, 4)))
-            .unwrap();
-        assert!(!app.step_group_load(&mut load, Instant::now()));
-        assert_eq!(load.phase, phase);
-    }
+    reader
+        .send(GroupRead::Part(read_part(&sessions[1], 1, 4)))
+        .unwrap();
+    assert!(!app.step_group_load(&mut load, Instant::now()));
+    assert_eq!(load.phase, Mode::Line);
+    // the reader still there, sending nothing more
+    assert!(app.step_group_load(&mut load, Instant::now() + Duration::from_secs(60)));
+    assert_eq!(load.phase, Mode::Terminal);
     drop(reader);
-    assert!(app.step_group_load(&mut load, Instant::now()));
     app.end_group_load(&load);
     let mut rows = app.terminal_mode.all_text_lines();
     rows.retain(|row| !row.is_empty() && !row.starts_with("──"));
     assert_eq!(rows, ["a1", "b1"]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MAX-320: terminal mode's part of a group is capped at what the RX stream keeps, and taken
+/// back from it: no file is read again. It starts on a whole line, the oldest sessions left to
+/// line mode, which has them all.
+/// How: three sessions of 39 KB, a stream of 64 KiB; the files removed once the line part is
+/// read.
+#[test]
+fn group_terminal_part_comes_from_the_stream() {
+    let dir = crate::capture::tests::temp_dir("group_terminal_stream");
+    let text = CaptureFormat::default();
+    let write = crate::capture::tests::write_test_session;
+    let raws: Vec<Vec<u8>> = (0..3)
+        .map(|i| {
+            (0..3600)
+                .flat_map(|n| format!("s{i} {n:06}\r\n").into_bytes())
+                .collect()
+        })
+        .collect();
+    let sessions: Vec<_> = (raws.iter().enumerate())
+        .map(|(i, raw)| write(&dir.join(i.to_string()), "/dev/a", &text, raw, b""))
+        .collect();
+    let mut app = app();
+    app.rx_bytes = crate::rx_stream::RxStream::new(64 * 1024);
+    let mut load = app.start_group_load(sessions, 100_000);
+    while load.phase == Mode::Line {
+        app.step_group_load(&mut load, Instant::now() + Duration::from_millis(5));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    while !app.step_group_load(&mut load, Instant::now() + Duration::from_secs(1)) {}
+    app.end_group_load(&load);
+
+    assert_eq!(
+        texts(&app).len(),
+        3 * 3600 + 3,
+        "every line and a separator per session"
+    );
+    let mut rows = app.terminal_mode.all_text_lines();
+    rows.retain(|row| !row.is_empty() && !row.starts_with("──"));
+    assert!(
+        rows[0].starts_with("s1 ") && rows[0].len() == 9,
+        "{}",
+        rows[0]
+    );
+    assert_ne!(rows[0], "s1 000000");
+    assert_eq!(rows.last().unwrap(), "s2 003599");
+    let fed: usize = rows.iter().map(|row| row.len() + 2).sum();
+    assert!(fed <= 64 * 1024 && fed > 60 * 1024, "{fed}");
 }
 
 /// MAX-304: a line restored from a past session, by a restore or a group load, takes a comment
@@ -1304,6 +1352,7 @@ fn session_kept_within_size_while_running() {
     let mut app = app();
     app.settings.sessions.max_size = ByteSize(2 << 20);
     app.start_session(Some(dir.clone()));
+    app.wait_pruning();
     let first = app.recorder.session_raw().unwrap().to_path_buf();
     assert!(old.folder.exists());
 
@@ -1322,6 +1371,8 @@ fn session_kept_within_size_while_running() {
             kinds(&app)
         );
         app.feed_rx(&chunk);
+        // pruned on a thread (MAX-320)
+        app.wait_pruning();
     }
     assert_eq!(
         kinds(&app),
@@ -1333,6 +1384,51 @@ fn session_kept_within_size_while_running() {
     assert!(!first.exists(), "the full session pruned after it");
     let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
     assert_eq!(left.len(), 1, "{left:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MAX-320: the folder is pruned on a thread: a start never waits for it, and a start while
+/// a prune runs has its own prune once that one is done, the new session kept.
+/// How: 2 past sessions, a 1 byte limit, a prune that answers when the test says.
+#[test]
+fn pruning_never_holds_a_start() {
+    let dir = crate::capture::tests::temp_dir("prune_thread");
+    let text = CaptureFormat::default();
+    let past: Vec<_> = (0..2)
+        .map(|_| {
+            let session = crate::capture::tests::write_test_session(
+                &dir,
+                "/dev/ttyUSB0",
+                &text,
+                b"x\r\n",
+                b"",
+            );
+            std::thread::sleep(Duration::from_millis(2));
+            session
+        })
+        .collect();
+    let mut app = app();
+    app.settings.sessions.max_size = crate::configs::settings::ByteSize(1);
+    let (answer, done) = std::sync::mpsc::channel();
+    app.pruning = Some(Pruning { done, again: false });
+    app.start_session(Some(dir.clone()));
+    assert!(app.recorder.session_raw().is_some());
+    assert!(app.pruning.as_ref().unwrap().again);
+    assert!(!app.poll_pruning());
+    assert!(past.iter().all(|session| session.folder.exists()));
+
+    answer.send(Ok(PruneReport::default())).unwrap();
+    assert!(app.poll_pruning());
+    app.wait_pruning();
+    assert!(past.iter().all(|session| !session.folder.exists()));
+    assert!(app.recorder.session_raw().unwrap().exists());
+    let toasts = toasts(&app);
+    assert_eq!(toasts.len(), 1, "{toasts:?}");
+    assert!(
+        toasts[0].contains("removed the 2 oldest sessions"),
+        "{toasts:?}"
+    );
+    drop(app);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1352,6 +1448,7 @@ fn pruning_is_told_in_a_toast() {
     let mut unlimited = app();
     unlimited.settings.sessions.max_size = crate::configs::settings::ByteSize(0);
     unlimited.start_session(Some(dir.clone()));
+    unlimited.wait_pruning();
     assert_eq!(toasts(&unlimited), Vec::<String>::new());
     drop(unlimited);
 
@@ -1359,6 +1456,9 @@ fn pruning_is_told_in_a_toast() {
     let mut tiny = app();
     tiny.settings.sessions.max_size = crate::configs::settings::ByteSize(1);
     tiny.start_session(Some(dir.clone()));
+    // pruned on a thread (MAX-320): nothing said until it's done
+    assert_eq!(toasts(&tiny), Vec::<String>::new());
+    tiny.wait_pruning();
     let toasts = toasts(&tiny);
     assert_eq!(toasts.len(), 1, "{toasts:?}");
     assert!(

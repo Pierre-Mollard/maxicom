@@ -78,6 +78,11 @@ impl RxStream {
         Some(self.times.get(read.checked_sub(1)?)?.1)
     }
 
+    /// The most bytes kept
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
     /// The first byte kept
     #[inline]
     pub fn start(&self) -> u64 {

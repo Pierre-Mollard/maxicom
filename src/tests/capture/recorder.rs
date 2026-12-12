@@ -176,12 +176,7 @@ fn session_records_apart_and_a_recording_can_start_with_it() {
     let dir = temp_dir("session");
     let mut recorder = Recorder::default();
     recorder
-        .start_session(
-            &dir,
-            &device("port"),
-            &CaptureFormat::default(),
-            SessionLimits::keep(20),
-        )
+        .start_session(&dir, &device("port"), &CaptureFormat::default())
         .unwrap();
     assert!(recorder.has_session() && recorder.recording().is_none());
     record(&mut recorder, b"a\n");
@@ -213,12 +208,7 @@ fn paused_session_records_nothing() {
     let dir = temp_dir("session_paused");
     let mut recorder = Recorder::default();
     recorder
-        .start_session(
-            &dir,
-            &device("port"),
-            &CaptureFormat::default(),
-            SessionLimits::keep(20),
-        )
+        .start_session(&dir, &device("port"), &CaptureFormat::default())
         .unwrap();
     record(&mut recorder, b"a\nhal");
     recorder.end_line(TextEncoding::Utf8);
@@ -256,12 +246,7 @@ fn full_recording_starts_with_the_locked_backup() {
     let dir = temp_dir("session_raw");
     let mut recorder = Recorder::default();
     recorder
-        .start_session(
-            &dir,
-            &device("port"),
-            &CaptureFormat::default(),
-            SessionLimits::keep(20),
-        )
+        .start_session(&dir, &device("port"), &CaptureFormat::default())
         .unwrap();
     record(&mut recorder, b"a\n");
 
@@ -304,12 +289,7 @@ fn session_writes_the_times_of_its_chunks() {
     let dir = temp_dir("times");
     let mut recorder = Recorder::default();
     recorder
-        .start_session(
-            &dir,
-            &device("port"),
-            &CaptureFormat::default(),
-            SessionLimits::keep(20),
-        )
+        .start_session(&dir, &device("port"), &CaptureFormat::default())
         .unwrap();
     record(&mut recorder, b"ab");
     record(&mut recorder, b"cde");
@@ -341,7 +321,7 @@ fn tx_lines_go_to_text_files_only() {
         tx_mark: Some("> ".to_string()),
     };
     recorder
-        .start_session(&dir, &device("port"), &text, SessionLimits::keep(20))
+        .start_session(&dir, &device("port"), &text)
         .unwrap();
     let full = temp_log_path("tx_full");
     recorder
@@ -377,9 +357,7 @@ fn session_keeps_its_text_format() {
         timestamp: Some("[j]".to_string()),
         tx_mark: Some("J ".to_string()),
     };
-    recorder
-        .start_session(&dir, &device("a"), &text, SessionLimits::keep(20))
-        .unwrap();
+    recorder.start_session(&dir, &device("a"), &text).unwrap();
     let rec = start(&mut recorder, Stream::Text, "session_format");
     let enc = TextEncoding::Utf8;
     recorder.record_rx(false, enc, Some("[r]"), (0, b"rx\n"));
@@ -398,12 +376,7 @@ fn session_keeps_its_text_format() {
 
     let mut recorder = Recorder::default();
     recorder
-        .start_session(
-            &dir,
-            &device("b"),
-            &CaptureFormat::default(),
-            SessionLimits::keep(20),
-        )
+        .start_session(&dir, &device("b"), &CaptureFormat::default())
         .unwrap();
     record(&mut recorder, b"rx\n");
     recorder.record_tx(enc, None, Some("> "), b"tx\n");
@@ -456,17 +429,16 @@ fn full_recording_refuses_an_existing_name() {
 #[test]
 fn session_restart_keeps_the_line() {
     let dir = temp_dir("session_restart_line");
-    let limits = SessionLimits::keep(20);
     let format = CaptureFormat::default();
     let mut recorder = Recorder::default();
     recorder
-        .start_session(&dir, &device("port"), &format, limits)
+        .start_session(&dir, &device("port"), &format)
         .unwrap();
     let path = start(&mut recorder, Stream::Text, "restart_line");
     record(&mut recorder, b"hal");
     drop(recorder.take_session());
     recorder
-        .start_session(&dir, &device("port"), &format, limits)
+        .start_session(&dir, &device("port"), &format)
         .unwrap();
     record(&mut recorder, b"f\n");
     assert_eq!(stop_and_read(&mut recorder, Stream::Text, &path), b"half\n");

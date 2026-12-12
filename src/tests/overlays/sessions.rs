@@ -3,11 +3,12 @@
 use super::*;
 use crate::{
     capture::{
-        CaptureDevice, CaptureFormat, Recorder, RecordingMeta, SessionLimits,
+        CaptureDevice, CaptureFormat, Recorder, RecordingMeta,
         tests::{device, write_test_session},
     },
     configs::TextEncoding,
     link::{Address, LinkConfig},
+    notification::ToastLevel,
 };
 use crossterm::event::{KeyEvent, KeyModifiers};
 use jiff::civil;
@@ -37,9 +38,7 @@ fn folder(name: &str) -> (PathBuf, Recorder) {
         TextEncoding::Utf8,
     );
     let mut running = Recorder::default();
-    running
-        .start_session(&dir, &device, &text, SessionLimits::keep(20))
-        .unwrap();
+    running.start_session(&dir, &device, &text).unwrap();
     (dir, running)
 }
 
@@ -48,6 +47,20 @@ fn list_view(dir: &Path) -> SessionBrowser {
     let mut browser = SessionBrowser::new(dir.to_path_buf(), None);
     browser.handle_action(key('s'));
     browser
+}
+
+/// The selected row's preview, once its thread has read it (MAX-320)
+fn previewed(browser: &mut SessionBrowser) -> &[PreviewLine] {
+    while browser.preview_read.is_some() {
+        browser.poll();
+    }
+    &browser.preview
+}
+
+/// The toast of the delete just done, its warning flag (MAX-320: the browser's thread deletes)
+fn deleted(browser: &mut SessionBrowser) -> (String, bool) {
+    let note = browser.notice.take().expect("a delete's toast");
+    (note.text, note.level == ToastLevel::Warn)
 }
 
 fn tags(browser: &SessionBrowser) -> Vec<&str> {
@@ -75,8 +88,7 @@ fn selection_moves_and_previews() {
     browser.handle_action(DialogAction::PageUp);
     assert_eq!(browser.selected, 0);
     select(&mut browser, "a");
-    let preview: Vec<_> = browser
-        .preview
+    let preview: Vec<_> = previewed(&mut browser)
         .iter()
         .map(|line| line.text.as_str())
         .collect();
@@ -208,12 +220,10 @@ fn delete_one_but_not_the_running_one() {
 
     browser.handle_action(DialogAction::Pick(PopupTarget::SessionDelete));
     assert_eq!(browser.sessions.len(), 3, "deleted before the answer");
-    let response = browser.handle_action(key('y'));
-    assert!(matches!(
-        response,
-        OverlayResponse::HandledNotify { warn: false, message }
-            if message.starts_with("Deleted 1 session (")
-    ));
+    browser.handle_action(key('y'));
+    let (message, warn) = deleted(&mut browser);
+    assert!(!warn);
+    assert!(message.starts_with("Deleted 1 session ("), "{message}");
     let mut left = tags(&browser);
     left.sort_unstable();
     assert_eq!(left, ["b", "live"]);
@@ -244,15 +254,12 @@ fn delete_all_asks_then_keeps_the_running_one() {
         OverlayResponse::Handled
     ));
     browser.handle_action(key('D'));
-    match browser.handle_action(key('y')) {
-        OverlayResponse::HandledNotify { message, warn } => {
-            assert!(!warn);
-            // the size is all their files' (MAX-175)
-            assert!(message.starts_with("Deleted 2 sessions ("), "{message}");
-            assert!(message.ends_with("), 1 running kept"), "{message}");
-        }
-        _ => panic!("no toast"),
-    }
+    browser.handle_action(key('y'));
+    let (message, warn) = deleted(&mut browser);
+    assert!(!warn);
+    // the size is all their files' (MAX-175)
+    assert!(message.starts_with("Deleted 2 sessions ("), "{message}");
+    assert!(message.ends_with("), 1 running kept"), "{message}");
     assert_eq!(tags(&browser), ["live"]);
     // nothing left to delete: no question
     assert!(matches!(
@@ -539,9 +546,7 @@ fn group_folder(name: &str, rx: &[&[u8]]) -> (PathBuf, Recorder, SessionBrowser,
         .collect();
     let device = sessions[0].meta.as_ref().unwrap().device.clone();
     let mut running = Recorder::default();
-    running
-        .start_session(&dir, &device, &text, SessionLimits::keep(20))
-        .unwrap();
+    running.start_session(&dir, &device, &text).unwrap();
     let mut browser = SessionBrowser::new(dir.clone(), None).with_group_by(Vec::new());
     let device_row = browser
         .rows()
@@ -558,11 +563,10 @@ fn group_folder(name: &str, rx: &[&[u8]]) -> (PathBuf, Recorder, SessionBrowser,
 /// How: two sessions of a line each and the running one, the group selected.
 #[test]
 fn group_preview_goes_through_its_sessions() {
-    let (dir, running, browser, _) =
+    let (dir, running, mut browser, _) =
         group_folder("browser_group_preview", &[b"first\r\n", b"second\r\n"]);
     assert_eq!(browser.selected_row().unwrap().node.kind, NodeKind::Device);
-    let texts: Vec<_> = browser
-        .preview
+    let texts: Vec<_> = previewed(&mut browser)
         .iter()
         .map(|line| line.text.as_str())
         .collect();
@@ -588,8 +592,9 @@ fn group_preview_is_capped_from_the_end() {
             .collect()
     };
     let (older, newer) = (many("older"), many("newer"));
-    let (dir, running, browser, _) = group_folder("browser_group_preview_cap", &[&older, &newer]);
-    assert_eq!(browser.preview.len(), PREVIEW_LINES);
+    let (dir, running, mut browser, _) =
+        group_folder("browser_group_preview_cap", &[&older, &newer]);
+    assert_eq!(previewed(&mut browser).len(), PREVIEW_LINES);
     assert!(
         browser
             .preview
@@ -620,14 +625,11 @@ fn group_delete_asks_then_keeps_the_running_one() {
     assert_eq!(browser.sessions.len(), 4);
 
     browser.handle_action(DialogAction::Pick(PopupTarget::SessionDelete));
-    match browser.handle_action(key('y')) {
-        OverlayResponse::HandledNotify { message, warn } => {
-            assert!(!warn);
-            assert!(message.starts_with("Deleted 2 sessions ("), "{message}");
-            assert!(message.ends_with("), 1 running kept"), "{message}");
-        }
-        _ => panic!("no toast"),
-    }
+    browser.handle_action(key('y'));
+    let (message, warn) = deleted(&mut browser);
+    assert!(!warn);
+    assert!(message.starts_with("Deleted 2 sessions ("), "{message}");
+    assert!(message.ends_with("), 1 running kept"), "{message}");
     let mut left: Vec<_> = browser.sessions.iter().map(Session::port_tag).collect();
     left.sort_unstable();
     assert_eq!(left, ["a", "b"]);
@@ -659,9 +661,7 @@ fn group_replay_gives_the_finished_sessions_oldest_first() {
     let second = write_test_session(&dir, "/dev/a", &text, b"two\r\n", b"");
     let device = first.meta.as_ref().unwrap().device.clone();
     let mut running = Recorder::default();
-    running
-        .start_session(&dir, &device, &text, SessionLimits::keep(20))
-        .unwrap();
+    running.start_session(&dir, &device, &text).unwrap();
     let mut browser = SessionBrowser::new(dir.clone(), None).with_group_by(Vec::new());
     for action in [key('p'), DialogAction::Pick(PopupTarget::SessionReplay)] {
         match browser.handle_action(action) {
@@ -1079,6 +1079,7 @@ fn listing_never_holds_the_browser() {
     let (answer, done) = std::sync::mpsc::channel();
     browser.listing = Some(Listing {
         started: Instant::now(),
+        deleting: None,
         done: Arc::new(Mutex::new(done)),
     });
     assert!(browser.poll());
@@ -1087,7 +1088,7 @@ fn listing_never_holds_the_browser() {
     assert_eq!(browser.selected, 0);
 
     let sessions: Vec<Session> = browser.sessions[1..].to_vec();
-    answer.send(sessions).unwrap();
+    answer.send(Listed::Sessions(sessions)).unwrap();
     assert!(browser.poll());
     assert!(browser.listing.is_none());
     assert_eq!(tags(&browser).len(), 2);
@@ -1095,6 +1096,92 @@ fn listing_never_holds_the_browser() {
         browser.handle_action(DialogAction::Close),
         OverlayResponse::Close
     ));
+    drop(running);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MAX-320: the preview is read on a thread, one read at a time: until it answers, the browser
+/// keeps its preview and its keys work; the rows selected meanwhile are read once it answers, the
+/// last one only, and its answer dropped.
+/// How: the preview read swapped for one whose answer the test sends, then two rows selected.
+#[test]
+fn preview_read_never_holds_the_browser() {
+    let (dir, running) = folder("browser_preview_read");
+    let mut browser = list_view(&dir);
+    select(&mut browser, "a");
+    assert_eq!(previewed(&mut browser)[0].text, "line of a");
+    let (answer, done) = std::sync::mpsc::channel();
+    browser.preview_read = Some(PreviewRead {
+        started: Instant::now(),
+        done: Arc::new(Mutex::new(done)),
+        next: None,
+    });
+    select(&mut browser, "live");
+    select(&mut browser, "b");
+    assert!(browser.poll());
+    assert_eq!(browser.preview[0].text, "line of a", "kept until read");
+
+    let stale = PreviewLine {
+        text: "the row selected before".to_string(),
+        session: None,
+    };
+    answer.send(vec![stale]).unwrap();
+    assert_eq!(previewed(&mut browser)[0].text, "line of b");
+    drop(running);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MAX-320: a delete runs on the browser's thread, then the folder is read again: until it's
+/// done the rows stay and their keys work, another delete is refused and a reload waits for it;
+/// then its toast is left for the app at once, and the rows show once the folder is read.
+/// How: the listing swapped for a delete of two sessions whose answer the test sends.
+#[test]
+fn delete_never_holds_the_browser() {
+    let (dir, running) = folder("browser_delete_thread");
+    let mut browser = list_view(&dir);
+    let (answer, done) = std::sync::mpsc::channel();
+    let count = Arc::new(AtomicUsize::new(1));
+    browser.listing = Some(Listing {
+        started: Instant::now(),
+        deleting: Some((2, count)),
+        done: Arc::new(Mutex::new(done)),
+    });
+    assert!(browser.poll());
+    assert_eq!(tags(&browser).len(), 3);
+    browser.handle_action(DialogAction::End);
+    assert_eq!(browser.selected, 2);
+    assert!(matches!(
+        browser.handle_action(key('D')),
+        OverlayResponse::HandledNotify { warn: false, message } if message == "Still deleting"
+    ));
+    assert!(browser.confirm_delete.is_none());
+    browser.reload();
+    assert!(
+        browser.listing.as_ref().unwrap().deleting.is_some(),
+        "the delete kept"
+    );
+
+    let report = DeleteReport {
+        deleted: 2,
+        size: 2048,
+        ..DeleteReport::default()
+    };
+    answer.send(Listed::Deleted(report)).unwrap();
+    assert!(browser.poll());
+    let toast = ("Deleted 2 sessions (2.0KB)".to_string(), false);
+    assert_eq!(deleted(&mut browser), toast);
+    assert_eq!(
+        tags(&browser).len(),
+        3,
+        "the rows kept until the folder is read"
+    );
+    assert!(!browser.is_deleting());
+
+    let sessions = (browser.sessions.iter().filter(|s| s.running).cloned()).collect();
+    answer.send(Listed::Sessions(sessions)).unwrap();
+    assert!(browser.poll());
+    assert!(browser.listing.is_none());
+    assert_eq!(tags(&browser), ["live"]);
     drop(running);
     let _ = std::fs::remove_dir_all(&dir);
 }

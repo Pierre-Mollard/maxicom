@@ -311,6 +311,8 @@ pub struct App {
     /// The session backup's size when the sessions were last checked against
     /// `sessions.max_size` while it runs (MAX-317)
     session_checked: u64,
+    /// The session folder being pruned on a thread (MAX-320)
+    pruning: Option<capture::Pruning>,
     pub is_window_focused: bool,
     /// When the window last gained focus, until the next press: one this soon after only
     /// focused it
@@ -506,6 +508,7 @@ impl App {
             next_search: 0,
             restored_session: None,
             session_checked: 0,
+            pruning: None,
             is_window_focused: true,
             focused_at: None,
             unfocused_press_at: None,
@@ -1895,11 +1898,16 @@ impl App {
         let tested = self.poll_link_test();
         let loaded = self.load_group_slice(now);
         let searched = self.poll_session_searches();
-        // the browser's folder being read (MAX-320) and its own search (MAX-221), its wheel turning
-        let browsing = match &mut self.overlay {
-            Some(Overlay::Sessions(browser)) => browser.poll(),
-            _ => false,
+        let pruned = self.poll_pruning();
+        // the browser's folder being read or deleted from (MAX-320) and its own search (MAX-221), its wheel turning
+        let (browsing, deleted) = match &mut self.overlay {
+            Some(Overlay::Sessions(browser)) => (browser.poll(), browser.notice.take()),
+            _ => (false, None),
         };
+        // a delete done on the browser's thread says what it did (MAX-320)
+        if let Some(note) = deleted {
+            self.show_note(note);
+        }
         // the line heights counted a slice a frame, the busy indicator turning (MAX-272)
         let busy = self.busy().is_some();
         // a flash is redrawn until it's over, the last frame without it
@@ -1917,6 +1925,7 @@ impl App {
             || tested
             || loaded
             || searched
+            || pruned
             || browsing
             || busy
             || clients

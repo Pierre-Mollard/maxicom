@@ -141,6 +141,10 @@ next to its buttons.
 The current session, and any still running in another maxicom, count in the
 size but are never removed.
 
+The cleanup runs on a thread of its own: maxicom starts and records at once,
+even with a big session folder on a slow network drive, and the notification
+comes when the cleanup is done.
+
 A session that runs for days keeps the folder within `sessions.max_size`
 too. As it grows, the oldest sessions are removed the same way, without
 waiting for the next start. Once the current session alone is past
@@ -256,7 +260,10 @@ groups above it open.
 
 The folder is read on a thread of its own: on a slow network drive the browser
 opens at once on `Reading the folder` and fills in when it's read, and a reload
-(`r`) keeps the rows on show meanwhile. The link keeps being read.
+(`r`) keeps the rows on show meanwhile. The link keeps being read. The
+selected row's last lines are read the same way: when that takes a while, they
+show `Reading` with a spinner. A delete runs there too, counting the sessions
+done, says what it deleted, then reads the folder again.
 
 Before a link is picked, the "No device" popup opens it with `j` and the
 [directory](directory.md) with `J`. So you can start maxicom just to read
@@ -458,7 +465,9 @@ A line after each session marks where it ends:
 ```
 
 The group opens in terminal mode, on its last lines. Terminal mode only keeps
-its `history_size` rows, so for a whole week, switch to line mode with
+its `history_size` rows, and at most `rx_bytes` of the group (48 MiB by
+default): it is fed the received bytes kept, so each session is read once. For
+a whole week, switch to line mode with
 `Ctrl-a m`. For the replay, line mode gets a history of its own of 1,000,000
 lines, or `line_mode.history_size` if that's more. Full-screen programs don't
 draw in line mode, so read those parts in terminal mode.

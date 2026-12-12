@@ -2,9 +2,10 @@
 //! session it restores at startup, the recordings the user starts, and the session browser.
 //! `capture::Recorder` writes the files
 use std::{
+    io,
     ops::Range,
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError},
     thread,
     time::{Duration, Instant},
 };
@@ -18,10 +19,11 @@ use crate::{
         types::{FlashOrigin, LogEntry},
     },
     capture::{
-        CaptureDevice, CaptureFormat, CaptureSource, CommentsSave, RESTORE_RAW_TAIL,
+        CaptureDevice, CaptureFormat, CaptureSource, CommentsSave, PruneReport, RESTORE_RAW_TAIL,
         RecordingWriter, Session, Stream, TerminalSize, TimedChunk, clean_session_name,
-        find_last_session, group_separator, read_tail_bytes, read_times, restore_separator,
-        session_name_notice, tail_lines_len, tail_start, timed_chunks, timed_ranges,
+        find_last_session, group_separator, prune_sessions, read_tail_bytes, read_times,
+        restore_separator, session_name_notice, tail_lines_len, tail_start, timed_chunks,
+        timed_ranges,
     },
     commands::{
         Origin,
@@ -38,7 +40,9 @@ use crate::{
 /// The most kept while the restore dialog asks: past it, the dialog closes without a restore
 const HELD_RX_MAX: usize = 4 << 20;
 /// What a group replay reads for each line line mode holds and each row terminal mode keeps:
-/// past that it would be dropped anyway, so a big group costs no more than a small one (MAX-202)
+/// past that it would be dropped anyway, so a big group costs no more than a small one (MAX-202).
+/// Terminal mode's share is also capped at what the RX stream keeps, which it is fed from
+/// (MAX-320)
 const GROUP_LINE_BYTES: u64 = 256;
 const GROUP_TERMINAL_BYTES_PER_ROW: u64 = 512;
 /// Within those, the lines read for each line line mode holds and each row terminal mode keeps:
@@ -69,24 +73,69 @@ impl App {
         let device = self.session_device();
         let text = self.capture_format();
         let result = match dir {
-            Some(dir) => self
-                .recorder
-                .start_session(&dir, &device, &text, sessions.limits()),
+            Some(dir) => self.recorder.start_session(&dir, &device, &text),
             None => Err(std::io::Error::other("no cache folder")),
         };
         match result {
-            Ok(report) if report.removed > 0 => {
-                self.emit(Event::SessionsPruned {
-                    removed: report.removed,
-                    up_to: report.newest_day(),
-                    size: report.size,
-                });
-            }
-            Ok(_) => {}
+            // the oldest sessions past the limits removed, at least the new one kept (MAX-202)
+            Ok(()) => self.prune_sessions(),
             Err(err) => {
                 let error = err.to_string();
                 self.emit(Event::BackupOff { error });
             }
+        }
+    }
+
+    /// The sessions past `sessions` limits removed on a thread, the running one kept, so a slow
+    /// file system never holds a start (MAX-320). One prune at a time: one asked meanwhile runs
+    /// once it's done, for the session running then
+    fn prune_sessions(&mut self) {
+        if let Some(pruning) = &mut self.pruning {
+            pruning.again = true;
+            return;
+        }
+        let (Some(dir), Some(stem)) = (self.sessions_dir.clone(), self.recorder.session_stem())
+        else {
+            return;
+        };
+        let limits = self.settings.sessions.limits();
+        let (sender, done) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = sender.send(prune_sessions(&dir, limits, &stem));
+        });
+        self.pruning = Some(Pruning { done, again: false });
+    }
+
+    /// The prune done, a toast saying what it removed: true when it is (MAX-320)
+    pub fn poll_pruning(&mut self) -> bool {
+        let Some(pruning) = &self.pruning else {
+            return false;
+        };
+        let report = match pruning.done.try_recv() {
+            Ok(report) => report.ok(),
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => None,
+        };
+        let again = pruning.again;
+        self.pruning = None;
+        if let Some(report) = report.filter(|report| report.removed > 0) {
+            self.emit(Event::SessionsPruned {
+                removed: report.removed,
+                up_to: report.newest_day(),
+                size: report.size,
+            });
+        }
+        if again {
+            self.prune_sessions();
+        }
+        true
+    }
+
+    /// Waits for the prunes running, for the tests (MAX-320)
+    #[cfg(test)]
+    pub fn wait_pruning(&mut self) {
+        while self.pruning.is_some() {
+            self.poll_pruning();
         }
     }
 
@@ -105,9 +154,6 @@ impl App {
             return;
         }
         self.session_checked = size;
-        let Some(dir) = self.sessions_dir.clone() else {
-            return;
-        };
         if size > max {
             self.emit(Event::SessionRolled { size });
             self.save_comments(CommentsSave::Last);
@@ -116,15 +162,7 @@ impl App {
             self.restart_session();
             return;
         }
-        if let Ok(report) = self.recorder.prune_sessions(&dir, limits)
-            && report.removed > 0
-        {
-            self.emit(Event::SessionsPruned {
-                removed: report.removed,
-                up_to: report.newest_day(),
-                size: report.size,
-            });
-        }
+        self.prune_sessions();
     }
 
     /// The comments written to the session backup's file when they changed, as `when` says
@@ -508,10 +546,13 @@ impl App {
         let send_history = self.settings.line_mode.send_history_size;
         self.line_mode = LineMode::new(lines, send_history);
         let rows = self.settings.terminal_mode.history_size;
+        // terminal mode's part is taken back from the stream: all of it must still be there
+        let terminal_bytes =
+            (rows as u64 * GROUP_TERMINAL_BYTES_PER_ROW).min(self.rx_bytes.capacity() as u64);
         // no room between the two: the reader reads one session ahead of the feeding
         let (sender, parts) = mpsc::sync_channel(0);
         let read = sessions.clone();
-        thread::spawn(move || read_group(read, (lines, rows), sender));
+        thread::spawn(move || read_group(read, (lines, rows, terminal_bytes), sender));
         GroupLoad {
             in_stream: vec![None; sessions.len()],
             sessions,
@@ -533,10 +574,23 @@ impl App {
     }
 
     /// Feeds `load` piece by piece until `until`, waiting for its reader within that time only:
-    /// true once it is all loaded (MAX-272, MAX-320)
+    /// true once it is all loaded (MAX-272, MAX-320). The line part's sessions come from the
+    /// reader, then terminal mode's part from the RX stream
     pub fn step_group_load(&mut self, load: &mut GroupLoad, until: Instant) -> bool {
         loop {
             if load.feeding.is_none() {
+                if load.counted && load.phase == Mode::Line && load.next == load.stream_tail.len() {
+                    load.phase = Mode::Terminal;
+                    load.next = 0;
+                }
+                if load.phase == Mode::Terminal {
+                    let Some(&(index, take)) = load.terminal_tail.get(load.next) else {
+                        return true;
+                    };
+                    load.next += 1;
+                    self.open_terminal_session(load, index, take);
+                    continue;
+                }
                 let wait = until.saturating_duration_since(Instant::now());
                 match load.parts.recv_timeout(wait) {
                     Ok(GroupRead::Tails { line, terminal }) => load.count(line, terminal),
@@ -554,13 +608,10 @@ impl App {
         }
     }
 
-    /// The next session's part, as the reader read it: line mode's sessions, then terminal
-    /// mode's. One that couldn't be read is passed
+    /// The next session of the line part, as the reader read it: its bytes pushed in the RX
+    /// stream for both modes, line mode fed its own end of them. One that couldn't be read is
+    /// passed
     fn open_group_session(&mut self, load: &mut GroupLoad, part: SessionPart) {
-        if load.phase == Mode::Line && load.next == load.stream_tail.len() {
-            load.phase = Mode::Terminal;
-            load.next = 0;
-        }
         load.next += 1;
         let SessionPart {
             index,
@@ -573,35 +624,20 @@ impl App {
             load.done += take;
             return;
         };
-        let session = &load.sessions[index];
         let chunks = timed_ranges(start, raw.len(), &times);
         let read = start..start + raw.len() as u64;
-        let (mut line_from, mut rx_at) = (None, None);
-        if load.phase == Mode::Line {
-            // the line part pushes the bytes both modes read; line mode gets its own end
-            load.in_stream[index] = Some((self.rx_bytes.end(), start));
-            // its comments come with those bytes (MAX-304)
-            if let Some(comments) = comments {
-                self.place_comments(comments, read, self.rx_bytes.end());
-            }
-            line_from = (load.line_tail.iter())
-                .find(|&&(line, _)| line == index)
-                .map(|&(_, line_take)| (tail_start(start, &raw, line_take) - start) as usize);
-        } else {
-            if let Some(size) = session.meta.as_ref().and_then(|meta| meta.terminal) {
-                self.terminal_mode.set_vt100_size(size.rows, size.cols);
-            }
-            // its markers come back with its bytes (MAX-253)
-            self.sync_unhandled();
-            // the line part pushed them: terminal mode's end is in what it read
-            rx_at = load.in_stream[index]
-                .filter(|&(_, raw_start)| start >= raw_start)
-                .map(|(rx_start, raw_start)| rx_start + (start - raw_start));
-            // else this part pushes them, its comments with them
-            if let (None, Some(comments)) = (rx_at, comments) {
-                self.place_comments(comments, read, self.rx_bytes.end());
-            }
+        // its comments come with those bytes (MAX-304)
+        if let Some(comments) = comments {
+            self.place_comments(comments, read.clone(), self.rx_bytes.end());
         }
+        load.in_stream[index] = Some(InStream {
+            rx_start: self.rx_bytes.end(),
+            raw: read,
+            times,
+        });
+        let line_from = (load.line_tail.iter())
+            .find(|&&(line, _)| line == index)
+            .map(|&(_, line_take)| (tail_start(start, &raw, line_take) - start) as usize);
         load.feeding = Some(Feeding {
             session: index,
             take,
@@ -611,7 +647,49 @@ impl App {
             chunk: 0,
             at: 0,
             line_from,
-            rx_at,
+            rx_at: None,
+        });
+    }
+
+    /// The next session of terminal mode's part: its last `take` bytes taken back from the RX
+    /// stream, where the line part pushed them, cut after a line end as a read from the file is
+    /// (MAX-320). One the line part couldn't read is passed
+    fn open_terminal_session(&mut self, load: &mut GroupLoad, index: usize, take: u64) {
+        let Some(InStream {
+            rx_start,
+            raw: pushed,
+            times,
+        }) = &load.in_stream[index]
+        else {
+            load.done += take;
+            return;
+        };
+        let session = &load.sessions[index];
+        if let Some(size) = session.meta.as_ref().and_then(|meta| meta.terminal) {
+            self.terminal_mode.set_vt100_size(size.rows, size.cols);
+        }
+        // its markers come back with its bytes (MAX-253)
+        self.sync_unhandled();
+        let rx_of = |offset: u64| rx_start + (offset - pushed.start);
+        let cut = pushed.end.saturating_sub(take).max(pushed.start);
+        let mut raw = self.rx_bytes.bytes(rx_of(cut)..rx_of(pushed.end));
+        let mut start = cut;
+        // a cut inside what the line part pushed starts after its next line end
+        if cut > pushed.start {
+            let first_line = memchr::memchr(b'\n', &raw).map_or(raw.len(), |i| i + 1);
+            raw.drain(..first_line);
+            start += first_line as u64;
+        }
+        load.feeding = Some(Feeding {
+            session: index,
+            take,
+            done_before: load.done,
+            chunks: timed_ranges(start, raw.len(), times),
+            raw,
+            chunk: 0,
+            at: 0,
+            line_from: None,
+            rx_at: Some(rx_of(start)),
         });
     }
 
@@ -630,12 +708,9 @@ impl App {
             let settings = &self.settings;
             let (add_cr, add_lf, encoding) = (settings.add_cr, settings.add_lf, settings.encoding);
             let time = chunk.time.unwrap_or_else(Timestamp::now);
-            if load.phase == Mode::Terminal {
-                // in the stream already, unless its line part couldn't be read
-                let offset = match feeding.rx_at {
-                    Some(rx_at) => rx_at + from as u64,
-                    None => self.rx_bytes.push_at(chunk.bytes, time),
-                };
+            if let Some(rx_at) = feeding.rx_at {
+                // terminal mode's part: in the stream already
+                let offset = rx_at + from as u64;
                 // the trace of bytes the stream dropped already (a group bigger than it)
                 // would point at nothing
                 let trace = settings.terminal_mode.byte_trace && offset >= self.rx_bytes.start();
@@ -929,18 +1004,21 @@ struct SessionPart {
 }
 
 /// A group load's file work, on a thread of its own (MAX-320): the ends of the group that line
-/// mode's `lines` and terminal mode's `rows` hold, counted, then each session's part read in
-/// the order the load feeds them. It ends once the load is gone, when a send fails
-fn read_group(sessions: Vec<Session>, (lines, rows): (usize, usize), parts: SyncSender<GroupRead>) {
+/// mode's `lines` and terminal mode's `rows` (at most `terminal_bytes`) hold, counted, then each
+/// session's part of both read once, in the order the load feeds them. It ends once the load is
+/// gone, when a send fails
+fn read_group(
+    sessions: Vec<Session>,
+    (lines, rows, terminal_bytes): (usize, usize, u64),
+    parts: SyncSender<GroupRead>,
+) {
     let line = group_tail(&sessions, lines, lines as u64 * GROUP_LINE_BYTES);
     let terminal = group_tail(
         &sessions,
         rows.saturating_mul(GROUP_TERMINAL_LINES_PER_ROW),
-        rows as u64 * GROUP_TERMINAL_BYTES_PER_ROW,
+        terminal_bytes,
     );
-    let order: Vec<_> = (widest_tail(&line, &terminal).into_iter())
-        .chain(terminal.iter().copied())
-        .collect();
+    let order = widest_tail(&line, &terminal);
     if parts.send(GroupRead::Tails { line, terminal }).is_err() {
         return;
     }
@@ -985,10 +1063,18 @@ fn tail_is_cut(sessions: &[Session], tail: &[(usize, u64)]) -> bool {
     tail.len() < sessions.len() || !whole_oldest
 }
 
+/// The session folder being pruned on a thread of its own (MAX-320): what it removed once done;
+/// `again` when another prune was asked meanwhile
+pub struct Pruning {
+    done: Receiver<io::Result<PruneReport>>,
+    again: bool,
+}
+
 /// A group replay being loaded (MAX-272): line mode's part of the group, then terminal mode's,
 /// a session at a time, each fed a piece at a time so the loop draws between slices. The line
 /// part also puts in the RX stream what terminal mode reads (MAX-304), so it reads the sessions
-/// of both parts. Its reader thread counts the group's ends and reads the sessions (MAX-320)
+/// of both parts, and terminal mode's part takes its bytes back from there. Its reader thread
+/// counts the group's ends and reads the sessions, once (MAX-320)
 pub struct GroupLoad {
     sessions: Vec<Session>,
     lines: usize,
@@ -1002,9 +1088,8 @@ pub struct GroupLoad {
     /// puts those bytes in the RX stream once for both modes, line mode fed its own end of
     /// them (MAX-304)
     stream_tail: Vec<(usize, u64)>,
-    /// Where each session's bytes start in the RX stream, and that byte's offset in its
-    /// `.raw`, once the line part pushed them; by session index
-    in_stream: Vec<Option<(u64, u64)>>,
+    /// Where the line part pushed each session's bytes; by session index
+    in_stream: Vec<Option<InStream>>,
     /// The mode whose part is being fed: line mode's, then terminal mode's
     phase: Mode,
     /// The next entry of the tail being loaded
@@ -1134,6 +1219,16 @@ impl GroupLoad {
 }
 
 /// The session of a group load being fed: its bytes read, cut where its chunks were received
+/// A session's bytes the line part pushed in the RX stream, for terminal mode's part to take
+/// back (MAX-320): where they start in the stream, what of the `.raw` they are, when its chunks
+/// came in
+#[derive(Clone)]
+struct InStream {
+    rx_start: u64,
+    raw: Range<u64>,
+    times: Vec<(u64, Timestamp)>,
+}
+
 struct Feeding {
     session: usize,
     take: u64,
@@ -1147,7 +1242,7 @@ struct Feeding {
     /// In the line part, where line mode's end starts in `raw`; none for a session only
     /// terminal mode reads (MAX-304)
     line_from: Option<usize>,
-    /// In the terminal part, where `raw` starts in the RX stream, when the line part pushed it
+    /// In the terminal part, where `raw` starts in the RX stream
     rx_at: Option<u64>,
 }
 

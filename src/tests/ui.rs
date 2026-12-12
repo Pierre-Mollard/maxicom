@@ -102,8 +102,14 @@ impl Harness {
         assert!(matches!(effect, UpdateEffect::None));
     }
 
-    /// Draws a frame and returns its rows as text
+    /// Draws a frame and returns its rows as text, the session browser's preview read first
+    /// (MAX-320)
     fn draw(&mut self) -> Vec<String> {
+        while matches!(self.app.overlay(),
+            Some(Overlay::Sessions(browser)) if browser.preview_read.is_some())
+        {
+            self.app.tick();
+        }
         let Self {
             app,
             theme,
