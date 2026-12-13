@@ -39,6 +39,11 @@ impl RawSender {
         }
     }
 
+    /// What it sends from now on (MAX-321: the file once read by a thread)
+    pub fn set_reader(&mut self, reader: Box<dyn BufRead + Send>) {
+        self.reader = reader;
+    }
+
     pub fn sent(&self) -> u64 {
         self.sent
     }

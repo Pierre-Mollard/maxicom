@@ -35,6 +35,12 @@ maxicom prints these and exits.
 A port that doesn't exist at startup doesn't stop maxicom: it waits for
 the port, behind a "Connection Lost" popup.
 
+maxicom prints this one as it quits:
+
+| Message | Means | To do |
+| --- | --- | --- |
+| `maxicom: the disk didn't answer for 5 s: the end of the session backup or recording isn't written` | The quit waited 5 seconds for the capture files, the disk didn't answer (a network drive whose server went away) | See [On a network drive](troubleshooting.md#on-a-network-drive) |
+
 ## Opening a link
 
 These come back as a notification, in the [directory](directory.md)'s
@@ -128,7 +134,10 @@ See [Command line](command-line.md).
 | `Full recording stopped: the device changed` | Another port, line settings, encoding, or a replay | Start a new recording. See [Full recordings](capture.md#full-recordings). |
 | `Session backup off: <reason>` | This session isn't backed up, usually because the cache folder can't be written | Check the folder: `maxicom --cache-dir` |
 | `Session not restored: too much data came in while asking` | More than 4 MiB arrived while the restore question was up | See [The question](capture.md#the-question) |
+| `Session not restored: the disk didn't answer` | The last session wasn't found and read within 3 seconds; what came in shows | See [On a network drive](troubleshooting.md#on-a-network-drive) |
 | `Session not restored: <reason>` | The last session couldn't be read back | |
+| `The disk doesn't keep up: the captures wait in memory, past 32MB what comes in isn't saved` | The session backup and the recording wait for a disk that didn't answer for 5 seconds, or more than 32 MiB waits | See [On a network drive](troubleshooting.md#on-a-network-drive) |
+| `The captures are written again`, `The captures are written again: <size> received meanwhile weren't saved` | The disk answers again; what came in past the 32 MiB isn't in the files | |
 | `No session folder` | The session browser found no cache folder | |
 | `A running session can't be replayed` | In the session browser, on a `●` session | |
 | `Session not deleted: <reason>` | The session browser couldn't remove its folder | |

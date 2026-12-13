@@ -219,7 +219,10 @@ fn replay_variables() {
     link.set_replay(replay);
     *a.link_mut() = link;
     a.start_replay(path.clone(), None);
-    a.link_mut().read(&mut [0; 4]).unwrap().unwrap();
+    // once its reader thread read the file (MAX-321)
+    while a.link_mut().read(&mut [0; 4]).unwrap().unwrap() == 0 {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     a.link_mut().replay_mut().unwrap().pause();
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
     assert_eq!(

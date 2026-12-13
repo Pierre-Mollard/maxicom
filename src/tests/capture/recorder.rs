@@ -579,3 +579,33 @@ fn past_the_queue_cap_what_comes_in_is_lost_and_counted() {
     assert!(written.chunks(1024).all(|piece| piece == line.as_slice()));
     let _ = std::fs::remove_file(&path);
 }
+
+/// MAX-321: a running session backup touches its `.raw` every `HEARTBEAT`, written to or
+/// not: another machine sharing the folder sees it running from that.
+/// How: a session started, its `.raw` dated an hour back and its last beat `HEARTBEAT` ago.
+#[test]
+fn session_backup_beats() {
+    let dir = temp_dir("session_beats");
+    let mut recorder = Recorder::default();
+    let text = CaptureFormat::default();
+    recorder
+        .start_session(&dir, &device("port"), &text)
+        .unwrap();
+    let raw = recorder.session_raw().unwrap().to_path_buf();
+    let hour_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+    fs::File::options()
+        .append(true)
+        .open(&raw)
+        .unwrap()
+        .set_modified(hour_ago)
+        .unwrap();
+    let session = recorder.session_mut().unwrap();
+    session.beat_if_due();
+    assert!(fs::metadata(&raw).unwrap().modified().unwrap() < hour_ago + Duration::from_secs(1));
+    session.beat = Instant::now().checked_sub(HEARTBEAT).unwrap();
+    session.beat_if_due();
+    let changed = fs::metadata(&raw).unwrap().modified().unwrap();
+    assert!(changed.elapsed().unwrap() < Duration::from_secs(60));
+    drop(recorder);
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -1275,6 +1275,74 @@ pub fn asking_app(name: &str) -> (App, std::path::PathBuf) {
     (app, dir)
 }
 
+/// MAX-321: the last session is found and read on a thread: until it answers, what comes in
+/// waits and a prune waits too (it could remove that session); its answer restores it, what
+/// came in shows after it, and the prune runs.
+/// How: the restore's thread swapped for a channel the test answers, "live" received and a
+/// session started meanwhile.
+#[test]
+fn restore_never_holds_the_start() {
+    let dir = crate::capture::tests::temp_dir("restore_thread");
+    let address = LinkConfig::default().address.to_string();
+    let text = CaptureFormat::default();
+    crate::capture::tests::write_test_session(&dir, &address, &text, b"old line\r\n", b"");
+    let mut app = app();
+    app.settings.mode = Mode::Line;
+    let (answer, found) = std::sync::mpsc::channel();
+    app.restoring = Some(Restoring {
+        found,
+        started: Instant::now(),
+        prune: false,
+    });
+    app.held_rx = Some(Vec::new());
+    app.feed_rx(b"live\r\n");
+    assert!(app.line_mode.history().is_empty());
+    app.start_session(Some(dir.clone()));
+    assert!(app.restoring.as_ref().unwrap().prune, "the prune waits");
+    assert!(app.pruning.is_none());
+    assert!(!app.poll_restore());
+
+    let device = app.session_device();
+    let session = crate::capture::find_last_session(&dir, &device, None).unwrap();
+    let read = read_restore(&session);
+    answer.send(Some((session, Some(read)))).unwrap();
+    assert!(app.poll_restore());
+    let texts = texts(&app);
+    assert_eq!(texts[0], "old line");
+    assert!(texts[1].starts_with("── restored"), "{texts:?}");
+    assert_eq!(texts[2], "live");
+    assert!(app.pruning.is_some(), "the prune runs then");
+    app.wait_pruning();
+    drop(app);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MAX-321: a restore that doesn't answer within `RESTORE_WAIT` is given up, with a toast: what
+/// came in shows, a disk that doesn't answer never hides it.
+/// How: a restore's channel nobody answers, started `RESTORE_WAIT` ago.
+#[test]
+fn a_restore_that_never_answers_is_given_up() {
+    let mut app = app();
+    app.settings.mode = Mode::Line;
+    let (_answer, found) = std::sync::mpsc::channel();
+    let started = Instant::now().checked_sub(RESTORE_WAIT).unwrap();
+    app.restoring = Some(Restoring {
+        found,
+        started,
+        prune: false,
+    });
+    app.held_rx = Some(Vec::new());
+    app.feed_rx(b"live\r\n");
+    assert!(app.poll_restore());
+    assert!(app.restoring.is_none());
+    assert_eq!(texts(&app), ["live"]);
+    let toasts = toasts(&app);
+    assert!(
+        toasts.contains(&"Session not restored: the disk didn't answer".to_string()),
+        "{toasts:?}"
+    );
+}
+
 /// MAX-148: with `ask`, what comes in while the dialog is open waits; Enter (or `y`)
 /// restores the session first, then feeds it; Esc (or `n`) feeds it without a restore.
 /// How: "live" received while asking, then each answer on a fresh app.

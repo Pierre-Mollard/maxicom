@@ -1,12 +1,20 @@
 //! A raw capture played back as if a device sent it: one buffer every `delay`, then nothing.
 //! It can pause, change its delay and start again from the top, and says how far it read
-//! (MAX-166)
+//! (MAX-166). The file is read ahead by a thread of its own, so a slow file system never holds
+//! the loop (MAX-321)
 use std::{
     fs::File,
-    io::{self, Read, Seek, SeekFrom},
-    path::Path,
+    io::{self, Read},
+    path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver, TryRecvError},
+    thread,
     time::{Duration, Instant},
 };
+
+/// What the reader thread reads at once
+const AHEAD_CHUNK: usize = 64 * 1024;
+/// How many chunks it reads ahead of the replay
+const AHEAD_CHUNKS: usize = 4;
 
 use super::LinkError;
 
@@ -20,7 +28,13 @@ pub enum ReplayControl {
 }
 
 pub struct Replay {
-    file: File,
+    path: PathBuf,
+    /// The chunks the reader thread read, in order, closed at the file's end; none once
+    /// loaded (MAX-321)
+    ahead: Option<Receiver<io::Result<Vec<u8>>>>,
+    /// The chunk being given out, from `at`
+    chunk: Vec<u8>,
+    at: usize,
     delay: Duration,
     last_chunk: Instant,
     finished: bool,
@@ -30,11 +44,29 @@ pub struct Replay {
 }
 
 impl Replay {
+    /// The file at `path`, opened here so one that doesn't open is said at once, then read by
+    /// its thread
     pub fn open(path: &Path, delay: Duration) -> io::Result<Self> {
-        let file = File::open(path)?;
-        let size = file.metadata()?.len();
+        let mut replay = Self::without_reader(path, delay)?;
+        replay.ahead = Some(read_ahead(File::open(path)?));
+        Ok(replay)
+    }
+
+    /// A replay with nothing left to read: what it plays was loaded at once (MAX-202)
+    pub fn loaded(path: &Path) -> io::Result<Self> {
+        let mut replay = Self::without_reader(path, Duration::ZERO)?;
+        replay.finished = true;
+        replay.read = replay.size;
+        Ok(replay)
+    }
+
+    fn without_reader(path: &Path, delay: Duration) -> io::Result<Self> {
+        let size = std::fs::metadata(path)?.len();
         Ok(Self {
-            file,
+            path: path.to_path_buf(),
+            ahead: None,
+            chunk: Vec::new(),
+            at: 0,
             delay,
             last_chunk: Instant::now(),
             finished: false,
@@ -42,14 +74,6 @@ impl Replay {
             read: 0,
             size,
         })
-    }
-
-    /// A replay with nothing left to read: what it plays was loaded at once (MAX-202)
-    pub fn loaded(path: &Path) -> io::Result<Self> {
-        let mut replay = Self::open(path, Duration::ZERO)?;
-        replay.finished = true;
-        replay.read = replay.size;
-        Ok(replay)
     }
 
     /// Whether the whole file was read (MAX-166)
@@ -75,9 +99,11 @@ impl Replay {
         self.delay = delay;
     }
 
-    /// Back to the top of the file, not finished, its pause and delay kept
+    /// Back to the top of the file, not finished, its pause and delay kept: opened again, read
+    /// by a new thread
     pub fn restart(&mut self) -> io::Result<()> {
-        self.file.seek(SeekFrom::Start(0))?;
+        self.ahead = Some(read_ahead(File::open(&self.path)?));
+        (self.chunk, self.at) = (Vec::new(), 0);
         self.read = 0;
         self.finished = false;
         self.last_chunk = Instant::now();
@@ -106,19 +132,54 @@ impl Replay {
             return Ok(0);
         }
 
-        match self.file.read(buf) {
-            Ok(0) => {
-                self.finished = true;
-                Ok(0)
+        if self.at == self.chunk.len() {
+            let Some(ahead) = &self.ahead else {
+                return Ok(0);
+            };
+            match ahead.try_recv() {
+                Ok(Ok(chunk)) => (self.chunk, self.at) = (chunk, 0),
+                Ok(Err(e)) => return Err(LinkError::ReadFailed(e)),
+                // nothing read yet: the next turn
+                Err(TryRecvError::Empty) => return Ok(0),
+                Err(TryRecvError::Disconnected) => {
+                    self.finished = true;
+                    return Ok(0);
+                }
             }
-            Ok(n) => {
-                self.last_chunk = Instant::now();
-                self.read += n as u64;
-                Ok(n)
-            }
-            Err(e) => Err(LinkError::ReadFailed(e)),
         }
+        let n = buf.len().min(self.chunk.len() - self.at);
+        buf[..n].copy_from_slice(&self.chunk[self.at..self.at + n]);
+        self.at += n;
+        self.last_chunk = Instant::now();
+        self.read += n as u64;
+        Ok(n)
     }
+}
+
+/// `file` read by a thread of its own, `AHEAD_CHUNKS` chunks ahead of what was taken: the
+/// chunks in order, an error last, closed at its end or once nobody takes them
+fn read_ahead(mut file: File) -> Receiver<io::Result<Vec<u8>>> {
+    let (sender, chunks) = mpsc::sync_channel(AHEAD_CHUNKS);
+    thread::spawn(move || {
+        loop {
+            let mut chunk = vec![0; AHEAD_CHUNK];
+            let sent = match file.read(&mut chunk) {
+                Ok(0) => return,
+                Ok(n) => {
+                    chunk.truncate(n);
+                    sender.send(Ok(chunk))
+                }
+                Err(e) => {
+                    let _ = sender.send(Err(e));
+                    return;
+                }
+            };
+            if sent.is_err() {
+                return;
+            }
+        }
+    });
+    chunks
 }
 
 #[cfg(test)]

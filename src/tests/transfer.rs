@@ -164,3 +164,65 @@ fn download() {
     assert_eq!(written[..300], content[..]);
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+/// MAX-321: a send's file is read whole by a thread before the bytes flow: until then it
+/// waits as for the receiver's first ask, what comes in the device's; then it starts at the
+/// next ask.
+/// How: the read swapped for a channel the test answers, a NAK before and after.
+#[test]
+fn a_send_waits_for_its_file() {
+    let start = Instant::now();
+    let mut transfer = modem(b"", start);
+    let (read, loading) = mpsc::channel();
+    transfer.loading = Some(loading);
+    let step = transfer.step(b"ready\r\n\x15", start).unwrap();
+    assert_eq!(step.out, b"");
+    assert_eq!(step.protocol, 8..8);
+    assert!(transfer.waiting());
+
+    read.send(Ok(vec![b'x'; 200])).unwrap();
+    let step = transfer.step(b"\x15", start).unwrap();
+    assert_eq!(step.out.len(), 132);
+    assert!(transfer.loading.is_none());
+}
+
+/// MAX-321: a download's files are written by a thread: a step never waits for it, and the
+/// download isn't over until it wrote all it was handed, though it's received (its link may
+/// close: `sb` quits at the end).
+/// How: the download's thread swapped for none, its events counted as pending; a whole XMODEM
+/// file received, then the count cleared.
+#[test]
+fn a_stuck_download_never_holds_a_step() {
+    let start = Instant::now();
+    let folder = std::env::temp_dir().join(format!(
+        "maxicom_test_{}_stuck_download",
+        std::process::id()
+    ));
+    let mut transfer = FileTransfer::download(Protocol::Xmodem, folder, None, start);
+    let (stuck, said) = DownloadWriter::stuck();
+    if let Mode::Receive { download, .. } = &mut transfer.mode {
+        *download = stuck;
+    }
+    let mut sender = ModemSender::new(
+        Box::new(io::Cursor::new(vec![7; 128])),
+        Protocol::Xmodem,
+        "fw.bin".to_string(),
+        128,
+        RATE,
+        start,
+    );
+    let mut to_receiver = Vec::new();
+    let started = Instant::now();
+    for _ in 0..20 {
+        let out = transfer.step(&to_receiver, start).unwrap().out;
+        to_receiver = sender.step(&out, start).unwrap().out;
+    }
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(sender.outcome().is_some_and(|sent| sent.is_ok()));
+    assert_eq!(transfer.outcome(), None, "its file isn't written yet");
+    // what's left needs no link: a link closing now doesn't stop it
+    assert!(transfer.is_received());
+
+    said.lock().unwrap().pending = 0;
+    assert_eq!(transfer.outcome(), Some(Ok(())));
+}

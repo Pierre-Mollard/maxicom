@@ -254,6 +254,8 @@ pub struct App {
     recorder: Recorder,
     /// What is received while the restore dialog asks, fed after the answer (MAX-148)
     held_rx: Option<Vec<u8>>,
+    /// The last session being found and read on a thread (MAX-321)
+    restoring: Option<capture::Restoring>,
     /// `--restore` / `--no-restore`, for the start and each device switched to (MAX-187)
     restore_flag: Option<bool>,
     /// `--headless`: nobody at the screen, the API only (MAX-293)
@@ -479,6 +481,7 @@ impl App {
             terminal_mode: terminal_view,
             recorder: Recorder::default(),
             held_rx: None,
+            restoring: None,
             restore_flag: None,
             headless: false,
             query_answers: Vec::new(),
@@ -1890,6 +1893,10 @@ impl App {
         self.follow_device();
         self.recorder.flush_if_due();
         self.save_comments(CommentsSave::Due);
+        // its sign of life, paused by a replay or not (MAX-321)
+        if let Some(session) = self.live_session_mut() {
+            session.beat_if_due();
+        }
         // the session backup's files failed on the writer thread: it records no more (MAX-321)
         if let Some(error) = self.recorder.take_session_failure() {
             drop(self.recorder.take_session());
@@ -1910,6 +1917,7 @@ impl App {
         let loaded = self.load_group_slice(now);
         let searched = self.poll_session_searches();
         let pruned = self.poll_pruning();
+        let restored = self.poll_restore();
         // the browser's folder being read or deleted from (MAX-320) and its own search (MAX-221), its wheel turning
         let (browsing, deleted) = match &mut self.overlay {
             Some(Overlay::Sessions(browser)) => (browser.poll(), browser.notice.take()),
@@ -1937,6 +1945,7 @@ impl App {
             || loaded
             || searched
             || pruned
+            || restored
             || browsing
             || busy
             || clients
@@ -4079,8 +4088,8 @@ fn received_event(transfer: &FileTransfer) -> Event {
     match (transfer.received_count(), transfer.last_received()) {
         (0, _) => Event::NothingReceived,
         (1, Some((path, size))) => Event::ReceivedFile {
-            name: file_name(path),
-            size: *size,
+            name: file_name(&path),
+            size,
             folder,
         },
         (count, _) => Event::ReceivedFiles {

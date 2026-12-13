@@ -150,7 +150,12 @@ fn read_error_is_lost_with_its_reason() {
     app.start_link(Some(ByteSource::Replay(replay)));
 
     let mut buffer = [0; 64];
-    app.poll_link(&mut buffer).unwrap();
+    // its error comes from the replay's reader thread (MAX-321)
+    let started = Instant::now();
+    while app.link.is_open() && started.elapsed() < Duration::from_secs(5) {
+        app.poll_link(&mut buffer).unwrap();
+        thread::sleep(Duration::from_millis(1));
+    }
     assert!(!app.link.is_open());
     assert!(matches!(app.overlay(), Some(Overlay::DeviceDisconnected)));
     let reason = app.lost_reason().unwrap().to_string();

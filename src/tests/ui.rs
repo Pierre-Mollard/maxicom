@@ -103,10 +103,11 @@ impl Harness {
     }
 
     /// Draws a frame and returns its rows as text, the session browser's preview read first
-    /// (MAX-320)
+    /// and its toast shown (MAX-320)
     fn draw(&mut self) -> Vec<String> {
         while matches!(self.app.overlay(),
-            Some(Overlay::Sessions(browser)) if browser.preview_read.is_some())
+            Some(Overlay::Sessions(browser))
+                if browser.preview_read.is_some() || browser.notice.is_some())
         {
             self.app.tick();
         }

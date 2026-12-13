@@ -205,6 +205,12 @@ come back whole. Then `dimension_mode` sizes it to the view.
 The [comments](comments.md#restored-and-replayed) on the part restored come
 back with it.
 
+The session is found and read on a thread of its own: maxicom shows its screen
+at once, and what the device sends meanwhile waits so it comes after the
+restored part. If the disk doesn't answer within 3 seconds (a network drive
+whose server went away), the restore is given up with `Session not restored:
+the disk didn't answer`, and what came in shows.
+
 ### Turning it on or off
 
 `restore` in `[sessions]`:
@@ -416,6 +422,9 @@ A replay plays a recording as if a device sent it. It takes:
 
 A `.log` is refused: its text isn't what was received. A session's
 [comments](comments.md#restored-and-replayed) show as their bytes are played.
+
+The file is read ahead by a thread of its own: on a slow disk the replay may
+wait, but the screen and the keys never do.
 
 ### Starting one
 

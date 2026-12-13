@@ -146,6 +146,11 @@ impl ModemSender {
         }
     }
 
+    /// What it sends from now on (MAX-321: the file once read by a thread)
+    pub fn set_reader(&mut self, reader: Box<dyn Read + Send>) {
+        self.reader = reader;
+    }
+
     /// Sends the file's modification time in the YMODEM header: without it, lrzsz's `rb`
     /// dates the file it writes with garbage
     pub fn with_mtime(mut self, mtime: u64) -> Self {

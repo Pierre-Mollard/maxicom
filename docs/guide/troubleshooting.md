@@ -252,3 +252,46 @@ names them. See [Reload](settings.md#reload).
 
 Delete the file (`keymap.toml`, `theme.toml`...). maxicom writes it again at
 the next start.
+
+## On a network drive
+
+The session backups and the config can live on NFS, SMB or sshfs, a home
+folder on the network for example. A slow or overloaded server makes each
+file call wait, and one that went away makes them wait until it comes back.
+
+maxicom does that file work on threads, so the screen, the keys and the
+device's reading never wait for the disk:
+
+- the session backup, the recordings, their notices and comments (a warning
+  says when the disk doesn't keep up, and past 32 MiB waiting what comes in
+  isn't saved);
+- the restore of the last session (given up after 3 seconds), the session
+  browser, its preview and deletes, a group replay, the cleanup of old
+  sessions;
+- a replay's file, and the files of `send-file`, `upload` and `download`.
+
+A quit waits 5 seconds at most for the capture files, then quits anyway and
+says so on the shell.
+
+What still waits on the disk, on purpose: the config files at startup and on
+a reload or a device switch, the list of the sessions' names when a session
+starts, and the small actions you start yourself (naming a session, saving a
+link, a screenshot, opening a recording's file or a transfer's file, which say
+at once when they fail). On a server that went away, these wait until it comes
+back, as any program's file work does.
+
+### Sharing the folder between machines
+
+Several machines can share one session folder, through a home folder on the
+network. A running session is marked with a lock on its `.raw`, so no
+maxicom's cleanup or delete removes it. On NFSv4 the lock holds across
+machines. With `nolock`, `local_lock`, or a file system that doesn't share its
+locks, each machine sees only its own locks, so a running session also shows a
+sign of life: its backup touches its `.raw` every minute, even when the device
+sends nothing.
+
+A session another machine recorded counts as running while its `.raw` changed
+in the last 10 minutes, whatever the lock says: the cleanup keeps it, the
+browser marks it running and won't delete it. Once quiet longer (the machine
+quit or crashed), it's a finished session like any other. This machine's own
+sessions go by the lock alone, which always holds on one machine.

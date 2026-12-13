@@ -2,7 +2,7 @@
 /// checked, or refused with the reason when the link can't do them
 use std::{
     fs::File,
-    io::BufReader,
+    io,
     ops::Range,
     path::{Path, PathBuf},
     time::{Duration, Instant, UNIX_EPOCH},
@@ -175,13 +175,14 @@ pub fn send_file(app: &App, args: &[ArgValue]) -> Result<Action, String> {
     can_send_file(app)?;
     let (file, name, size) = open_file(path)?;
     let transfer = FileTransfer::raw(
-        Box::new(BufReader::new(file)),
+        Box::new(io::empty()),
         name,
         size,
         app.link_config().line.bytes_per_sec(),
         Duration::from_millis(delay_ms),
         Instant::now(),
-    );
+    )
+    .read_ahead(file);
     Ok(Action::App(AppAction::StartTransfer(Box::new(transfer))))
 }
 
@@ -211,13 +212,14 @@ pub fn upload(app: &App, args: &[ArgValue]) -> Result<Action, String> {
         .ok())
     .and_then(|time| time.duration_since(UNIX_EPOCH).ok());
     let mut transfer = FileTransfer::modem(
-        Box::new(BufReader::new(file)),
+        Box::new(io::empty()),
         protocol,
         name,
         size,
         app.link_config().line.bytes_per_sec(),
         Instant::now(),
-    );
+    )
+    .read_ahead(file);
     if let Some(mtime) = mtime {
         transfer = transfer.with_mtime(mtime.as_secs());
     }

@@ -869,7 +869,8 @@ impl App {
     /// poll wakes the loop often enough. Both stop when the link closes or a write fails
     fn send_due(&mut self, turn: &mut LinkTurn) {
         if self.transfer().is_some() {
-            if self.link.is_open() {
+            // a download the other side finished ends once its files are written (MAX-321)
+            if self.link.is_open() || self.transfer().is_some_and(FileTransfer::is_received) {
                 let step = self.transfer_step(&[], Instant::now());
                 turn.redraw |= !step.out.is_empty() || self.transfer().is_none();
                 self.write_transfer(&step.out);

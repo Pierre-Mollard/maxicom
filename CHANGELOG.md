@@ -21,6 +21,20 @@ you says so in an "Upgrading" section.
 - A quit waits at most 5 s for the capture files to be written: a disk that
   doesn't answer no longer keeps maxicom from quitting, and the shell is told
   what wasn't written.
+- The last session is found and read on a thread at start and on a device
+  switch: the screen shows at once, what the device sends meanwhile comes
+  after the restored part, and a disk that doesn't answer within 3 s gives up
+  the restore instead of keeping maxicom from starting.
+- A replay's file is read ahead by a thread: a slow or stuck disk makes the
+  replay wait, never the screen.
+- A session folder shared between machines (a home on NFS) keeps their
+  running sessions safe even where locks aren't shared: a running backup
+  touches its `.raw` every minute, and another machine's session counts as
+  running while its `.raw` changed in the last 10 minutes, so no cleanup or
+  delete removes it.
+- File transfers do their disk work on a thread: `send-file` and `upload` read
+  the file whole before its bytes flow, and a download writes its files as
+  they come, so a slow or stuck disk no longer freezes the screen mid-transfer.
 - A group replay reads its sessions on a thread of its own: the loading popup
   shows at once, `Counting the lines to load` first, the screen keeps moving
   and Esc stops it at any time, even on a session folder on a slow network

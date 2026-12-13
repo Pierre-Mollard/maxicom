@@ -12,6 +12,12 @@ They run from the [command line](command-line.md) (`Ctrl-a :`). The path
 completes from the disk, `~` is your home folder, and a path with spaces goes
 in quotes. One transfer runs at a time.
 
+The disk work runs on a thread of its own, so a slow or stuck disk (a network
+drive) never freezes the screen. A file to send is opened at once, so a wrong
+path is said right away, then read whole in memory before its bytes flow: the
+transfer waits meanwhile, as it waits for the receiver. A download's files are
+written as they come, and the download ends once they're all on the disk.
+
 ## Sending a file as it is
 
 `send-file` sends the file's bytes with no framing, paced to the baud rate and

@@ -16,6 +16,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const FLUSH_INTERVAL: Duration = Duration::from_millis(250);
+/// How often a running session backup touches its `.raw`, written to or not: another machine
+/// sharing the session folder sees it running from that, where locks aren't shared (MAX-321)
+const HEARTBEAT: Duration = Duration::from_secs(60);
 /// The most a file keeps in memory before it is handed to the writer thread, its time due or
 /// not: a fast link doesn't make big batches (the old buffer's size)
 const FLUSH_SIZE: usize = 64 * 1024;
@@ -173,6 +176,8 @@ pub struct RecordingWriter {
     started: Timestamp,
     meta: Option<RecordingMeta>,
     rx_map: RxMap,
+    /// When its `.raw` was last touched as a sign of life (MAX-321)
+    beat: Instant,
 }
 
 /// Where the bytes of the RX stream are in a recording's `.raw` (MAX-304): runs of bytes in
@@ -825,6 +830,16 @@ impl RecordingWriter {
             started,
             meta,
             rx_map: RxMap::default(),
+            beat: Instant::now(),
+        }
+    }
+
+    /// Its `.raw` touched every `HEARTBEAT`, a session backup's sign of life for another
+    /// machine sharing the folder (MAX-321)
+    pub fn beat_if_due(&mut self) {
+        if self.beat.elapsed() >= HEARTBEAT {
+            self.beat = Instant::now();
+            self.writer.touch(self.raw.id);
         }
     }
 

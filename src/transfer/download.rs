@@ -2,6 +2,11 @@ use std::{
     fs::{self, File},
     io::{self, BufWriter, Write},
     path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Sender},
+    },
+    thread,
     time::{Duration, SystemTime},
 };
 
@@ -201,6 +206,143 @@ impl Download {
                 }
             }
         }
+    }
+}
+
+/// A download written by a thread of its own (MAX-321): the loop hands it the receiver's
+/// events and reads what it said after the last one it applied, so a slow or stuck disk never
+/// holds the loop. An error comes back at the next event
+pub struct DownloadWriter {
+    folder: PathBuf,
+    events: Sender<Event>,
+    said: Arc<Mutex<Said>>,
+    /// The tests read the files right after: each event waited for, unless a test checks the
+    /// waiting itself
+    #[cfg(test)]
+    waited: bool,
+}
+
+/// What the download said after the last event its thread applied, for the loop
+#[derive(Default)]
+pub struct Said {
+    name: Option<String>,
+    partial: Option<PathBuf>,
+    received: Vec<(PathBuf, u64)>,
+    count: usize,
+    total: u64,
+    last: Option<(PathBuf, u64)>,
+    /// The events handed to the thread and not applied yet
+    pub pending: usize,
+    error: Option<io::Error>,
+}
+
+impl DownloadWriter {
+    pub fn new(download: Download) -> Self {
+        let folder = download.folder().to_path_buf();
+        // XMODEM's name before its first data
+        let said = Said {
+            name: download.name(),
+            ..Said::default()
+        };
+        let said = Arc::new(Mutex::new(said));
+        let (events, todo) = mpsc::channel::<Event>();
+        let shared = said.clone();
+        thread::spawn(move || {
+            let mut download = download;
+            for event in todo {
+                let applied = download.apply(event);
+                let Ok(mut said) = shared.lock() else {
+                    return;
+                };
+                said.name = download.name();
+                said.partial = download.partial().map(Path::to_path_buf);
+                said.received.extend(download.take_received());
+                (said.count, said.total) = (download.count(), download.total());
+                said.last = download.last().cloned();
+                said.pending -= 1;
+                if let Err(err) = applied {
+                    said.error.get_or_insert(err);
+                }
+            }
+        });
+        Self {
+            folder,
+            events,
+            said,
+            #[cfg(test)]
+            waited: true,
+        }
+    }
+
+    /// A writer with no thread: what it's handed is never applied, its state for the test to
+    /// change
+    #[cfg(test)]
+    pub fn stuck() -> (Self, Arc<Mutex<Said>>) {
+        let said = Arc::new(Mutex::new(Said::default()));
+        let writer = Self {
+            folder: PathBuf::new(),
+            events: mpsc::channel().0,
+            said: said.clone(),
+            waited: false,
+        };
+        (writer, said)
+    }
+
+    /// `event` handed to the thread; the error of one it applied before, if any
+    pub fn apply(&mut self, event: Event) -> io::Result<()> {
+        let mut said = self
+            .said
+            .lock()
+            .map_err(|_| io::Error::other("download stopped"))?;
+        if let Some(err) = said.error.take() {
+            return Err(err);
+        }
+        said.pending += 1;
+        drop(said);
+        let _ = self.events.send(event);
+        // the tests read the files right after; `a_stuck_download_never_holds_a_step` the wait
+        #[cfg(test)]
+        while self.waited && self.is_writing() {
+            thread::yield_now();
+        }
+        Ok(())
+    }
+
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// Whether the thread still has events to apply: the download isn't over until it did
+    pub fn is_writing(&self) -> bool {
+        self.said().is_some_and(|said| said.pending > 0)
+    }
+
+    pub fn name(&self) -> Option<String> {
+        self.said()?.name.clone()
+    }
+
+    pub fn partial(&self) -> Option<PathBuf> {
+        self.said()?.partial.clone()
+    }
+
+    pub fn take_received(&mut self) -> Vec<(PathBuf, u64)> {
+        (self.said()).map_or_else(Vec::new, |mut said| std::mem::take(&mut said.received))
+    }
+
+    pub fn count(&self) -> usize {
+        self.said().map_or(0, |said| said.count)
+    }
+
+    pub fn total(&self) -> u64 {
+        self.said().map_or(0, |said| said.total)
+    }
+
+    pub fn last(&self) -> Option<(PathBuf, u64)> {
+        self.said()?.last.clone()
+    }
+
+    fn said(&self) -> Option<std::sync::MutexGuard<'_, Said>> {
+        self.said.lock().ok()
     }
 }
 

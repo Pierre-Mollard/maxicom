@@ -6,13 +6,16 @@ pub mod raw;
 
 use std::{
     fmt,
+    fs::File,
     io::{self, BufRead, Read},
     ops::Range,
     path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver, TryRecvError},
+    thread,
     time::{Duration, Instant},
 };
 
-use download::Download;
+use download::{Download, DownloadWriter};
 use modem::Protocol;
 use modem_rx::{ModemReceiver, ReceiveFailure};
 use modem_tx::{ModemSender, SendFailure};
@@ -57,6 +60,8 @@ pub struct FileTransfer {
     /// the other side's first ask or packet for a protocol (not while it waits for `loady`)
     flowing_since: Option<Instant>,
     mode: Mode,
+    /// The file being read whole by a thread before the bytes flow (MAX-321)
+    loading: Option<Receiver<io::Result<Vec<u8>>>>,
 }
 
 enum Mode {
@@ -68,8 +73,7 @@ enum Mode {
     Receive {
         protocol: Protocol,
         receiver: ModemReceiver,
-        // boxed: the biggest mode by far
-        download: Box<Download>,
+        download: DownloadWriter,
     },
 }
 
@@ -100,6 +104,7 @@ impl FileTransfer {
                 sender: RawSender::new(reader, bytes_per_sec, line_delay, now),
                 done: false,
             },
+            loading: None,
         }
     }
 
@@ -117,6 +122,7 @@ impl FileTransfer {
             size,
             flowing_since: None,
             mode: Mode::Modem(sender),
+            loading: None,
         }
     }
 
@@ -135,9 +141,30 @@ impl FileTransfer {
             mode: Mode::Receive {
                 protocol,
                 receiver: ModemReceiver::new(protocol, now),
-                download: Box::new(Download::new(folder, xmodem_name)),
+                download: DownloadWriter::new(Download::new(folder, xmodem_name)),
             },
+            loading: None,
         }
+    }
+
+    /// A send from `file`, read whole by a thread of its own before the bytes flow, so a slow
+    /// or stuck disk never holds the loop (MAX-321). Until then it waits, as for the other
+    /// side's first ask: what comes in shows as the device's
+    pub fn read_ahead(mut self, mut file: File) -> Self {
+        let (sender, loading) = mpsc::channel();
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = sender.send(file.read_to_end(&mut bytes).map(|_| bytes));
+        });
+        self.loading = Some(loading);
+        // a raw send flows once read
+        self.flowing_since = None;
+        // the tests send at once; `a_send_waits_for_its_file` the wait
+        #[cfg(test)]
+        while self.loading.is_some() {
+            let _ = self.loaded(Instant::now());
+        }
+        self
     }
 
     /// The file's modification time (seconds since 1970) for a protocol that sends it
@@ -189,7 +216,7 @@ impl FileTransfer {
     }
 
     /// The `.part` a download keeps when it stops in a file
-    pub fn partial(&self) -> Option<&Path> {
+    pub fn partial(&self) -> Option<PathBuf> {
         match &self.mode {
             Mode::Receive { download, .. } => download.partial(),
             _ => None,
@@ -221,7 +248,7 @@ impl FileTransfer {
     }
 
     /// The last file a download completed, with its size
-    pub fn last_received(&self) -> Option<&(PathBuf, u64)> {
+    pub fn last_received(&self) -> Option<(PathBuf, u64)> {
         match &self.mode {
             Mode::Receive { download, .. } => download.last(),
             _ => None,
@@ -297,12 +324,23 @@ impl FileTransfer {
         Some(Duration::from_secs_f64(left as f64 / rate))
     }
 
+    /// Whether the other side sent all of a download: what's left, writing its files, needs no
+    /// link (MAX-321)
+    pub fn is_received(&self) -> bool {
+        match &self.mode {
+            Mode::Receive { receiver, .. } => receiver.outcome() == Some(Ok(())),
+            _ => false,
+        }
+    }
+
     /// None while it runs; a raw send ends at the end of the file, a protocol when the other
     /// side has it all or something went wrong
     pub fn outcome(&self) -> Option<Result<(), TransferFailure>> {
         match &self.mode {
             Mode::Raw { done, .. } => done.then_some(Ok(())),
             Mode::Modem(sender) => Some(sender.outcome()?.map_err(TransferFailure::Send)),
+            // not over before its files are written (MAX-321)
+            Mode::Receive { download, .. } if download.is_writing() => None,
             Mode::Receive { receiver, .. } => {
                 Some(receiver.outcome()?.map_err(TransferFailure::Receive))
             }
@@ -313,6 +351,12 @@ impl FileTransfer {
     /// bytes to write now. A download writes what came in to its files. A read or write
     /// error leaves it running: `cancel` it
     pub fn step(&mut self, rx: &[u8], now: Instant) -> io::Result<Step> {
+        if !self.loaded(now)? {
+            return Ok(Step {
+                out: Vec::new(),
+                protocol: rx.len()..rx.len(),
+            });
+        }
         let step = match &mut self.mode {
             Mode::Raw { sender, done } => {
                 let out = sender.next_chunk(now)?.unwrap_or_else(|| {
@@ -342,6 +386,32 @@ impl FileTransfer {
             self.flowing_since.get_or_insert(now);
         }
         Ok(step)
+    }
+
+    /// Whether the file to send is read, `read_ahead`'s thread done: its bytes then given to
+    /// the sender (MAX-321)
+    fn loaded(&mut self, now: Instant) -> io::Result<bool> {
+        let Some(loading) = &self.loading else {
+            return Ok(true);
+        };
+        let bytes = match loading.try_recv() {
+            Ok(read) => read?,
+            Err(TryRecvError::Empty) => return Ok(false),
+            Err(TryRecvError::Disconnected) => {
+                return Err(io::Error::other("the file wasn't read"));
+            }
+        };
+        self.loading = None;
+        let reader = io::Cursor::new(bytes);
+        match &mut self.mode {
+            Mode::Raw { sender, .. } => {
+                sender.set_reader(Box::new(reader));
+                self.flowing_since = Some(now);
+            }
+            Mode::Modem(sender) => sender.set_reader(Box::new(reader)),
+            Mode::Receive { .. } => {}
+        }
+        Ok(true)
     }
 
     /// Stops it: the bytes that tell the other side (a protocol's CANs), none for a raw send

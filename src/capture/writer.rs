@@ -192,6 +192,20 @@ impl FileWriter {
         });
     }
 
+    /// The file `id`'s modification time set to now, a sign of life of its recording: an error
+    /// is let go, a missed beat costs nothing (MAX-321)
+    pub fn touch(&self, id: u64) {
+        self.send(
+            Box::new(move |files: &mut Files| {
+                if let Some(file) = files.get(&id) {
+                    let _ = touch_now(file);
+                }
+                Ok(())
+            }),
+            None,
+        );
+    }
+
     /// The file `id` closed, after what was asked before
     pub fn close(&self, id: u64) {
         self.send(
@@ -268,6 +282,32 @@ impl Drop for Queued {
     fn drop(&mut self) {
         self.count.fetch_sub(self.bytes, Ordering::Relaxed);
     }
+}
+
+/// `file`'s modification time set to now by the file system's clock where it has one: a
+/// network drive's server sets it (`UTIME_NOW`), the time other machines compare theirs with
+fn touch_now(file: &File) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        let times = [
+            libc::timespec {
+                tv_sec: 0,
+                tv_nsec: libc::UTIME_OMIT,
+            },
+            libc::timespec {
+                tv_sec: 0,
+                tv_nsec: libc::UTIME_NOW,
+            },
+        ];
+        // the two times are valid for the call, the file open
+        if unsafe { libc::futimens(file.as_raw_fd(), times.as_ptr()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    file.set_modified(std::time::SystemTime::now())
 }
 
 fn millis_since(started: Instant) -> u64 {

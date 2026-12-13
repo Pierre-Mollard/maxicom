@@ -39,6 +39,9 @@ use crate::{
 
 /// The most kept while the restore dialog asks: past it, the dialog closes without a restore
 const HELD_RX_MAX: usize = 4 << 20;
+/// How long the last session may take to be found and read before the restore is given up, so
+/// what comes in shows: a disk that doesn't answer never hides it (MAX-321)
+const RESTORE_WAIT: Duration = Duration::from_secs(3);
 /// What a group replay reads for each line line mode holds and each row terminal mode keeps:
 /// past that it would be dropped anyway, so a big group costs no more than a small one (MAX-202).
 /// Terminal mode's share is also capped at what the RX stream keeps, which it is fed from
@@ -90,6 +93,11 @@ impl App {
     /// file system never holds a start (MAX-320). One prune at a time: one asked meanwhile runs
     /// once it's done, for the session running then
     fn prune_sessions(&mut self) {
+        // the last session to restore read first: a prune could remove it (MAX-148)
+        if let Some(restoring) = &mut self.restoring {
+            restoring.prune = true;
+            return;
+        }
         if let Some(pruning) = &mut self.pruning {
             pruning.again = true;
             return;
@@ -334,8 +342,10 @@ impl App {
 
     /// Restores the last session on this device found in `dir` when `restore` (`--restore` /
     /// `--no-restore`) or else `sessions.restore` says so, with a toast either way. With `ask`,
-    /// a dialog asks first, and what is received meanwhile waits for the answer. To call
-    /// before `start_session`, whose pruning could remove it (MAX-148)
+    /// a dialog asks first. The session is found and read on a thread, so a slow file system
+    /// never holds a start (MAX-321); what is received meanwhile, and while the dialog asks,
+    /// waits so it shows after it. To call before `start_session`, whose pruning waits for it
+    /// (MAX-148)
     pub fn restore_last_session(&mut self, dir: Option<&Path>, restore: Option<bool>) {
         let sessions = &self.settings.sessions;
         let mode = match restore {
@@ -346,16 +356,65 @@ impl App {
         let Some(dir) = dir.filter(|_| mode != RestoreMode::Never) else {
             return;
         };
-        let Some(session) = find_last_session(dir, &self.session_device(), sessions.max_age())
-        else {
-            return;
-        };
-        if mode == RestoreMode::Ask {
-            self.held_rx = Some(Vec::new());
-            self.open_overlay(Overlay::RestoreSession(Box::new(session)));
-        } else {
-            self.restore_now(&session);
+        let (dir, device, max_age) = (dir.to_path_buf(), self.session_device(), sessions.max_age());
+        // with `ask`, read once the answer is yes
+        let ask = mode == RestoreMode::Ask;
+        let (sender, found) = mpsc::channel();
+        thread::spawn(move || {
+            let found = find_last_session(&dir, &device, max_age).map(|session| {
+                let read = (!ask).then(|| read_restore(&session));
+                (session, read)
+            });
+            let _ = sender.send(found);
+        });
+        self.held_rx = Some(Vec::new());
+        self.restoring = Some(Restoring {
+            found,
+            started: Instant::now(),
+            prune: false,
+        });
+        // the tests restore at once; `restore_never_holds_the_start` the wait
+        #[cfg(test)]
+        while self.restoring.is_some() {
+            self.poll_restore();
         }
+    }
+
+    /// The last session found, and read when no dialog asks: restored, or asked about; what
+    /// came in meanwhile after it. A prune asked meanwhile runs then. True when it's done
+    /// (MAX-321)
+    pub fn poll_restore(&mut self) -> bool {
+        let Some(restoring) = &self.restoring else {
+            return false;
+        };
+        let found = match restoring.found.try_recv() {
+            Ok(found) => found,
+            Err(TryRecvError::Empty) if restoring.started.elapsed() < RESTORE_WAIT => return false,
+            // too long: its thread left behind
+            Err(TryRecvError::Empty) => {
+                let error = "the disk didn't answer".to_string();
+                self.emit(Event::RestoreFailed { error });
+                None
+            }
+            // the thread gone: nothing to restore
+            Err(TryRecvError::Disconnected) => None,
+        };
+        let prune = (self.restoring.take()).is_some_and(|restoring| restoring.prune);
+        match found {
+            Some((session, None)) => {
+                self.open_overlay(Overlay::RestoreSession(Box::new(session)));
+            }
+            Some((session, Some(read))) => {
+                let restored = read.and_then(|read| self.apply_restore(&session, read));
+                self.report_restore(&session, restored);
+                self.release_held_rx();
+            }
+            None => self.release_held_rx(),
+        }
+        if prune {
+            self.prune_sessions();
+        }
+        true
     }
 
     /// Keeps `chunk` while the restore dialog is open, so the restored data comes before it.
@@ -365,13 +424,19 @@ impl App {
         let Some(held) = &mut self.held_rx else {
             return false;
         };
-        let asking = matches!(self.overlay, Some(Overlay::RestoreSession(_)));
-        if asking && held.len() + chunk.len() <= HELD_RX_MAX {
+        // the session still being found and read (MAX-321), or the dialog asking
+        let reading = self.restoring.is_some();
+        let waiting = reading || matches!(self.overlay, Some(Overlay::RestoreSession(_)));
+        if waiting && held.len() + chunk.len() <= HELD_RX_MAX {
             held.extend_from_slice(chunk);
             return true;
         }
-        if asking {
-            self.close_overlay();
+        if waiting {
+            match reading {
+                // its thread left behind: no restore comes
+                true => self.restoring = None,
+                false => self.close_overlay(),
+            }
             self.emit(Event::RestoreOverflowed);
         }
         self.release_held_rx();
@@ -393,7 +458,13 @@ impl App {
     }
 
     fn restore_now(&mut self, session: &Session) {
-        match self.restore_session(session) {
+        let restored = self.restore_session(session);
+        self.report_restore(session, restored);
+    }
+
+    /// A restore's toast, and the session marked as the one restored when it was
+    fn report_restore(&mut self, session: &Session, restored: std::io::Result<()>) {
+        match restored {
             Ok(()) => {
                 self.restored_session = Some(session.stem.clone());
                 let span = session.time_span();
@@ -413,15 +484,21 @@ impl App {
     /// its meta; its text is for people to read, never read back (MAX-172). Not recorded nor
     /// counted: the new session starts empty
     pub fn restore_session(&mut self, session: &Session) -> std::io::Result<()> {
-        // a session from `find_last_session` has both
-        let (Some(raw_path), Some(meta)) = (session.raw_path(), &session.meta) else {
+        let read = read_restore(session)?;
+        self.apply_restore(session, read)
+    }
+
+    /// `restore_session` on the part of the session read already (MAX-321)
+    fn apply_restore(&mut self, session: &Session, read: RestoreRead) -> std::io::Result<()> {
+        let RestoreRead {
+            start,
+            raw,
+            times,
+            comments,
+        } = read;
+        let Some(meta) = &session.meta else {
             return Err(std::io::Error::other("not a complete session"));
         };
-        let (start, raw) = read_tail_bytes(raw_path, u64::MAX, RESTORE_RAW_TAIL)?;
-        // without its times (a session before MAX-175, a crash), the lines have none
-        let times = (session.times_path())
-            .and_then(|path| read_times(path, start).ok())
-            .unwrap_or_default();
         let chunks = timed_chunks(start, &raw, &times);
         let separator = restore_separator(session);
         let first = self.push_restored(&chunks);
@@ -434,7 +511,7 @@ impl App {
         self.line_mode.restore_entries([separator_line]);
         self.restore_terminal(meta.terminal, (first, &chunks), &separator);
         let read = start..start + raw.len() as u64;
-        self.load_comments(session.comments_path(), read, first);
+        self.place_comments(comments, read, first);
         Ok(())
     }
 
@@ -1061,6 +1138,44 @@ fn tail_is_cut(sessions: &[Session], tail: &[(usize, u64)]) -> bool {
         .first()
         .is_none_or(|&(oldest, take)| take == sessions[oldest].raw_len);
     tail.len() < sessions.len() || !whole_oldest
+}
+
+/// The last session being found and read on a thread (MAX-321): the session with what was read
+/// of it (nothing yet when a dialog asks first), none when there's none to restore; given up
+/// past `RESTORE_WAIT` from `started`; `prune` when a prune waits for it
+pub struct Restoring {
+    found: Receiver<Option<(Session, Option<std::io::Result<RestoreRead>>)>>,
+    started: Instant,
+    prune: bool,
+}
+
+/// What a restore reads of a session: the end of its `.raw` from `start`, the times of its
+/// chunks and its saved comments
+pub struct RestoreRead {
+    start: u64,
+    raw: Vec<u8>,
+    times: Vec<(u64, Timestamp)>,
+    comments: Vec<Comment>,
+}
+
+/// What `restore_session` reads, for a thread to read it: a session from `find_last_session`
+/// has its `.raw` and meta. Without its times (a session before MAX-175, a crash), the lines
+/// have none
+fn read_restore(session: &Session) -> std::io::Result<RestoreRead> {
+    let (Some(raw_path), Some(_)) = (session.raw_path(), &session.meta) else {
+        return Err(std::io::Error::other("not a complete session"));
+    };
+    let (start, raw) = read_tail_bytes(raw_path, u64::MAX, RESTORE_RAW_TAIL)?;
+    let times = (session.times_path())
+        .and_then(|path| read_times(path, start).ok())
+        .unwrap_or_default();
+    let comments = session.comments_path().map(comments::read_file);
+    Ok(RestoreRead {
+        start,
+        raw,
+        times,
+        comments: comments.unwrap_or_default(),
+    })
 }
 
 /// The session folder being pruned on a thread of its own (MAX-320): what it removed once done;

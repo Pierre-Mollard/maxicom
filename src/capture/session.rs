@@ -502,8 +502,11 @@ fn read_session(dir: &Path, stem: String, files: Vec<SessionFile>) -> Session {
     let raw_len = raw.map_or(0, |raw| raw.len());
     // all its files, as pruning counts them (MAX-175)
     let size = files.iter().map(|(_, file)| file.len()).sum();
+    let host = || meta.as_ref().map(|meta| meta.device.host.clone());
+    // as `is_running`, from what was read already
+    let running = raw.is_some_and(|raw| alive_elsewhere(raw, host) || is_locked(&folder));
     Session {
-        running: raw.is_some() && is_running(&folder),
+        running,
         ended: (raw.and_then(|raw| raw.modified().ok()))
             .and_then(|time| Timestamp::try_from(time).ok()),
         raw_len,
@@ -561,10 +564,41 @@ pub fn delete_sessions(entries: &[Session], done: &AtomicUsize) -> DeleteReport 
     report
 }
 
+/// How long another machine's session counts as running after its `.raw` last changed: its
+/// backup touches it every minute (MAX-321). Room for the clocks of the machines and the server
+const ALIVE_ELSEWHERE: Duration = Duration::from_secs(10 * 60);
+
 /// Whether the session in `folder` is still running, here or in another maxicom: its session
-/// backup holds the lock on its `.raw` (`lock_running`)
+/// backup holds the lock on its `.raw` (`lock_running`), or it's another machine's, alive
+/// lately (`alive_elsewhere`)
 fn is_running(folder: &Path) -> bool {
+    let host = || RecordingMeta::read(&folder_file(folder, "meta")).map(|meta| meta.device.host);
+    let raw = fs::metadata(folder_file(folder, "raw"));
+    raw.is_ok_and(|raw| alive_elsewhere(&raw, host)) || is_locked(folder)
+}
+
+/// Whether the session backup in `folder` holds the lock on its `.raw`, in this maxicom or
+/// another one
+fn is_locked(folder: &Path) -> bool {
     File::open(folder_file(folder, "raw")).is_ok_and(|raw| running_lock_held(&raw))
+}
+
+/// Whether a session whose `.raw` is `raw` was recorded on another machine and changed within
+/// `ALIVE_ELSEWHERE`: where the session folder is shared and its locks aren't (a network drive
+/// mounted with `nolock`), the lock can't say it runs, its sign of life does (MAX-321). This
+/// machine's own sessions go by the lock alone. `host`, from its meta, is read only for a
+/// recent one
+fn alive_elsewhere(raw: &fs::Metadata, host: impl FnOnce() -> Option<String>) -> bool {
+    let recent = (raw.modified().ok())
+        .and_then(|changed| changed.elapsed().ok())
+        .is_some_and(|age| age < ALIVE_ELSEWHERE);
+    recent && host().is_some_and(|host| host != this_host())
+}
+
+/// This machine's name, read once
+fn this_host() -> &'static str {
+    static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HOST.get_or_init(hostname)
 }
 
 /// Marks the session whose `.raw` is `raw` as running, until the file is closed. Unix: the

@@ -388,6 +388,8 @@ fn last_session_matches_the_device() {
         ..mine.clone()
     };
     write_session(&dir, "20260103_000000_ttyUSB0", &other_host, b"x");
+    // ended an hour ago: another machine's session written lately runs there (MAX-321)
+    backdate(&dir, "20260103_000000_ttyUSB0.raw", 3600);
     write_session(
         &dir,
         "20260104_000000_ttyUSB1",
@@ -433,6 +435,16 @@ fn last_session_matches_the_device() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// The file `name` of the session folder `dir` last changed `secs` ago
+fn backdate(dir: &Path, name: &str, secs: u64) {
+    File::options()
+        .write(true)
+        .open(at(dir, name))
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(secs))
+        .unwrap();
+}
+
 /// MAX-148: `max_age` is checked on when the session last received (its raw file's time),
 /// so a long session that started long ago still restores.
 /// How: the raw file's time set 2 hours back, then 1 and 3 hours of max age.
@@ -441,13 +453,7 @@ fn last_session_max_age_uses_the_last_write() {
     let dir = temp_dir("last_session_age");
     let mine = device("/dev/ttyUSB0");
     write_session(&dir, "20260101_000000_ttyUSB0", &mine, b"x");
-    let two_hours_ago = SystemTime::now() - Duration::from_secs(2 * 3600);
-    File::options()
-        .write(true)
-        .open(at(&dir, "20260101_000000_ttyUSB0.raw"))
-        .unwrap()
-        .set_modified(two_hours_ago)
-        .unwrap();
+    backdate(&dir, "20260101_000000_ttyUSB0.raw", 2 * 3600);
     let hours = |h: u64| Some(Duration::from_secs(h * 3600));
     assert_eq!(found_stem(&dir, &mine, hours(1)), None);
     assert_eq!(
@@ -790,5 +796,54 @@ fn pipes_never_block_the_listing() {
     assert_eq!(sessions[0].meta, None);
     assert_eq!(sessions[0].raw_path(), None);
     assert!(!sessions[0].running);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// MAX-321: where the session folder is shared and its locks aren't (a network drive with
+/// `nolock`), another machine's session runs while its `.raw` changed in the last
+/// `ALIVE_ELSEWHERE` (its backup touches it every minute): the listing says so, pruning keeps
+/// it, a delete is refused. Once quiet longer, it's a finished session. This machine's own
+/// sessions go by the lock alone.
+/// How: another host's session and this host's, both just written, none locked; then the
+/// other's `.raw` set 11 minutes back.
+#[test]
+fn another_machines_session_runs_while_alive() {
+    let dir = temp_dir("alive_elsewhere");
+    let mine = device("/dev/ttyUSB0");
+    let theirs = CaptureDevice {
+        host: format!("{}-other", mine.host),
+        ..mine.clone()
+    };
+    write_session(&dir, "20260101_000000_ttyUSB0", &theirs, b"x");
+    write_session(&dir, "20260102_000000_ttyUSB0", &mine, b"x");
+    let running = |dir: &Path| -> Vec<(String, bool)> {
+        let mut sessions: Vec<_> = (list_sessions(dir).unwrap().into_iter())
+            .map(|session| (session.stem, session.running))
+            .collect();
+        sessions.sort();
+        sessions
+    };
+    assert_eq!(
+        running(&dir),
+        [
+            ("20260101_000000_ttyUSB0".to_string(), true),
+            ("20260102_000000_ttyUSB0".to_string(), false),
+        ]
+    );
+    let theirs_session = read_one_session(&dir, "20260101_000000_ttyUSB0").unwrap();
+    assert!(delete_session(&theirs_session).is_err());
+    prune_sessions(&dir, SessionLimits::keep(0), "none").unwrap();
+    assert_eq!(
+        running(&dir),
+        [("20260101_000000_ttyUSB0".to_string(), true)]
+    );
+
+    backdate(&dir, "20260101_000000_ttyUSB0.raw", 11 * 60);
+    assert_eq!(
+        running(&dir),
+        [("20260101_000000_ttyUSB0".to_string(), false)]
+    );
+    prune_sessions(&dir, SessionLimits::keep(0), "none").unwrap();
+    assert!(running(&dir).is_empty());
     let _ = fs::remove_dir_all(&dir);
 }
