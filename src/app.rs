@@ -30,7 +30,7 @@ use crate::{
     },
     capture::{
         CaptureDevice, CaptureLine, CommentsSave, Recorder, RecordingWriter, ScreenshotFormat,
-        Session, Stream, clean_session_name,
+        Session, Stream, WriterLag, clean_session_name,
     },
     commands::{
         Access, Origin,
@@ -1890,6 +1890,17 @@ impl App {
         self.follow_device();
         self.recorder.flush_if_due();
         self.save_comments(CommentsSave::Due);
+        // the session backup's files failed on the writer thread: it records no more (MAX-321)
+        if let Some(error) = self.recorder.take_session_failure() {
+            drop(self.recorder.take_session());
+            self.emit(Event::BackupOff { error });
+        }
+        // the writer thread fell behind or caught up (MAX-321)
+        match self.recorder.lag_change() {
+            Some(WriterLag::Behind) => self.emit(Event::CapturesBehind),
+            Some(WriterLag::CaughtUp { lost }) => self.emit(Event::CapturesCaughtUp { lost }),
+            None => {}
+        }
 
         let toasts_expired = self.notifications.tick();
         let now = Instant::now();
@@ -3972,7 +3983,7 @@ impl App {
             eprintln!("{line}");
         }
         if let Some(session) = self.live_session_mut() {
-            let _ = session.write_notice(&line);
+            session.write_notice(&line);
         }
     }
 

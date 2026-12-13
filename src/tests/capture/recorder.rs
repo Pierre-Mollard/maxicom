@@ -495,3 +495,87 @@ fn rx_map_runs() {
     assert_eq!(map.runs, [(0, 12, 4)]);
     assert_eq!((map.raw_of(1), map.raw_of(5)), (Some(13), None));
 }
+
+/// MAX-321: the files are written by the writer thread: one that doesn't answer (a stuck
+/// network drive) holds that thread only, the recorder records on and stops at once; once the
+/// file answers, all of it is written, in order.
+/// How: a FIFO as a text recording's file and a writer the test doesn't wait for; 256 KiB of
+/// lines recorded, past what the pipe holds, then the FIFO read.
+#[cfg(unix)]
+#[test]
+fn a_stuck_file_never_holds_the_recorder() {
+    use std::os::unix::ffi::OsStrExt;
+    let path = temp_log_path("stuck_fifo");
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let mut recorder = Recorder::default();
+    recorder.set_writer(super::super::writer::FileWriter::unwaited());
+    recorder.start_text(&path, false, source("port")).unwrap();
+    let line: Vec<u8> = [vec![b'x'; 1023], vec![b'\n']].concat();
+    let started = Instant::now();
+    for _ in 0..256 {
+        record(&mut recorder, &line);
+    }
+    recorder.stop();
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+
+    let read = {
+        let path = path.clone();
+        std::thread::spawn(move || std::fs::read(path))
+    };
+    // the last handle: waits for the thread to write what's left
+    drop(recorder);
+    let bytes = read.join().unwrap().unwrap();
+    assert_eq!(bytes.len(), 256 * 1024);
+    assert!(bytes.chunks(1024).all(|chunk| chunk == line.as_slice()));
+    let _ = std::fs::remove_file(&path);
+}
+
+/// MAX-321: past `MAX_QUEUED` bytes waiting for the writer thread, what comes in isn't saved:
+/// it's counted, the writer is said to fall behind, then to have caught up with what was lost
+/// once it writes again. The file holds what was saved, whole lines only.
+/// How: the writer thread held by a job waiting on the test; lines recorded 1 MiB at a time
+/// until some are lost, then the writer let go.
+#[test]
+fn past_the_queue_cap_what_comes_in_is_lost_and_counted() {
+    use super::super::writer::{FileWriter, MAX_QUEUED};
+    let mut recorder = Recorder::default();
+    let writer = FileWriter::unwaited();
+    recorder.set_writer(writer.clone());
+    let path = start(&mut recorder, Stream::Text, "queue_cap");
+    let (gate, held) = std::sync::mpsc::channel::<()>();
+    writer.run(&Failure::default(), move |_| {
+        let _ = held.recv();
+        Ok(())
+    });
+
+    let line: Vec<u8> = [vec![b'x'; 1023], vec![b'\n']].concat();
+    let chunk = line.repeat(1024);
+    let mut recorded = 0;
+    while recorder.lost == 0 {
+        assert!(recorded <= MAX_QUEUED + (4 << 20), "never capped");
+        record(&mut recorder, &chunk);
+        recorded += chunk.len() as u64;
+    }
+    record(&mut recorder, &chunk);
+    recorded += chunk.len() as u64;
+    assert!(writer.queued() <= MAX_QUEUED + 2 * chunk.len() as u64);
+    assert_eq!(recorder.lag_change(), Some(WriterLag::Behind));
+    assert_eq!(recorder.lag_change(), None);
+
+    drop(gate);
+    writer.wait();
+    let lost = recorder.lost;
+    assert_eq!(lost, 2 * chunk.len() as u64);
+    assert_eq!(recorder.lag_change(), Some(WriterLag::CaughtUp { lost }));
+    recorder.stop();
+    writer.wait();
+    let written = std::fs::read(&path).unwrap();
+    assert_eq!(written.len() as u64, recorded - lost);
+    assert!(written.chunks(1024).all(|piece| piece == line.as_slice()));
+    let _ = std::fs::remove_file(&path);
+}

@@ -9,6 +9,7 @@ use jiff::Timestamp;
 use serde::{Serialize, Serializer};
 
 use crate::{
+    capture::MAX_QUEUED,
     commands::{Origin, report::Note},
     link::{LinkKind, serial::FlowControl},
     notification::ToastLevel,
@@ -137,6 +138,11 @@ pub enum Event {
     /// The session backup passed `sessions.max_size`, `size` bytes: a new one started on the
     /// same link, the full one pruned as the others (MAX-317)
     SessionRolled { size: u64 },
+    /// The thread writing the session backup and the recording falls behind (MAX-321): stuck on
+    /// a disk that doesn't answer, or too much to write. What it can't hold isn't saved
+    CapturesBehind,
+    /// That thread caught up, `lost` bytes received meanwhile not saved (MAX-321)
+    CapturesCaughtUp { lost: u64 },
     /// A past session restored into the history, `span` when it ran
     SessionRestored { span: String },
     /// A past session not restored, `error` why
@@ -356,7 +362,7 @@ pub enum Opened {
 }
 
 /// Every event's kind, as `kind()` names it: what a subscriber may ask for (MAX-284)
-pub const KINDS: [&str; 64] = [
+pub const KINDS: [&str; 66] = [
     "link-opened",
     "link-shared",
     "link-not-opened",
@@ -381,6 +387,8 @@ pub const KINDS: [&str; 64] = [
     "sessions-pruned",
     "backup-off",
     "session-rolled",
+    "captures-behind",
+    "captures-caught-up",
     "session-restored",
     "restore-failed",
     "restore-overflowed",
@@ -451,6 +459,8 @@ impl Event {
             Self::SessionsPruned { .. } => "sessions-pruned",
             Self::BackupOff { .. } => "backup-off",
             Self::SessionRolled { .. } => "session-rolled",
+            Self::CapturesBehind => "captures-behind",
+            Self::CapturesCaughtUp { .. } => "captures-caught-up",
             Self::SessionRestored { .. } => "session-restored",
             Self::RestoreFailed { .. } => "restore-failed",
             Self::RestoreOverflowed => "restore-overflowed",
@@ -631,6 +641,16 @@ impl Event {
             Self::SessionRolled { size } => Note::info(format!(
                 "Session backup past {}: a new session started",
                 sessions::size(*size)
+            )),
+            Self::CapturesBehind => Note::warn(format!(
+                "The disk doesn't keep up: the captures wait in memory, past {} what comes in \
+                 isn't saved",
+                sessions::size(MAX_QUEUED)
+            )),
+            Self::CapturesCaughtUp { lost: 0 } => Note::info("The captures are written again"),
+            Self::CapturesCaughtUp { lost } => Note::warn(format!(
+                "The captures are written again: {} received meanwhile weren't saved",
+                sessions::size(*lost)
             )),
             Self::SessionRestored { span } => Note::info(format!("Restored the session of {span}")),
             Self::RestoreFailed { error } => Note::warn(format!("Session not restored: {error}")),

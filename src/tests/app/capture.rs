@@ -1432,6 +1432,31 @@ fn pruning_never_holds_a_start() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// MAX-321: the session backup's files are made by the writer thread: when that fails, the
+/// next tick says the backup is off, and it records no more.
+/// How: a session folder under a plain file, where no folder can be made.
+#[test]
+fn backup_failing_on_the_writer_thread_is_off() {
+    let dir = crate::capture::tests::temp_dir("backup_fails");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("file");
+    std::fs::write(&file, "").unwrap();
+    let mut app = app();
+    app.start_session(Some(file.join("sessions")));
+    assert!(
+        app.recorder.has_session(),
+        "started: the thread makes its files"
+    );
+    app.tick();
+    assert!(!app.recorder.has_session());
+    let toasts = toasts(&app);
+    assert!(
+        toasts.iter().any(|t| t.starts_with("Session backup off")),
+        "{toasts:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// MAX-202: a session start that prunes sessions says what went, once; one that removes
 /// nothing says nothing. MAX-288: its event gives how many, the newest's day and the size,
 /// the toast built from them.

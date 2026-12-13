@@ -572,6 +572,8 @@ link that couldn't be saved publish nothing.
 | `sessions-pruned` | `removed` (number): the oldest sessions removed; `up_to` (string): the day the newest of them started, like `"2026-10-12"`, left out when its name doesn't say it; `size` (number): the bytes they took |
 | `backup-off` | `error` (string) |
 | `session-rolled` | `size` (number): the bytes the session backup reached past `sessions.max_size`, a new one started |
+| `captures-behind` | None: the thread writing the session backup and the recording falls behind (a disk that doesn't answer); past 32 MiB waiting, what comes in isn't saved |
+| `captures-caught-up` | `lost` (number): the bytes received while it was behind that weren't saved |
 | `recording-stopped` | `cause`, as above, when someone stopped it; left out when a full recording stopped as the device changed |
 | `group-loaded` | `sessions` (number): the sessions asked; `unreadable` (number): the ones not read; `kept` (number): the ones with lines still in line mode's history; `lines` (number): what line mode's history holds; `line_cut` (boolean): line mode misses something; `terminal_rows` (number): what terminal mode keeps; `terminal_cut` (boolean): terminal mode misses something. Its toast warns when `line_cut` or `unreadable` |
 | `config-warning` | `text` (string) |

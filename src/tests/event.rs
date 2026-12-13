@@ -249,6 +249,21 @@ fn capture_events_say_their_notes() {
             Note::info("Session backup past 5.0GB: a new session started"),
         ),
         (
+            Event::CapturesBehind,
+            Note::warn(
+                "The disk doesn't keep up: the captures wait in memory, past 32MB what comes \
+                 in isn't saved",
+            ),
+        ),
+        (
+            Event::CapturesCaughtUp { lost: 0 },
+            Note::info("The captures are written again"),
+        ),
+        (
+            Event::CapturesCaughtUp { lost: 2048 },
+            Note::warn("The captures are written again: 2.0KB received meanwhile weren't saved"),
+        ),
+        (
             Event::SessionRestored {
                 span: "today 10:00-10:05".to_string(),
             },
@@ -408,6 +423,8 @@ fn one_of_each() -> Vec<Event> {
         },
         Event::BackupOff { error: text() },
         Event::SessionRolled { size: 1 },
+        Event::CapturesBehind,
+        Event::CapturesCaughtUp { lost: 1 },
         Event::SessionRestored { span: text() },
         Event::RestoreFailed { error: text() },
         Event::RestoreOverflowed,

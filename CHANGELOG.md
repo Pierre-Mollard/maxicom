@@ -10,6 +10,17 @@ you says so in an "Upgrading" section.
 
 ### Changed
 
+- The session backup and the recordings are written by a thread of their
+  own, so a slow or stuck disk (a network drive) no longer freezes the screen
+  or stops maxicom reading the device. The backup's folder and files are made
+  there too, so a start no longer waits for them.
+- When the disk doesn't keep up (no answer for 5 s, or 32 MiB waiting), a
+  warning says so; past 32 MiB what comes in isn't saved, so the memory never
+  fills, and a notification says how much was lost once the disk answers. Two
+  new events: `captures-behind` and `captures-caught-up`.
+- A quit waits at most 5 s for the capture files to be written: a disk that
+  doesn't answer no longer keeps maxicom from quitting, and the shell is told
+  what wasn't written.
 - A group replay reads its sessions on a thread of its own: the loading popup
   shows at once, `Counting the lines to load` first, the screen keeps moving
   and Esc stops it at any time, even on a session folder on a slow network

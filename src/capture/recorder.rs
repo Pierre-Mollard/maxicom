@@ -3,6 +3,7 @@ use super::session::{
     CaptureDevice, CaptureFormat, CaptureSource, RecordingMeta, STEM_TIME, TerminalSize,
     folder_file, lock_running, session_start, session_tag,
 };
+use super::writer::{Failure, FileWriter, MAX_QUEUED, take_failure};
 use crate::app::types::RxLineSplitter;
 use crate::clock;
 use crate::comments::{self, Comments};
@@ -10,55 +11,103 @@ use crate::configs::TextEncoding;
 use crate::paths::{create_parent_dirs, create_private_dir};
 use jiff::Timestamp;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufWriter, Seek, SeekFrom, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const FLUSH_INTERVAL: Duration = Duration::from_millis(250);
+/// The most a file keeps in memory before it is handed to the writer thread, its time due or
+/// not: a fast link doesn't make big batches (the old buffer's size)
+const FLUSH_SIZE: usize = 64 * 1024;
 
-/// Buffered log file: writes are batched in memory and flushed at most every `FLUSH_INTERVAL`
-/// (on write or on `flush_if_due` from the main loop), on stop and on drop
+/// Buffered log file: writes are batched in memory and handed to the writer thread at most
+/// every `FLUSH_INTERVAL` (on write or on `flush_if_due` from the main loop), on stop and on
+/// drop (MAX-321)
 struct LogFile {
-    writer: BufWriter<File>,
+    writer: FileWriter,
+    failure: Failure,
+    /// The file's id on the writer thread
+    id: u64,
+    pending: Vec<u8>,
     last_flush: Instant,
     /// The bytes appended since it was opened (MAX-317)
     written: u64,
 }
 
 impl LogFile {
-    /// Appends to the file, creating it and its missing folders. Readable too: Windows only
-    /// locks a handle that can read or write, and append alone can't
-    fn open(path: &Path) -> io::Result<Self> {
+    /// Opened here, then written by the writer thread: a user's recording, whose file that
+    /// doesn't open is said at once
+    fn open(writer: &FileWriter, failure: &Failure, path: &Path) -> io::Result<Self> {
         create_parent_dirs(path)?;
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .read(true)
-            .open(path)?;
-        Ok(Self {
-            writer: BufWriter::new(file),
+        let file = open_append(path)?;
+        Ok(Self::new(writer, failure, writer.adopt(file)))
+    }
+
+    /// Opened by the writer thread, its folders made first, the running lock taken when
+    /// `lock` (the session backup's `.raw`): an error comes back through `failure`
+    fn open_later(writer: &FileWriter, failure: &Failure, path: PathBuf, lock: bool) -> Self {
+        let id = writer.open(failure, move || {
+            create_parent_dirs(&path)?;
+            let file = open_append(&path)?;
+            if lock {
+                lock_running(&file);
+            }
+            Ok(file)
+        });
+        Self::new(writer, failure, id)
+    }
+
+    fn new(writer: &FileWriter, failure: &Failure, id: u64) -> Self {
+        Self {
+            writer: writer.clone(),
+            failure: failure.clone(),
+            id,
+            pending: Vec::new(),
             last_flush: Instant::now(),
             written: 0,
-        })
+        }
     }
 
     /// `bytes` appended, counted
-    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+    fn write_all(&mut self, bytes: &[u8]) {
         self.written += bytes.len() as u64;
-        self.writer.write_all(bytes)
-    }
-
-    fn flush_if_due(&mut self) -> io::Result<()> {
-        if self.last_flush.elapsed() >= FLUSH_INTERVAL {
-            self.flush()?;
+        self.pending.extend_from_slice(bytes);
+        if self.pending.len() >= FLUSH_SIZE {
+            self.flush();
         }
-        Ok(())
     }
 
-    fn flush(&mut self) -> io::Result<()> {
-        self.last_flush = Instant::now();
-        self.writer.flush()
+    fn flush_if_due(&mut self) {
+        if self.last_flush.elapsed() >= FLUSH_INTERVAL {
+            self.flush();
+        }
     }
+
+    /// What it keeps handed to the writer thread
+    fn flush(&mut self) {
+        self.last_flush = Instant::now();
+        if !self.pending.is_empty() {
+            let bytes = std::mem::take(&mut self.pending);
+            self.writer.append(&self.failure, self.id, bytes);
+        }
+    }
+}
+
+impl Drop for LogFile {
+    fn drop(&mut self) {
+        self.flush();
+        self.writer.close(self.id);
+    }
+}
+
+/// The file at `path` opened to append, created when missing. Readable too: Windows only locks
+/// a handle that can read or write, and append alone can't
+fn open_append(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .read(true)
+        .open(path)
 }
 
 /// What a recording saves: the received lines as text in one file, or in full, a folder with
@@ -102,6 +151,9 @@ impl Stream {
 /// user's recordings, which can start with its content; it is taken out of the recorder while
 /// a replay sets the live link aside (MAX-171)
 pub struct RecordingWriter {
+    writer: FileWriter,
+    /// The first error of its file work on the writer thread (MAX-321)
+    failure: Failure,
     text: LogFile,
     raw: LogFile,
     times: LogFile,
@@ -194,6 +246,15 @@ enum RecordingKind {
     Full(Box<RecordingWriter>),
 }
 
+/// What changed in the writer thread's lag, for the app to say (MAX-321)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriterLag {
+    /// It falls behind: stuck on a disk that doesn't answer, or too much to write
+    Behind,
+    /// It caught up, `lost` bytes received meanwhile not saved
+    CaughtUp { lost: u64 },
+}
+
 /// What is received, fed whatever the mode shows, to the session backup and the user's
 /// recording. The lines are cut even when nothing records text, so a recording started
 /// mid-line still gets that whole line
@@ -203,6 +264,14 @@ pub struct Recorder {
     session: Option<RecordingWriter>,
     lines: RxLineSplitter,
     line_buf: Vec<u8>,
+    /// What comes in isn't saved while the writer thread has more than `MAX_QUEUED` bytes
+    /// to write (`dropping`): `lost` counts them, `behind` says the app was told (MAX-321)
+    dropping: bool,
+    lost: u64,
+    behind: bool,
+    /// The writer thread, started with the first capture (MAX-321). Last, so the writers'
+    /// last batches are handed to it before it is dropped
+    writer: Option<FileWriter>,
 }
 
 impl Recorder {
@@ -218,9 +287,9 @@ impl Recorder {
         if include_session && let Some(session) = &self.session {
             refuse_backup_file(path, &session.text_path)?;
         }
-        let mut file = LogFile::open(path)?;
+        let mut file = LogFile::open(&self.file_writer(), &Failure::default(), path)?;
         if include_session && let Some(session) = &mut self.session {
-            copy_file(&mut session.text, &mut file)?;
+            copy_file(&mut session.text, &mut file);
         }
         self.stop();
         let kind = RecordingKind::Text {
@@ -249,7 +318,7 @@ impl Recorder {
                 "no folder name",
             ));
         }
-        let session = self.session.as_mut().filter(|_| include_session);
+        let session = self.session.as_ref().filter(|_| include_session);
         // before anything is written: never over the session backup's own files
         if let Some(session) = &session {
             refuse_backup_file(&folder_file(folder, "raw"), &session.raw_path)?;
@@ -264,12 +333,14 @@ impl Recorder {
                 "a full recording with this name already exists",
             ));
         }
-        let started = session.as_ref().map_or_else(Timestamp::now, |s| s.started);
-        let mut full = RecordingWriter::create(folder, source.device.as_ref(), text, started)?;
-        if let Some(session) = session {
-            copy_file(&mut session.text, &mut full.text)?;
-            copy_file(&mut session.raw, &mut full.raw)?;
-            copy_file(&mut session.times, &mut full.times)?;
+        let started = session.map_or_else(Timestamp::now, |s| s.started);
+        let writer = self.file_writer();
+        let mut full =
+            RecordingWriter::create(&writer, folder, source.device.as_ref(), text, started)?;
+        if let Some(session) = self.session.as_mut().filter(|_| include_session) {
+            copy_file(&mut session.text, &mut full.text);
+            copy_file(&mut session.raw, &mut full.raw);
+            copy_file(&mut session.times, &mut full.times);
             full.raw_len = session.raw_len;
         }
         self.stop();
@@ -290,7 +361,7 @@ impl Recorder {
         if let Some(recording) = &mut self.recording
             && let RecordingKind::Text { file, .. } = &mut recording.kind
         {
-            let _ = writeln!(file.writer, "{marker}");
+            file.write_all(format!("{marker}\n").as_bytes());
             recording.source = source;
         }
     }
@@ -312,14 +383,56 @@ impl Recorder {
             clock::format(now, STEM_TIME),
             session_tag(&device.address)
         );
-        // the sessions hold what the device sent: the folder is the user's only
-        create_private_dir(dir)?;
-        let session = RecordingWriter::create(&dir.join(&stem), Some(device), text, now)?;
-        // held while the session runs, so no pruning removes it, from this maxicom or another
-        // one (MAX-148). The OS drops it with the process, even killed
-        lock_running(session.raw.writer.get_ref());
+        let writer = self.file_writer();
+        let session =
+            RecordingWriter::create_later(&writer, dir, &dir.join(&stem), device, text, now);
         self.session = Some(session);
         Ok(())
+    }
+
+    /// The writer thread, started with the first capture (MAX-321)
+    fn file_writer(&mut self) -> FileWriter {
+        self.writer.get_or_insert_with(FileWriter::new).clone()
+    }
+
+    /// Whether `bytes` come in can be saved: not while the writer thread has more than
+    /// `MAX_QUEUED` bytes to write, they are counted as lost then, so the files miss a part
+    /// but stay true (MAX-321)
+    fn saves(&mut self, bytes: usize) -> bool {
+        self.dropping = (self.writer.as_ref()).is_some_and(|writer| writer.queued() > MAX_QUEUED);
+        if self.dropping {
+            self.lost += bytes as u64;
+        }
+        !self.dropping
+    }
+
+    /// The writer thread fell behind, or caught up once half its queue is written (no back and
+    /// forth around the cap): once each (MAX-321)
+    pub fn lag_change(&mut self) -> Option<WriterLag> {
+        let writer = self.writer.as_ref()?;
+        let behind = writer.is_behind();
+        if behind && !self.behind {
+            self.behind = true;
+            return Some(WriterLag::Behind);
+        }
+        if self.behind && !behind && writer.queued() <= MAX_QUEUED / 2 {
+            self.behind = false;
+            let lost = std::mem::take(&mut self.lost);
+            return Some(WriterLag::CaughtUp { lost });
+        }
+        None
+    }
+
+    /// The session backup's first error on the writer thread, once: it records nothing more
+    /// (MAX-321)
+    pub fn take_session_failure(&mut self) -> Option<String> {
+        take_failure(&self.session.as_ref()?.failure)
+    }
+
+    /// The writer thread `writer` in place of the one the recorder starts, for the tests
+    #[cfg(test)]
+    pub fn set_writer(&mut self, writer: FileWriter) {
+        self.writer = Some(writer);
     }
 
     /// The device the session backup's meta says it records (MAX-173)
@@ -423,7 +536,7 @@ impl Recorder {
         };
         session.comments_closed = when == CommentsSave::Last;
         if due {
-            session.write_comments(comments)?;
+            session.write_comments(comments);
             session.comments_saved = Some((version, Instant::now()));
         }
         Ok(())
@@ -442,9 +555,7 @@ impl Recorder {
     /// Stops the recording, if one runs
     pub fn stop(&mut self) {
         match self.recording.take().map(|recording| recording.kind) {
-            Some(RecordingKind::Text { mut file, .. }) => {
-                let _ = file.flush();
-            }
+            Some(RecordingKind::Text { mut file, .. }) => file.flush(),
             Some(RecordingKind::Full(mut full)) => full.flush(),
             None => {}
         }
@@ -482,11 +593,11 @@ impl Recorder {
 
     pub fn flush_if_due(&mut self) {
         if let Some(text) = self.text_file() {
-            let _ = text.flush_if_due();
+            text.flush_if_due();
         }
         for writer in self.writers() {
             for file in writer.files() {
-                let _ = file.flush_if_due();
+                file.flush_if_due();
             }
         }
     }
@@ -504,9 +615,11 @@ impl Recorder {
         (rx, bytes): (u64, &[u8]),
     ) {
         let now = Timestamp::now();
-        for writer in self.writers() {
-            (writer.rx_map).note(rx, writer.raw_len, bytes.len() as u64);
-            writer.record_raw(bytes, now);
+        if self.saves(bytes.len()) {
+            for writer in self.writers() {
+                (writer.rx_map).note(rx, writer.raw_len, bytes.len() as u64);
+                writer.record_raw(bytes, now);
+            }
         }
 
         self.set_timestamp_format(timestamp_format);
@@ -526,6 +639,9 @@ impl Recorder {
 
     /// RX that isn't text, to the raw streams only: a transfer protocol's answers (MAX-162)
     pub fn record_raw_rx(&mut self, bytes: &[u8]) {
+        if !self.saves(bytes.len()) {
+            return;
+        }
         let now = Timestamp::now();
         for writer in self.writers() {
             writer.record_raw(bytes, now);
@@ -558,7 +674,7 @@ impl Recorder {
         mark: Option<&str>,
         bytes: &[u8],
     ) {
-        if !self.writes_text() {
+        if !self.writes_text() || !self.saves(bytes.len()) {
             return;
         }
         self.set_timestamp_format(timestamp_format);
@@ -587,6 +703,10 @@ impl Recorder {
     /// timestamp format. A `None` mark leaves that file out. The line is built again only for a
     /// file written another way than the one before
     fn write_text(&mut self, time: Timestamp, text: &str, mark: Option<&str>, tx: bool) {
+        // the writer thread too far behind: the line is lost with its bytes
+        if self.dropping {
+            return;
+        }
         // the format and mark `line_buf` was built with
         let mut built: Option<(Option<String>, String)> = None;
         let mut write = |file: &mut LogFile, format: &Option<String>, mark: &str| {
@@ -595,7 +715,7 @@ impl Recorder {
                 build_line(&mut self.line_buf, format, time, mark, text);
                 built = Some(key);
             }
-            let _ = file.write_all(&self.line_buf);
+            file.write_all(&self.line_buf);
         };
         let (text_file, full) = match self.recording.as_mut().map(|recording| &mut recording.kind) {
             Some(RecordingKind::Text { file, timestamp }) => (Some((file, &*timestamp)), None),
@@ -620,27 +740,82 @@ impl Recorder {
 
 impl RecordingWriter {
     /// The `.log`, `.raw` and `.times` files in `folder`, created with it, and the meta when
-    /// `device` is known, started at `started`, the text written as `text` says
+    /// `device` is known, started at `started`, the text written as `text` says. Opened here: a
+    /// user's recording, whose files that don't open are said at once; written by `writer`
     fn create(
+        writer: &FileWriter,
         folder: &Path,
         device: Option<&CaptureDevice>,
         text: &CaptureFormat,
         started: Timestamp,
     ) -> io::Result<Self> {
-        let path = |extension: &str| folder_file(folder, extension);
-        let (text_path, raw_path) = (path("log"), path("raw"));
+        let failure = Failure::default();
+        let raw_path = folder_file(folder, "raw");
         create_parent_dirs(&raw_path)?;
         let meta = device.map(|device| RecordingMeta::new(started, device.clone(), text.clone()));
         if let Some(meta) = &meta {
             meta.write(&RecordingMeta::path_of(&raw_path))?;
         }
-        Ok(Self {
-            text: LogFile::open(&text_path)?,
-            raw: LogFile::open(&raw_path)?,
-            times: LogFile::open(&path("times"))?,
+        let open = |extension| LogFile::open(writer, &failure, &folder_file(folder, extension));
+        let files = [open("log")?, open("raw")?, open("times")?];
+        Ok(Self::with_files(
+            writer, failure, folder, meta, text, started, files,
+        ))
+    }
+
+    /// The session backup's files in `folder`, in the session folder `dir`, as `create` makes
+    /// them but by the writer thread, so a slow file system never holds a start (MAX-321): the
+    /// folder only the user's (it holds what the device sent), the meta, then the files, the
+    /// `.raw` locked while the session runs, so no pruning removes it, from this maxicom or
+    /// another one (MAX-148; the OS drops the lock with the process, even killed). An error
+    /// comes back through its failure
+    fn create_later(
+        writer: &FileWriter,
+        dir: &Path,
+        folder: &Path,
+        device: &CaptureDevice,
+        text: &CaptureFormat,
+        started: Timestamp,
+    ) -> Self {
+        let failure = Failure::default();
+        let meta = RecordingMeta::new(started, device.clone(), text.clone());
+        let (dir, meta_path) = (
+            dir.to_path_buf(),
+            RecordingMeta::path_of(&folder_file(folder, "raw")),
+        );
+        let written = meta.clone();
+        writer.run(&failure, move |_| {
+            create_private_dir(&dir)?;
+            create_parent_dirs(&meta_path)?;
+            written.write(&meta_path)
+        });
+        let open = |extension, lock| {
+            LogFile::open_later(writer, &failure, folder_file(folder, extension), lock)
+        };
+        let files = [open("log", false), open("raw", true), open("times", false)];
+        Self::with_files(writer, failure, folder, Some(meta), text, started, files)
+    }
+
+    /// The writer of `folder`, with its `.log`, `.raw` and `.times` files
+    fn with_files(
+        writer: &FileWriter,
+        failure: Failure,
+        folder: &Path,
+        meta: Option<RecordingMeta>,
+        text: &CaptureFormat,
+        started: Timestamp,
+        [text_file, raw, times]: [LogFile; 3],
+    ) -> Self {
+        let path = |extension: &str| folder_file(folder, extension);
+        Self {
+            writer: writer.clone(),
+            failure,
+            text: text_file,
+            raw,
+            times,
             raw_len: 0,
-            text_path,
-            raw_path,
+            text_path: path("log"),
+            raw_path: path("raw"),
             notices_path: path("notices"),
             comments_path: path("comments"),
             comments_saved: None,
@@ -650,7 +825,15 @@ impl RecordingWriter {
             started,
             meta,
             rx_map: RxMap::default(),
-        })
+        }
+    }
+
+    /// Its meta written again, by the writer thread after what was asked before (MAX-321)
+    fn write_meta(&self) {
+        if let Some(meta) = self.meta.clone() {
+            let path = RecordingMeta::path_of(&self.raw_path);
+            self.writer.run(&self.failure, move |_| meta.write(&path));
+        }
     }
 
     /// The meta written again when the terminal grid is now `size` (MAX-178)
@@ -663,7 +846,7 @@ impl RecordingWriter {
             return;
         };
         meta.terminal = Some(size);
-        let _ = meta.write(&RecordingMeta::path_of(&self.raw_path));
+        self.write_meta();
     }
 
     /// The meta written again when the profile stack is now `profiles` (MAX-240)
@@ -672,17 +855,17 @@ impl RecordingWriter {
             return;
         };
         meta.profiles = profiles.to_vec();
-        let _ = meta.write(&RecordingMeta::path_of(&self.raw_path));
+        self.write_meta();
     }
 
-    /// `line` appended to the `.notices` file, created with it (MAX-276). Written at once: a
-    /// few lines a minute at most, and they stay after a crash
-    pub fn write_notice(&self, line: &str) -> io::Result<()> {
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.notices_path)?;
-        writeln!(file, "{line}")
+    /// `line` appended to the `.notices` file, created with it (MAX-276). Handed to the writer
+    /// thread at once: a few lines a minute at most, and they stay after a crash
+    pub fn write_notice(&self, line: &str) {
+        let (path, line) = (self.notices_path.clone(), line.to_string());
+        self.writer.run(&self.failure, move |_| {
+            let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
+            writeln!(file, "{line}")
+        });
     }
 
     /// The meta written again with `name` (MAX-213)
@@ -691,14 +874,15 @@ impl RecordingWriter {
             return Err(io::Error::other("the session has no meta file"));
         };
         meta.name = name;
-        meta.write(&RecordingMeta::path_of(&self.raw_path))
+        self.write_meta();
+        Ok(())
     }
 
     /// The comments on bytes this session has, by their `.raw` offset, written whole to their
     /// file (a temporary one renamed over it, so a crash leaves the old or the new); the file
     /// removed when none is left. A comment on a byte the session doesn't have (restored, or
     /// received before it started) isn't written
-    fn write_comments(&self, comments: &Comments) -> io::Result<()> {
+    fn write_comments(&self, comments: &Comments) {
         let mut text = String::new();
         for comment in comments.iter() {
             if let Some(raw) = self.rx_map.raw_of(comment.anchor) {
@@ -706,23 +890,27 @@ impl RecordingWriter {
                 text.push('\n');
             }
         }
-        if text.is_empty() {
-            return match fs::remove_file(&self.comments_path) {
-                Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-                result => result,
-            };
-        }
-        let temporary = self.comments_path.with_extension("comments.tmp");
-        fs::write(&temporary, text)?;
-        fs::rename(&temporary, &self.comments_path)
+        let path = self.comments_path.clone();
+        // by the writer thread, after the bytes they're on (MAX-321)
+        self.writer.run(&self.failure, move |_| {
+            if text.is_empty() {
+                return match fs::remove_file(&path) {
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+                    result => result,
+                };
+            }
+            let temporary = path.with_extension("comments.tmp");
+            fs::write(&temporary, text)?;
+            fs::rename(&temporary, &path)
+        });
     }
 
     /// The bytes received at `time`: the time first, so a crash between the writes leaves
     /// bytes without a time, not a time past the bytes (MAX-175)
     fn record_raw(&mut self, bytes: &[u8], time: Timestamp) {
         let line = times_line(self.raw_len, time);
-        let _ = self.times.write_all(line.as_bytes());
-        let _ = self.raw.write_all(bytes);
+        self.times.write_all(line.as_bytes());
+        self.raw.write_all(bytes);
         self.raw_len += bytes.len() as u64;
     }
 
@@ -732,7 +920,7 @@ impl RecordingWriter {
 
     fn flush(&mut self) {
         for file in self.files() {
-            let _ = file.flush();
+            file.flush();
         }
     }
 
@@ -755,15 +943,12 @@ fn refuse_backup_file(path: &Path, backup: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// What `from` holds so far, appended to `to`, read through `from`'s own handle: on Windows the
-/// session `.raw` lock blocks reads from any other one. Appends still go to the end, wherever
-/// this leaves the position
-fn copy_file(from: &mut LogFile, to: &mut LogFile) -> io::Result<()> {
-    from.flush()?;
-    let mut reader = from.writer.get_ref();
-    reader.seek(SeekFrom::Start(0))?;
-    io::copy(&mut reader, &mut to.writer)?;
-    Ok(())
+/// What `from` holds so far, appended to `to` by the writer thread, which holds both
+/// (MAX-321). Appends still go to the end, wherever this leaves the position
+fn copy_file(from: &mut LogFile, to: &mut LogFile) {
+    from.flush();
+    to.flush();
+    to.writer.copy(&to.failure, from.id, to.id);
 }
 
 /// The lines of sent bytes, without their EOL. A last part without EOL is a line too, as a

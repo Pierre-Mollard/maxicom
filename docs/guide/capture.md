@@ -114,6 +114,24 @@ for the folder on other systems.
 The backup is flushed every 250 ms, so a crash or a `kill` loses almost
 nothing.
 
+The backup and your recordings are written by a thread of their own: when
+the disk is slow or stops answering (a network drive whose server went away),
+maxicom keeps reading the device and the screen keeps moving. A recording's
+file is still opened when you start it, so a name that can't be written is
+said at once. If the backup's folder or files can't be made, a notification
+says `Session backup off` with the reason.
+
+What waits to be written is kept in memory, up to 32 MiB. When the disk hasn't
+answered for 5 seconds, or more than that waits, a warning says the disk
+doesn't keep up; past 32 MiB, what comes in isn't saved, so a stuck disk can't
+fill the memory. Once the disk answers again, a notification says the captures
+are written again, and how much was lost if anything was. The files skip what
+was lost, they never mix it up.
+
+When you quit, maxicom waits up to 5 seconds for what's left to be written.
+If the disk still doesn't answer, it quits anyway and says on the shell that
+the end of the backup or recording isn't written.
+
 It doesn't light `● REC`, and it doesn't run during a replay. Your own
 status bar can show it with the `session` condition, for example
 `[◆](session?muted:hide)`. The default bar doesn't.
