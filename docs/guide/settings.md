@@ -380,7 +380,7 @@ Where `download` puts what it receives. See
 
 | Setting | Default | |
 | --- | --- | --- |
-| `show_borders` | `true` | The boxes' borders |
+| `show_borders` | `false` | The boxes' borders, see [Borders](#borders) |
 | `show_scrollbar` | `true` | The history's scrollbar |
 | `show_status_bar` | `true` | The status bar |
 | `title_details` | `false` | More in the history's title, see below |
@@ -392,7 +392,7 @@ Where `download` puts what it receives. See
 | `transfer_row` | `true` | The progress row while a file is sent, see [The progress row](file-transfers.md#the-progress-row) |
 | `notify_copy` | `true` | A notification after each copy, see [Where the copy goes](copy-mode-and-mouse.md#where-the-copy-goes) |
 | `animations` | `true` | The animations showing an [API](api.md) client at work, together: the status bar's [sweep](status-bar.md#sweep), and the history's box (and the line-mode prompt's) in the `api` color, breathing, with a comet on each side swinging from corner to corner in step with the sweep, over its title and scrollbar (borders on); `false` for none |
-| `narration_banner` | `true` | A banner at the top of the view with what an [API](api.md) program says it is doing (`narrate`), under its name; `false` leaves only the status bar showing it at work |
+| `narration_banner` | `true` | A popup at the top of the view with what an [API](api.md) program says it is doing (`narrate`), after its name; `false` leaves only the status bar showing it at work |
 | `draw_zero_width` | `false` | Send invisible characters (emoji joiners and selectors, soft hyphens) to your terminal, see [Invisible characters](drawn-characters.md#invisible-characters) |
 | `draw_unsure_width` | `false` | Send the characters terminals disagree on the width of to your terminal, not as `▯`, see [Characters of uncertain width](drawn-characters.md#characters-of-uncertain-width) |
 | `hide_borders_below` | `[60, 16]` | See below |
@@ -402,10 +402,39 @@ Where `download` puts what it receives. See
 `[ui.status_bar]` (`left`, `center`, `right`, `time_format`, `hover`,
 `layout`) has its own chapter: [Status bar](status-bar.md).
 
+#### Borders
+
+maxicom starts without borders, as minicom does: the device's text fills the
+window, over a status bar with a background of its own. With borders, each
+part is in a box, which suits line mode: the input line stands apart from the
+log. This guide's line mode screenshots and the [AI agent
+video](mcp.md#an-agent-at-work) have them on. For that look, change these two
+settings, then press `Ctrl-a r`:
+
+```toml
+[ui]
+show_borders = true
+
+[ui.status_bar]
+layout = "border"   # the status bar in the bottom border
+```
+
+Borders take two columns and a row more, 78x22 left for the text in an 80x24
+window instead of 79x23. They add:
+
+- a title, and the `[?][≡][×]` buttons, in the top border;
+- the gray border while the window isn't focused;
+- the lights that run along the borders while an [API](api.md) client works;
+- a place in the left border for the letters of your [marks](marks.md), the
+  bars of [comments](comments.md#in-terminal-mode) and line mode's
+  [row marks](line-mode.md#row-marks). Without borders, they go after the
+  time, or in line mode in a column of their own; in terminal mode with the
+  timestamps off, a row's first character is colored instead.
+
 #### Title details
 
-By default the history box's title only shows ` maxicom `: the status bar
-already says the mode.
+With borders, the history box's title only shows ` maxicom ` by default: the
+status bar already says the mode.
 
 With `title_details = true`, it also shows the alerts (`!`, `● REC`), the
 mode, the emulator and view sizes, the scroll, the pan and the prefix, as in
@@ -425,7 +454,7 @@ take a `[cols, rows]` size. While the window is narrower or shorter than
 that, the part isn't drawn, to leave the room to the content.
 
 ```toml
-hide_borders_below = [60, 16]     # 80x24 keeps them
+hide_borders_below = [60, 16]     # with show_borders = true; 80x24 keeps them
 hide_scrollbar_below = [40, 10]
 hide_status_bar_below = [35, 6]   # a row of its own once the borders go
 ```

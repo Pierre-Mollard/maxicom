@@ -32,6 +32,11 @@ Each look above is a few lines of [`theme.toml`](theme.md) and
 [status bar](status-bar.md) you write yourself. `Ctrl-a r` reloads them
 without a restart.
 
+maxicom starts without borders, as minicom does: your device's text fills
+the window, with a status bar under it. This guide's line mode screenshots
+have the borders on, as the boxes set the input line apart from the log. Two
+settings give you that look, see [Borders](settings.md#borders).
+
 ## Two modes
 
 Everything the device sends feeds two views. `Ctrl-a m` switches between
@@ -65,7 +70,7 @@ To use only one mode, set `disabled_mode` to the other one (`"line"` or
 | --- | --- |
 | History box | The device's output, in the current mode. The status bar says which: `LINE` or `TERM`. |
 | Input box | Line mode only: the line you are writing. |
-| Status bar | In the bottom border by default: the mode, the link and its settings, what's running (a recording, a file being sent, armed triggers), the scroll position, RX / TX counts, the time, and `?` / `≡` for the help and the settings. Most of its blocks react to a click. See [Status bar](status-bar.md). |
+| Status bar | At the bottom: the mode, the link and its settings, what's running (a recording, a file being sent, armed triggers), the scroll position, RX / TX counts, the time, and `?` / `≡` for the help and the settings. Most of its blocks react to a click. See [Status bar](status-bar.md). |
 | Raw side panel | Off by default (`Ctrl-a B`): the bytes as received, in hex, octal or binary. See [Raw side panel](raw-side-panel.md). |
 | Notifications | Short messages in the top right corner. See [Notifications](notifications.md). |
 

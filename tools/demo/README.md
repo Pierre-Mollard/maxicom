@@ -42,7 +42,7 @@ From the repository's root:
 python3 -I tools/demo/demo.py up        # set the stage and attach, to rehearse
 python3 -I tools/demo/demo.py record    # the same, recorded, the prompt pasted
 python3 -I tools/demo/demo.py down      # stop it all, which ends a recording
-python3 -I tools/demo/demo.py render --to 128   # the GIF, the video and the poster
+python3 -I tools/demo/demo.py render --to 142   # the GIF, the video and the poster
 ```
 
 `up` and `record` attach your terminal to the demo's tmux window. Inside
@@ -66,7 +66,7 @@ Each take is kept in `target/demo-takes/`, named by its date. `render`
 takes the last one, or the one you name:
 
 ```bash
-python3 -I tools/demo/demo.py render target/demo-takes/mcp-demo-20261205-210510.cast --to 128
+python3 -I tools/demo/demo.py render target/demo-takes/mcp-demo-20261215-194507.cast --to 142
 ```
 
 The published files come from that take, rendered with that line.
@@ -85,7 +85,8 @@ The published files come from that take, rendered with that line.
   device's title on its box. The relay keeps one connection to QEMU for its
   whole life: QEMU doesn't notice a client leaving and would never take the
   next one, so a `detach` then `attach` in maxicom would find a dead board.
-- **maxicom.** A home of its own (`target/demo/home`): the default config,
+- **maxicom.** A home of its own (`target/demo/home`): the default config
+  with the borders on, which light up while the agent works,
   the API on with every level at `on` so no popup stops the take, the QEMU
   port saved as the link `board`, and `highlights.toml` from this folder,
   colors for U-Boot's output.

@@ -134,10 +134,10 @@
 //! - **Explicit Foregrounds**: `fg=<color>` or simply `<color>`
 //! - **Explicit Backgrounds**: `bg=<color>` (e.g. `bg=main`, `bg=red`, `bg=#1e1e2e`)
 //! - **Clearing**: `fg=none` / `fg=reset`, `bg=none` / `bg=reset`
-//! - **Sweep**: `sweep=<color>`, over the block's other colors: the bar's background, a cell
-//!   of that color moving back and forth across the block, slower near its ends, the cells it
-//!   left fading behind it, every cell 8% of that color at least, the text in the bar's
-//!   color on the bright cells and in the sweep's on the others (MAX-286); none with
+//! - **Sweep**: `sweep=<color>`, over the block's other colors: the bar's background, a soft
+//!   light of that color moving back and forth across the block, slower near its ends, every
+//!   cell 4% of that color at least, the text in that color, lighter under the light
+//!   (MAX-286); none with
 //!   `[ui] animations` off
 //! - **Mouse**: `click=<action>` runs a keymap action (`help`, `settings`, `quit`, ...) when the
 //!   block is clicked. `hover=<style>` styles a clickable block under the mouse pointer
@@ -227,7 +227,7 @@ use crate::{
     glyphs::drawn_text,
     link::LinkKind,
     ui::{
-        animation::{blend, swing_into},
+        animation::{lit_colors, soft_light},
         common::{pan_left_indicator, pan_right_indicator},
         transfer_row::clock,
     },
@@ -801,9 +801,8 @@ enum StyleWord {
     Bg(Color),
     LinkFg(PaletteColors),
     LinkBg(PaletteColors),
-    /// `sweep=<color>` (MAX-286): a cell of that background moving back and forth across
-    /// the block, its trail fading toward the block's background, the bar's when the block's
-    /// isn't RGB (the terminal's own)
+    /// `sweep=<color>` (MAX-286): a soft light of that color moving back and forth across the
+    /// block, over the bar's background
     Sweep {
         color: Color,
         behind: Color,
@@ -1276,43 +1275,42 @@ fn resolve_style(
     Some((style, sweep))
 }
 
-/// How bright every cell of the swept block is at least (user, 2026-12-03): always a bit of
-/// the sweep's color, the trail never fading to nothing
-const SWEEP_FLOOR: f32 = 0.08;
+/// How much of the sweep's color a cell of the swept block takes, away from the light (user,
+/// 2026-12-03: always a bit of it) and at its brightest: a clear gradient between the two,
+/// but never the whole color, so no cell stands out as a box (user, 2026-12-15)
+const SWEEP_LEVELS: (f32, f32) = (0.04, 0.65);
 
-/// The sweep's trail: where its head was over these last animation steps, fading, 600 ms
-/// (user, 2026-12-03: longer than the comets')
-const SWEEP_TRAIL: u64 = 15;
-
-/// A cell this bright or more takes the bar's color for its text, a dimmer one the sweep's
-const SWEEP_SOLID: f32 = 0.5;
-
-/// Each cell's brightness at animation step `step` (MAX-286): the head swinging from one end
-/// to the other and back with the comets (MAX-298), its trail fading behind it
-fn sweep_levels(cells: usize, step: u64) -> Vec<f32> {
-    let mut levels = vec![0.0; cells];
-    swing_into(&mut levels, (0, cells.saturating_sub(1)), SWEEP_TRAIL, step);
-    levels
+/// How lit each cell is at animation step `step` (MAX-286), 0 to 1: a soft light reaching
+/// almost across the block, so two cells side by side are close, swinging from one end to the
+/// other and back with the comets (MAX-298)
+fn sweep_lights(cells: usize, step: u64) -> Vec<f32> {
+    let reach = (cells as f32 * 0.9).max(2.0);
+    (0..cells)
+        .map(|at| soft_light(at, cells, reach, step))
+        .collect()
 }
 
 /// A block's text with the sweep in `color` at `step` (MAX-286), over every other color of
-/// the block: a span per cell, each cell's background blended from `behind` (the bar's) toward
-/// `color` by its brightness, `SWEEP_FLOOR` at least, its text in one of the two, never mixed:
-/// `behind` on the bright cells, `color` on the dim ones, as reversed. Where the colors aren't
-/// RGB no blend is possible: the bright cells take `color`, the others `behind`
+/// the block: a span per cell, its background blended from `behind` (the bar's) toward `color`
+/// and its text from `color` toward white (black on a light bar) by how lit it is, so both
+/// change little by little. Where the colors aren't RGB no blend is possible: the most lit
+/// cells are `behind` on `color`, the others `color` on `behind`
 fn swept_spans(
     content: &str,
     style: Style,
     (color, behind): (Color, Color),
     step: u64,
 ) -> Vec<Span<'static>> {
-    let levels = sweep_levels(content.chars().count(), step);
-    (content.chars().zip(levels))
-        .map(|(ch, level)| {
-            let level = level.max(SWEEP_FLOOR);
-            let solid = level >= SWEEP_SOLID;
-            let bg = blend(behind, color, level).unwrap_or(if solid { color } else { behind });
-            let fg = if solid { behind } else { color };
+    let (low, high) = SWEEP_LEVELS;
+    let lights = sweep_lights(content.chars().count(), step);
+    (content.chars().zip(lights))
+        .map(|(ch, light)| {
+            let level = low + (high - low) * light;
+            let (fg, bg) = match lit_colors(color, behind, level, light) {
+                Some(colors) => colors,
+                None if light >= 0.75 => (behind, color),
+                None => (color, behind),
+            };
             Span::styled(ch.to_string(), style.bg(bg).fg(fg))
         })
         .collect()

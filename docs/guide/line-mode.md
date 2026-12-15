@@ -9,6 +9,11 @@ commands and anything line-based.
 
 ![Line mode: a boot log with timestamps, and a line being typed in the input box](images/line-mode.png)
 
+The line mode screenshots in this guide have the
+[borders](settings.md#borders) on, which maxicom starts without: the boxes set
+the input line apart from the log. Without them, the input line is the row
+over the status bar, after the `>`.
+
 ## Sending a line
 
 What you type goes to the input box at the bottom, not to the device. Enter
@@ -147,7 +152,10 @@ cycles it.
 in the settings popup cycles it.
 
 - `border` (default) marks the rows in the left border: `│` a line, `┆` a
-  wrapped row, `╎` the line still coming in.
+  wrapped row, `╎` the line still coming in. With the timestamps on, the bar
+  after the time is that border. With neither
+  [borders](settings.md#borders) nor timestamps, the marks get a column of
+  their own, blank on a line.
 - `inset` writes the strings of `[line_mode.inset_prefix]` before the text:
   `line = "> "`, `wrap = "  "`, `partial = "… "`.
 - `none` marks nothing.

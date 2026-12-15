@@ -91,7 +91,9 @@ never fires on a comment's text, and copy mode steps over comments.
 The live screen stays exactly as the device drew it: a full-screen program
 or the prompt never moves. A row holding comments gets the `┃` bar in the
 left border's cell, in the color of who wrote the first one, so you know
-there is something to read.
+there is something to read. Without [borders](settings.md#borders), the bar
+goes after the time, and with the timestamps off too, the row's first
+character takes that color behind it.
 
 ![Terminal mode in copy mode: your comment under the reset line, an agent's under the I2C timeout](images/comments-terminal.png)
 

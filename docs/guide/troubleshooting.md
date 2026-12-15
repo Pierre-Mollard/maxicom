@@ -215,8 +215,10 @@ selecting, which works in most terminals.
 
 ### Borders or the status bar are gone
 
-The window is smaller than `hide_borders_below` or `hide_status_bar_below`.
-See [Small windows](settings.md#small-windows).
+maxicom starts without [borders](settings.md#borders), unlike some of this
+guide's screenshots. If you turned them on, or if the status bar is gone, the window
+is smaller than `hide_borders_below` or `hide_status_bar_below`. See
+[Small windows](settings.md#small-windows).
 
 ### Leftover characters on the screen
 

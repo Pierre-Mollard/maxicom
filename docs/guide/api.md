@@ -405,7 +405,7 @@ up is in the theme's [`api`](theme.md#palette) color, purple by default.
 | A notification with a purple border, `API client 'py' connected` | A program asks its first request |
 | `API 2` at the right end of the [status bar](status-bar.md) | Programs are connected, bold while one acts or reads |
 | The mode badge sweeping, comets running around the history's box and the prompt's | A program is at work: its command runs, it ran one or read in the last second, or it said it started its work |
-| A purple box at the top of the view, the program's name on its border | The program narrates what it is doing |
+| A purple popup at the top of the view, starting with the program's name | The program narrates what it is doing |
 | A notification in the program's box | It notified you, or said its work is done and how it ended |
 | A purple mark letter | A program set the mark |
 
@@ -474,16 +474,17 @@ A program can also tell you what it is doing, in a few words:
 
 | Command | Does |
 | --- | --- |
-| `narrate <text>` | Shows the text in a box at the top of the view, the program's name on its border; a new `narrate` replaces it |
-| `narrate off` | Takes the box away |
+| `narrate <text>` | Shows the text in a popup at the top of the view, after the program's name; a new `narrate` replaces it |
+| `narrate off` | Takes the popup away |
 
-The box is centered over the history, or the terminal in terminal mode, in
-the `api` color with the comets running on its border, its text as dim as
-the border under them. It takes no key and no click: the view under it
-works as usual. Each program narrating has its box, three at most, one
-under the other. The text is one line, 200 characters at most.
+The popup is centered over the history, or the terminal in terminal mode, on
+a soft shade of the `api` color. It takes no key and no click: the view under
+it works as usual. Each program narrating has its popup, three at most, one
+under the other. The text is one line, 200 characters at most. When it's
+longer than the popup, it stays still for 2 seconds, then slides by and comes
+round again; with `animations = false` it is cut.
 
-The box also goes when the program says its work is done, disconnects, or
+The popup also goes when the program says its work is done, disconnects, or
 makes no call for `work_idle`. `narration_banner = false` in
 [`[ui]`](settings.md#ui) hides it; the status bar still shows the program at
 work. The clients popup shows the text on the program's row, and

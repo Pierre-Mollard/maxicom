@@ -326,14 +326,8 @@ fn word_wrap_golden_rows() {
             "0|9|9|00001101·",
             "0|8|8|00001010",
         ],
-        // a byte wider than the row is split char by char
-        &[
-            "2|0|2|│·",
-            "0|6|6|010000",
-            "0|3|3|01·",
-            "0|6|6|010000",
-            "0|2|2|10",
-        ],
+        // a byte wider than the row is split char by char, from beside the prefix
+        &["2|4|6|│·0100", "0|5|5|0001·", "0|6|6|010000", "0|2|2|10"],
         // owned spans split: a word wider than a continuation row (10 - 2 indent) is cut
         &[
             "2|6|8|│·hello·",

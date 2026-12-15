@@ -900,6 +900,8 @@ impl App {
     /// MAX-181). Set by `render`, so the mouse sees what the last frame drew
     pub fn set_screen_size(&mut self, cols: u16, rows: u16) {
         self.screen_size = Some((cols, rows));
+        let borders = self.show_borders();
+        self.settings.set_borders_drawn(borders);
     }
 
     /// The last frame was at least `[cols, rows]`, a `0` side always; true before the first

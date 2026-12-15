@@ -66,8 +66,8 @@ They are read at startup.
 
 `auto` doesn't go below that size so that lines stay readable in a narrow
 window: they wrap at 80 columns and the view pans to the rest. It's also
-the size most devices draw for. The columns count the history's borders
-and scrollbar, so in a window of exactly 80 columns the screen is the
+the size most devices draw for. The columns count the scrollbar and, if
+on, the borders, so in a window of exactly 80 columns the screen is the
 view, and there is nothing to pan.
 
 `auto` holds its size during a full-screen program (an editor, `top`, a

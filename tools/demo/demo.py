@@ -150,9 +150,12 @@ def start_relay(qemu):
 
 
 def maxicom_home(port):
-    """maxicom's throwaway HOME: the defaults, the API on with every level at `on` (no ask
-    popup mid-take), the QEMU port saved as the link `board`, and highlights.toml for U-Boot"""
+    """maxicom's throwaway HOME: the defaults with the borders on, the API on with every
+    level at `on` (no ask popup mid-take), the QEMU port saved as the link `board`, and
+    highlights.toml for U-Boot"""
     config = {
+        # the borders, which light up while the agent works
+        **shots().BORDERS,
         ("api", "enabled"): "true",
         ("api", "control"): '"on"',
         ("api", "device"): '"on"',

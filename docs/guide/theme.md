@@ -58,12 +58,12 @@ these names too (`main`, `secondary`...).
 
 | Entry | Default | |
 | --- | --- | --- |
-| `main` | `Cyan` | The accent (`primary` in the status bar): the mode badge, the baud rate |
-| `secondary` | `Yellow` | The second accent: the time, running tasks (mash, file sent, replay) |
+| `main` | `Cyan` | The accent (`primary` in the status bar): the mode badge |
+| `secondary` | `Yellow` | The second accent: what runs or is on (a plot, mash, file sent, replay, `+CR`), the `?` and `≡` buttons |
 | `ternary` | `Green` | A third one |
 | `text` | `White` | Text |
-| `text_muted` | `#8C929E` | Secondary text: separators, counts |
-| `text_warn` | `Red` | Alerts (`warn`): `● REC`, `+CR`, armed triggers |
+| `text_muted` | `#8C929E` | Secondary text: separators, counts, the status bar's time |
+| `text_warn` | `Red` | Alerts (`warn`): `● REC`, text cut off |
 | `text_good` | `Green` | Good states |
 | `unselected` | `White` | Unselected items |
 | `api` | `#B48CFF` | What [API](api.md) clients do: the status bar's `API` block and the mode badge's sweep, the API's notifications' border, the comets around the history's and prompt's boxes while one is at work, the marks they set (their letter, scrollbar tick, flash and row in the marks popup). Keep it a `#RRGGBB` color: the sweep's and the comets' trails fade only between RGB colors (while the comets run, the whole box takes `api` over the status bar's background) |
@@ -82,7 +82,7 @@ these names too (`main`, `secondary`...).
 | `selection` / `selection_raw` | black on `Magenta` / on `Red` | The copy mode selection, in the text / in the raw panel |
 | `selection_ghost` / `selection_raw_ghost` | `White` on `#5F3A5F` / on `#5F3434` | The same selection in the panel without the cursor |
 | `hover` | reversed | What's under the mouse; a key hint (popups, search bar) lights up as a button instead, filled in the palette's `secondary` |
-| `status_bar` | `White` on `#1E232D` | The status bar's text; its background fills the `band` layout |
+| `status_bar` | `White` on `#2D2F38` | The status bar's text; its background fills the `band` layout, the default |
 | `scrollbar_thumb` / `scrollbar_track` | `DarkGray` / `#303038` | The scrollbar |
 | `flash` | `DarkGray` on `White` | The flash when a screenshot is taken, and on a mark's line after a jump |
 | `mark` / `scrollbar_mark` | `Yellow` bold / `Yellow` | A mark's letter in the history's left column / on the scrollbar |

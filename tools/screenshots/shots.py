@@ -202,7 +202,7 @@ SHELL = [
 ]
 
 
-def top_screen(cols=98, rows=25):
+def top_screen(cols=99, rows=26):
     """A full-screen process viewer, drawn with cursor moves, for terminal mode"""
     out = ["\x1b[?1049h\x1b[H\x1b[2J"]
 
@@ -582,8 +582,17 @@ def as_bench(ansi):
     return re.sub(word, shown, ansi) if real else ansi
 
 
+def whole_bar(ansi):
+    """The status bar's last blank, which tmux trims, given back when the bar has a background:
+    without it the band stops inside its last character"""
+    lines = ansi.rstrip("\n").split("\n")
+    if "48;" in lines[-1]:
+        lines[-1] += " "
+    return "\n".join(lines) + "\n"
+
+
 def render(name, ansi, run, rows=None, braille=False, out=None, grid=None, host=NIGHT):
-    ansi = as_bench(as_user_home(ansi, run))
+    ansi = whole_bar(as_bench(as_user_home(ansi, run)))
     if rows:
         ansi = "\n".join(ansi.rstrip("\n").split("\n")[rows[0]:rows[1]])
     if grid:
@@ -622,7 +631,10 @@ def render(name, ansi, run, rows=None, braille=False, out=None, grid=None, host=
 
 # ---- scenarios ----
 
-LINE = {(None, "mode"): '"line"', (None, "show_timestamps"): "true"}
+# maxicom starts without borders, and so do the images, but for the line mode ones, where the
+# boxes set the input apart from the history, and the MCP demo (tools/demo), where they light up
+BORDERS = {("ui", "show_borders"): "true", ("ui.status_bar", "layout"): '"border"'}
+LINE = {(None, "mode"): '"line"', (None, "show_timestamps"): "true", **BORDERS}
 
 
 def esp_link(devices):
@@ -1109,29 +1121,27 @@ LOOKS = [
     look("looks-default", "Default", "out of the box"),
     look("looks-powerline", "Powerline arrows", "[ui.status_bar] left, right with \uE0B0 \uE0B2",
          **WARM, config=POWERLINE),
-    look("looks-cold", "Cold theme", 'theme.toml, [ui.status_bar] layout = "box"',
-         **COLD, config={(BAR, "layout"): '"box"'}),
+    look("looks-cold", "Cold theme", 'theme.toml, borders, layout = "box"',
+         **COLD, config={(BAR, "layout"): '"box"', ("ui", "show_borders"): "true"}),
     look("looks-shades", "Shades", "[ui.status_bar] left, right with ▓▒░ ░▒▓",
          config=SHADES),
-    look("looks-pastel", "Pastel theme", 'theme.toml, [ui.status_bar] layout = "band"',
-         **PASTEL, config={(BAR, "layout"): '"band"'}),
+    look("looks-pastel", "Pastel theme", "theme.toml", **PASTEL),
     look("looks-thin", "Thin arrows", "[ui.status_bar] left, right with \uE0B1 \uE0B3",
          **COLD, config=THIN_ARROWS),
-    look("looks-warm", "Warm theme", 'theme.toml, no borders, layout = "band"',
-         **WARM, config={(BAR, "layout"): '"band"', ("ui", "show_borders"): "false"}),
+    look("looks-warm", "Warm theme", 'theme.toml, borders, layout = "border"',
+         **WARM, config=BORDERS),
     look("looks-tabs", "Tabs", "[ui.status_bar] left, right: blocks apart, as tmux's",
          **PASTEL, config=TABS),
-    look("looks-light", "Light theme", 'theme.toml, [ui.status_bar] layout = "band"',
-         **LIGHT, config={(BAR, "layout"): '"band"'}),
+    look("looks-light", "Light theme", "theme.toml", **LIGHT),
     look("looks-watching", "Triggers and counts", "{trigger_names}, {rx_bytes:4h}, {scroll_pos_up}",
          **WARM, config=WATCHING, triggers=QUIET_TRIGGERS),
-    look("looks-phosphor", "Phosphor theme", "theme.toml, no borders",
-         **PHOSPHOR, config={("ui", "show_borders"): "false"}),
+    look("looks-phosphor", "Phosphor theme", 'theme.toml, [ui.status_bar] layout = "line"',
+         **PHOSPHOR, config={(BAR, "layout"): '"line"'}),
     look("looks-centered", "Centered", '[ui.status_bar] center = "{port} {baud} {framing}"',
          **PASTEL, config=CENTERED),
-    look("looks-bare-band", "No borders, the bar as a band",
-         '[ui] show_borders = false, [ui.status_bar] layout = "band"',
-         **COLD, config={(BAR, "layout"): '"band"', ("ui", "show_borders"): "false"}),
+    look("looks-borders", "Borders",
+         '[ui] show_borders = true, [ui.status_bar] layout = "border"',
+         **COLD, config=BORDERS),
     look("looks-powerline-light", "Powerline, light", "theme.toml, the same template",
          **LIGHT, config=POWERLINE),
     look("looks-badges", "Badges", "[ui.status_bar] left, right: your own template",
@@ -1140,8 +1150,8 @@ LOOKS = [
     look("looks-minimal", "Minimal status bar", '[ui.status_bar] left = "{mode} {port}"',
          **LIGHT, config={(BAR, "left"): '"[{mode}](main bold) {port}"', (BAR, "center"): "''",
                           (BAR, "right"): '"[{time}](muted)"'}),
-    look("looks-bare", "No borders", "[ui] show_borders = false, show_scrollbar = false",
-         config={("ui", "show_borders"): "false", ("ui", "show_scrollbar"): "false"}),
+    look("looks-bare", "Bare", '[ui] show_scrollbar = false, layout = "line"',
+         config={("ui", "show_scrollbar"): "false", (BAR, "layout"): '"line"'}),
 ]
 
 SCENARIOS = {

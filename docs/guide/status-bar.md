@@ -61,19 +61,19 @@ left = '''
     [ {port}](link prio=3)\
     [ |](device?muted:hide prio=3)\
     [ ](device?:hide prio=2)\
-    [{baud}](primary prio=2)\
+    [{baud}](text prio=2)\
     [ ](device?:hide prio=4)\
-    [{framing}](prio=4)\
+    [{framing}](text prio=4)\
     [ |](term?muted:hide prio=4)\
     [ {cursor_keys}](term?muted:hide prio=4)'''
 center = '''
-[◎ {trigger_count}](armed?primary:hide)\
+[◎ {trigger_count}](armed?muted:hide)\
     [ ](armed?muted:hide)\
     [∿ {plot}](plot?(frozen?(fg=warn bold):(fg=secondary)):hide prio=5)\
     [ ](plot?muted:hide prio=5)\
-    [+CR](add_cr?(fg=warn bold):hide click=toggle-add-cr)\
+    [+CR](add_cr?(fg=secondary bold):hide click=toggle-add-cr)\
     [ ](add_cr?muted:hide)\
-    [+LF](add_lf?(fg=warn bold):hide click=toggle-add-lf)\
+    [+LF](add_lf?(fg=secondary bold):hide click=toggle-add-lf)\
     [ ](add_lf?muted:hide)\
     [◀](wide?(pan_left?secondary:muted):hide click=pan-left)\
     [ ](wide?muted:hide)\
@@ -85,7 +85,7 @@ right = '''
     [ | ](muted prio=3)\
     [TX: {tx_bytes:4h}](muted prio=3)\
     [ | ](muted prio=4)\
-    [{time}](secondary prio=4) \
+    [{time}](muted prio=4) \
     [| ](clients?muted:rec?muted:mashing?muted:replaying?muted:has_scroll?muted:hide prio=3)\
     [API {clients}](clients?(client_active?(fg=api bold):api):hide prio=1)\
     [ ](clients?muted:hide prio=1)\
@@ -99,13 +99,13 @@ right = '''
     [ ](replaced?muted:hide prio=1)\
     [{scroll_pos_up}](has_scroll?muted:hide prio=2)\
     [ ](has_scroll?muted:hide prio=2)\
-    [?](borders?hide:muted click=help hover=(bg=primary fg=black))\
+    [?](borders?hide:secondary click=help hover=(bg=primary fg=black))\
     [ ](borders?hide:muted)\
-    [≡](borders?hide:muted click=settings hover=(bg=secondary fg=black))\
+    [≡](borders?hide:secondary click=settings hover=(bg=secondary fg=black))\
     [ ](borders?hide:muted)'''
 time_format = "%H:%M:%S"
 hover = "reversed"
-layout = "border"
+layout = "band"
 ```
 
 What needs you sits at the right end: the [API](api.md) clients connected
@@ -263,20 +263,19 @@ and `bg=<color>` you set either one; `fg=none` and `bg=none` clear them.
 
 ### Sweep
 
-`sweep=<color>` draws the block on the bar's background and moves a cell of
-that color from one end of the block to the other and back, slowing down as
-it reaches each end, the cells it just left fading behind it, every cell
-keeping 8% of the color at least. The text is in the bar's background color
-on the bright cells and in the sweep's color on the others, so it reads all the
-way. The sweep takes over the block's other colors: the default mode badge
+`sweep=<color>` draws the block on the bar's background and moves a soft
+light of that color from one end of the block to the other and back, slowing
+down as it reaches each end, every cell keeping 4% of the color at least. The
+text is in the sweep's color, lighter under the light (darker on a light bar).
+The sweep takes over the block's other colors: the default mode badge
 sweeps in the palette's `api` color while an [API](api.md) client is at
 work (`client_active`), over the prefix and copy mode colors too, so you see a
 script or an agent at work at a glance; the badge's text still says `COPY`,
 `SRCH` or `MARK`.
 
-It takes any color above; the trail fades only when the color and the
-bar's background are both `#RRGGBB`, else the head and the cell behind it
-show and the rest stays plain.
+It takes any color above; the light is soft only when the color and the
+bar's background are both `#RRGGBB`, else its brightest cells take the color
+and the rest stays plain.
 
 The bar is drawn again 25 times a second only while a block sweeps.
 `animations = false` in [`[ui]`](settings.md#ui) stops every sweep.
@@ -374,11 +373,12 @@ They react to clicks too:
 | Layout | Where |
 | --- | --- |
 | `line` | A row of its own, plain text on the UI background |
-| `band` | A row filled with the `status_bar` background |
-| `border` (default) | In the bottom border of the last box: the input box in line mode, the history in terminal mode (a search bar then takes a row above it) |
+| `band` (default) | A row filled with the `status_bar` background |
+| `border` | In the bottom border of the last box: the input box in line mode, the history in terminal mode (a search bar then takes a row above it) |
 | `box` | In a box of its own, 3 rows high |
 
-`border` and `box` need borders; without them, they fall back to `line`.
+`border` and `box` need [borders](settings.md#borders); without them, they
+fall back to `line`.
 With borders on, `line` and `band` are inset by one column on each side.
 
 ## Time format

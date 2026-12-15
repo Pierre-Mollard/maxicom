@@ -764,7 +764,19 @@ pub fn wrap_line_by_words(
         };
         let available_width = row_width.saturating_sub(current_row_width);
 
-        if !token.is_whitespace && token.visual_width > available_width && current_row_width > 0 {
+        // a word too long for any row is cut beside the gutter, which would be left alone on
+        // its row otherwise
+        let only_gutter =
+            sub_lines.is_empty() && gutter_chars > 0 && current_row_chars == gutter_chars;
+        let cut_after_gutter = only_gutter
+            && !token.is_whitespace
+            && token.visual_width > available_width.max(continuation_width);
+
+        if !token.is_whitespace
+            && token.visual_width > available_width
+            && current_row_width > 0
+            && !cut_after_gutter
+        {
             let is_first = sub_lines.is_empty();
             let g_chars = if is_first {
                 gutter_chars.min(current_row_chars)
@@ -787,7 +799,7 @@ pub fn wrap_line_by_words(
         } else {
             continuation_width
         };
-        if token.visual_width > row_width && current_row_width == 0 {
+        if cut_after_gutter || (token.visual_width > row_width && current_row_width == 0) {
             // a word wider than a whole row: cut it char by char over as many rows as needed
             for part in parts.by_ref().take(token.part_count) {
                 let text: &str = &part.content;
@@ -1006,11 +1018,13 @@ pub fn wrap_line_by_chars(
 }
 
 /// What starts the continuation rows of a wrapped line (`wrap_indent`): nothing, the indent
-/// prefix, or the indent prefix after blanks as wide as the timestamp
+/// prefix, or the indent prefix after blanks as wide as the timestamp. The marks' own column
+/// (`marks_in_gutter`) starts them all, as a border would
 pub fn continuation_indent(settings: &SettingsConfig) -> String {
     let prefixes = settings.line_prefixes();
     let base_prefix = match settings.line_mode.wrap_indent {
-        PrefixWrapBehavior::None => "",
+        PrefixWrapBehavior::None if !settings.marks_in_gutter() => "",
+        PrefixWrapBehavior::None => &prefixes.indent,
         PrefixWrapBehavior::Prefix | PrefixWrapBehavior::Timestamp => &prefixes.indent,
     };
 

@@ -28,7 +28,7 @@ use crate::{
     comments::{Changes, Comment},
     configs::{
         KeywordHighlight, LineDisplayMode, Mode, SettingsConfig, ThemeConfig, WrapMode,
-        settings::{BORDER_PARTIAL, BORDER_WRAP, PrefixWrapBehavior},
+        settings::{BORDER_PARTIAL, BORDER_WRAP},
     },
     glyphs::drawn_rows,
     ui::{
@@ -1345,7 +1345,8 @@ fn draw_row_marks(
     }
 
     // a mark's letter where the rows' markers are, next to the text: the prefix's first column
-    // (the timestamp's bar or the inset prefix), else the left border; on the line's first
+    // (the timestamp's bar, the inset prefix or the marks' own column), else the left border;
+    // on the line's first
     // row shown, its wrapped row on top when its first one is above the view; never over the
     // text
     if !settings.ui.marks.letters {
@@ -1378,20 +1379,7 @@ fn draw_row_marks(
 /// Columns a continuation row (a wrapped entry's second row and after) starts in, before its
 /// spans: where the copy cursor and a mouse click count from
 fn continuation_indent_width(settings: &SettingsConfig) -> usize {
-    let prefixes = settings.line_prefixes();
-    match settings.line_mode.wrap_indent {
-        PrefixWrapBehavior::None => 0,
-        PrefixWrapBehavior::Prefix => prefixes.indent.width(),
-        PrefixWrapBehavior::Timestamp => {
-            let prefix_w = prefixes.line.width();
-            let ts_width = if settings.show_timestamps {
-                settings.line_gutter_width().saturating_sub(prefix_w)
-            } else {
-                0
-            };
-            ts_width + prefixes.indent.width()
-        }
-    }
+    continuation_indent(settings).width()
 }
 
 /// Where each screen row's chars are, for mouse clicks (MAX-113): the same walk as the copy

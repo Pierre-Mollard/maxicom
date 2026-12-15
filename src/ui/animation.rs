@@ -35,7 +35,7 @@ fn swing(step: u64) -> f32 {
 /// A head swinging over the `span` cells after `start` in `levels` (MAX-298), round them, its
 /// trail where it was over the last `trail` steps, fading: squeezed at a turn, behind it
 /// whichever way it goes. Each cell keeps the brightest it gets
-pub fn swing_into(levels: &mut [f32], (start, span): (usize, usize), trail: u64, step: u64) {
+fn swing_into(levels: &mut [f32], (start, span): (usize, usize), trail: u64, step: u64) {
     if levels.is_empty() {
         return;
     }
@@ -66,12 +66,20 @@ pub fn comet_base(step: u64) -> f32 {
 /// The color of a border cell `level` bright (`comet_levels`) at `step`: the comets' `color`
 /// over `dark` by the base, the brighter cells toward `color` itself, the heads past it
 /// toward white. `color` itself when no blend is possible
-pub fn comet_color(color: Color, dark: Color, level: f32, step: u64) -> Color {
+fn comet_color(color: Color, dark: Color, level: f32, step: u64) -> Color {
     let base = comet_base(step);
     let over = base + (1.0 - base) * level;
     (blend(dark, color, over))
         .and_then(|cell| blend(cell, Color::Rgb(255, 255, 255), COMET_GLOW * level * level))
         .unwrap_or(color)
+}
+
+/// How lit cell `at` of a row of `cells` is at `step`, 0 to 1: a soft light `reach` cells wide
+/// each way, fading evenly, swinging from one end to the other and back with the comets. It
+/// moves by less than a cell, so it glides where a lit cell would jump
+pub fn soft_light(at: usize, cells: usize, reach: f32, step: u64) -> f32 {
+    let head = swing(step) * cells.saturating_sub(1) as f32;
+    (1.0 - (at as f32 - head).abs() / reach).max(0.0)
 }
 
 /// `over` laid on `under` at `level` (0 none, 1 all), when both are RGB
@@ -81,6 +89,18 @@ pub fn blend(under: Color, over: Color, level: f32) -> Option<Color> {
     };
     let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * level).round() as u8;
     Some(Color::Rgb(mix(r1, r2), mix(g1, g2), mix(b1, b2)))
+}
+
+/// The text and background of a cell lit by `color` over `behind`: the background takes
+/// `level` of `color`, the text goes `ink` of the way from `color` to white, or to black on a
+/// light `behind`. None when no blend is possible
+pub fn lit_colors(color: Color, behind: Color, level: f32, ink: f32) -> Option<(Color, Color)> {
+    let bg = blend(behind, color, level)?;
+    let far = match behind {
+        Color::Rgb(r, g, b) if u16::from(r) + u16::from(g) + u16::from(b) > 382 => 0,
+        _ => 255,
+    };
+    Some((blend(color, Color::Rgb(far, far, far), ink)?, bg))
 }
 
 /// The cells around `area`, clockwise from its top-left corner: the top row, the right

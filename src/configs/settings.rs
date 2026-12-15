@@ -435,7 +435,7 @@ pub enum PrefixWrapBehavior {
 /// Where line mode marks its rows (full line, wrapped row, partial RX line): inside the pane
 /// with the `inset_prefix` strings, in the left border with border glyphs, or nowhere. With
 /// timestamps on, a `│` bar follows the timestamp in every mode and is the border `border`
-/// marks
+/// marks; with neither timestamps nor borders, `border` marks a column of its own
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum PrefixPlace {
@@ -971,8 +971,8 @@ impl Default for TerminalModeConfig {
 #[serde(rename_all = "lowercase")]
 pub enum StatusBarLayout {
     Line,
-    Band,
     #[default]
+    Band,
     Border,
     Box,
 }
@@ -997,9 +997,9 @@ impl Default for StatusBarConfig {
                 "[ {port}](link prio=3)",
                 "[ |](device?muted:hide prio=3)",
                 "[ ](device?:hide prio=2)",
-                "[{baud}](primary prio=2)",
+                "[{baud}](text prio=2)",
                 "[ ](device?:hide prio=4)",
-                "[{framing}](prio=4)",
+                "[{framing}](text prio=4)",
                 "[ |](term?muted:hide prio=4)",
                 "[ {cursor_keys}](term?muted:hide prio=4)",
             ]),
@@ -1007,13 +1007,13 @@ impl Default for StatusBarConfig {
             // recording, a mash, a replay and the way back live) is at the right part's end,
             // which a narrow bar keeps longest
             center: block_lines(&[
-                "[◎ {trigger_count}](armed?primary:hide)",
+                "[◎ {trigger_count}](armed?muted:hide)",
                 "[ ](armed?muted:hide)",
                 "[∿ {plot}](plot?(frozen?(fg=warn bold):(fg=secondary)):hide prio=5)",
                 "[ ](plot?muted:hide prio=5)",
-                "[+CR](add_cr?(fg=warn bold):hide click=toggle-add-cr)",
+                "[+CR](add_cr?(fg=secondary bold):hide click=toggle-add-cr)",
                 "[ ](add_cr?muted:hide)",
-                "[+LF](add_lf?(fg=warn bold):hide click=toggle-add-lf)",
+                "[+LF](add_lf?(fg=secondary bold):hide click=toggle-add-lf)",
                 "[ ](add_lf?muted:hide)",
                 "[◀](wide?(pan_left?secondary:muted):hide click=pan-left)",
                 "[ ](wide?muted:hide)",
@@ -1027,7 +1027,7 @@ impl Default for StatusBarConfig {
                 "[ | ](muted prio=3)",
                 "[TX: {tx_bytes:4h}](muted prio=3)",
                 "[ | ](muted prio=4)",
-                "[{time}](secondary prio=4) ",
+                "[{time}](muted prio=4) ",
                 "[| ](clients?muted:rec?muted:mashing?muted:replaying?muted:has_scroll?muted:hide prio=3)",
                 "[API {clients}](clients?(client_active?(fg=api bold):api):hide prio=1)",
                 "[ ](clients?muted:hide prio=1)",
@@ -1041,14 +1041,14 @@ impl Default for StatusBarConfig {
                 "[ ](replaced?muted:hide prio=1)",
                 "[{scroll_pos_up}](has_scroll?muted:hide prio=2)",
                 "[ ](has_scroll?muted:hide prio=2)",
-                "[?](borders?hide:muted click=help hover=(bg=primary fg=black))",
+                "[?](borders?hide:secondary click=help hover=(bg=primary fg=black))",
                 "[ ](borders?hide:muted)",
-                "[≡](borders?hide:muted click=settings hover=(bg=secondary fg=black))",
+                "[≡](borders?hide:secondary click=settings hover=(bg=secondary fg=black))",
                 "[ ](borders?hide:muted)",
             ]),
             time_format: String::from("%H:%M:%S"),
             hover: String::from("reversed"),
-            layout: StatusBarLayout::Border,
+            layout: StatusBarLayout::Band,
         }
     }
 }
@@ -1219,7 +1219,7 @@ impl Default for MarksConfig {
 impl Default for UiConfig {
     fn default() -> Self {
         Self {
-            show_borders: true,
+            show_borders: false,
             title_details: false,
             show_device_title: true,
             show_device_icon_name: false,
@@ -1302,6 +1302,9 @@ pub struct SettingsConfig {
     // cache
     #[serde(skip)]
     timestamp_width: usize,
+    /// Whether the last frame drew the borders, see `marks_in_gutter`
+    #[serde(skip)]
+    borders_drawn: bool,
 }
 
 impl Default for SettingsConfig {
@@ -1340,6 +1343,7 @@ impl Default for SettingsConfig {
             command_line: CommandLineConfig::default(),
             api: ApiConfig::default(),
             timestamp_width: 0,
+            borders_drawn: false,
         };
         settings.refresh_timestamp_width();
         settings
@@ -1515,6 +1519,18 @@ impl SettingsConfig {
         self.timestamp_width
     }
 
+    /// Set by `App::set_screen_size` each frame: the setting alone doesn't tell, a small
+    /// screen hides the borders (`hide_borders_below`)
+    pub fn set_borders_drawn(&mut self, drawn: bool) {
+        self.borders_drawn = drawn;
+    }
+
+    /// Whether `prefix_place = "border"` has no border to mark: no timestamp bar, no left
+    /// border. The marks then get a column of their own, blank on the lines
+    pub fn marks_in_gutter(&self) -> bool {
+        self.markers_in_border() && !self.borders_drawn
+    }
+
     pub fn line_gutter_width(&self) -> usize {
         let mut width = 0;
 
@@ -1530,7 +1546,8 @@ impl SettingsConfig {
     /// The prefixes line mode rows start with: the `│` bar when timestamps are on (the
     /// timestamp's border), then the `inset_prefix` strings in `inset`. In `border` the bar
     /// takes the border glyphs; without timestamps there is no bar and the render marks the
-    /// left border cell instead (`markers_in_border`), nothing when there is no left border
+    /// left border cell instead (`markers_in_border`), or without borders the rows start with
+    /// a column for the glyphs (`marks_in_gutter`)
     pub fn line_prefixes<'a>(&'a self) -> LinePrefixes<'a> {
         let bar = if self.show_timestamps {
             BORDER_LINE
@@ -1559,6 +1576,12 @@ impl SettingsConfig {
                 indent: Cow::Borrowed(BORDER_WRAP),
                 partial: Cow::Borrowed(BORDER_PARTIAL),
                 separator: BORDER_LINE,
+            },
+            PrefixPlace::Border if self.marks_in_gutter() => LinePrefixes {
+                line: Cow::Borrowed(" "),
+                indent: Cow::Borrowed(BORDER_WRAP),
+                partial: Cow::Borrowed(BORDER_PARTIAL),
+                separator: "",
             },
             PrefixPlace::Border | PrefixPlace::None => LinePrefixes {
                 line: Cow::Borrowed(bar),

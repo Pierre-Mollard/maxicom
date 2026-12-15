@@ -50,6 +50,7 @@ impl Harness {
         // the rows the tests expect have no border and a 2-column inset "│ " prefix,
         // whatever the defaults, and their small screens aren't compact (MAX-136)
         settings.ui.show_borders = false;
+        settings.ui.status_bar.layout = crate::configs::StatusBarLayout::Border;
         settings.line_mode.prefix_place = crate::configs::settings::PrefixPlace::Inset;
         settings.line_mode.inset_prefix = crate::configs::settings::InsetPrefix {
             line: String::from("│ "),
@@ -1085,16 +1086,89 @@ fn border_prefix_marks_the_left_border() {
     assert!(rows[short + 4].starts_with("│ "), "{rows:#?}");
 }
 
-/// `border` with no left border: nothing marks the rows, the text starts at column 0.
+/// `border` with no left border: the rows start with a column of their own for the marks,
+/// blank on a line and on the rows with no text, `┆` on the wrapped row, `╎` on the partial
+/// line. The same when the screen's size hides the borders.
 #[test]
-fn border_prefix_without_borders_marks_nothing() {
-    let rows = prefix_rows(|_| {});
-    let short = rows.iter().position(|row| row.contains("short")).unwrap();
-    assert!(rows[short].starts_with("short"), "{rows:#?}");
-    assert!(rows[short + 1].starts_with("word word"), "{rows:#?}");
-    assert!(!rows[short + 2].starts_with(['┆', '│']), "{rows:#?}");
-    assert!(rows[short + 3].starts_with("part"), "{rows:#?}");
-    assert!(rows[short + 4].trim().is_empty(), "{rows:#?}");
+fn border_prefix_without_borders_has_its_column() {
+    let hidden = |s: &mut SettingsConfig| {
+        s.ui.show_borders = true;
+        s.ui.hide_borders_below = [60, 16];
+    };
+    for rows in [prefix_rows(|_| {}), prefix_rows(hidden)] {
+        let short = rows.iter().position(|row| row.contains("short")).unwrap();
+        assert!(rows[short].starts_with(" short"), "{rows:#?}");
+        assert!(rows[short + 1].starts_with(" word word"), "{rows:#?}");
+        assert!(rows[short + 2].starts_with("┆word"), "{rows:#?}");
+        assert!(rows[short + 3].starts_with("╎part"), "{rows:#?}");
+        assert!(rows[short + 4].trim().is_empty(), "{rows:#?}");
+    }
+}
+
+/// The marks' own column stands for the left border: without borders, every row is the one
+/// drawn with them, marks, wraps and mouse columns included, only `│` is blank.
+/// How: the same lines on a 40-column screen, both 38 wide for the text (the scrollbar is in
+/// the right border, else in a column), in each wrap mode, indent and a few display modes: a
+/// word longer than a row, spaces before text, wide chars, a partial line.
+#[test]
+fn marks_column_stands_for_the_left_border() {
+    use crate::app::types::RowChars;
+    use crate::configs::settings::{PrefixPlace, PrefixWrapBehavior as Indent, WrapMode};
+    let draw = |borders: bool, display, wrap, indent| {
+        let mut h = Harness::line_mode_with(display, 40, 120, |s| {
+            s.line_mode.prefix_place = PrefixPlace::Border;
+            s.line_mode.wrap_mode = wrap;
+            s.line_mode.wrap_indent = indent;
+            s.ui.show_borders = borders;
+        });
+        h.feed(b"short\r\n\r\n");
+        h.feed(format!("{}\r\n", "word ".repeat(10)).as_bytes());
+        for len in [37, 38, 39, 76, 77, 100] {
+            h.feed(format!("{}\r\n", "x".repeat(len)).as_bytes());
+        }
+        h.feed(format!("  {} end\r\n", "y".repeat(50)).as_bytes());
+        h.feed(format!("{}\r\n", "日".repeat(30)).as_bytes());
+        h.feed("z".repeat(45).as_bytes());
+        h.app.line_mode.add_mark_at('a', 2);
+        let rows = h.draw();
+        let top = h.app.frame_areas().content.y as usize;
+        let text: Vec<String> = (rows[top..top + 50].iter())
+            .map(|row| {
+                let first = row.chars().next().map(|c| if c == '│' { ' ' } else { c });
+                let rest = row.chars().skip(1).take(38);
+                first.into_iter().chain(rest).collect()
+            })
+            .collect();
+        // the char under each screen column, as the mouse finds it
+        let left = h.app.frame_areas().content.x;
+        let clicks: Vec<_> = (h.app.frame_map().text_rows[..50].iter())
+            .map(|row| {
+                row.as_ref().map(|row| match &row.chars {
+                    RowChars::Cols { cols, .. } => {
+                        let cols = cols.iter().map(|&(col, idx)| (col + left, idx));
+                        (row.line_idx, cols.collect::<Vec<_>>())
+                    }
+                    RowChars::Grid { .. } => panic!("line mode rows are cols"),
+                })
+            })
+            .collect();
+        (text, clicks)
+    };
+    for display in [
+        LineDisplayMode::Pretty,
+        LineDisplayMode::Raw,
+        LineDisplayMode::Hex,
+    ] {
+        for wrap in [WrapMode::Word, WrapMode::Char, WrapMode::Truncate] {
+            for indent in [Indent::Timestamp, Indent::Prefix, Indent::None] {
+                let case = format!("{display:?} {wrap:?} {indent:?}");
+                let (with, with_clicks) = draw(true, display, wrap, indent);
+                let (without, clicks) = draw(false, display, wrap, indent);
+                assert_eq!(without, with, "{case}");
+                assert_eq!(clicks, with_clicks, "{case}");
+            }
+        }
+    }
 }
 
 /// `border` with timestamps: the marks go in the column after the timestamp, merged with
@@ -8878,7 +8952,30 @@ fn compact_screen() {
     assert_eq!(h.app.frame_areas().content, Rect::new(0, 0, 25, 5));
 }
 
-/// MAX-181: with the default `[ui]`, terminal mode keeps its borders on 80x24 (a 78x22
+/// The default `[ui]` has no borders: the view starts at the top left corner, the status bar
+/// is a band under it, filled edge to edge, and only the scrollbar takes a column.
+/// How: terminal mode at 80x24, the cells of the first row and of the bar.
+#[test]
+fn default_look_has_no_borders_and_a_band() {
+    use ratatui::layout::Rect;
+    let mut h = Harness::line_mode_with(LineDisplayMode::Pretty, 80, 24, |s| {
+        s.mode = Mode::Terminal;
+        s.ui = crate::configs::settings::UiConfig::default();
+    });
+    h.app
+        .terminal_mode
+        .process_rx(TextEncoding::Utf8, b"\x1b[1;1Hfirst");
+    let rows = h.draw();
+    assert!(rows[0].starts_with("first"), "{:?}", rows[0]);
+    assert_eq!(h.app.frame_areas().content, Rect::new(0, 0, 79, 23));
+    assert!(rows[23].contains("TERM") && rows[23].contains('≡'));
+    let band = h.theme.ui.status_bar.bg.unwrap();
+    let buf = h.terminal.backend().buffer();
+    assert!((0..80).all(|x| buf[(x, 23)].bg == band));
+    assert!((0..80).all(|x| buf[(x, 22)].bg != band));
+}
+
+/// MAX-181: with the borders on, terminal mode keeps them on 80x24 (a 78x22
 /// view, the status bar in the bottom border) down to 60x16; below, the status bar is a
 /// row of its own and the scrollbar a column, down to 30x6 and 40x10. A hidden status bar
 /// shows over the view's last row while the prefix is on, the view keeping its size.
@@ -8890,6 +8987,8 @@ fn default_compact_thresholds() {
     let mut h = Harness::line_mode_with(LineDisplayMode::Pretty, 80, 24, |s| {
         s.mode = Mode::Terminal;
         s.ui = crate::configs::settings::UiConfig::default();
+        s.ui.show_borders = true;
+        s.ui.status_bar.layout = crate::configs::StatusBarLayout::Border;
     });
     let at = |h: &mut Harness, w, rows| {
         h.terminal.backend_mut().resize(w, rows);
@@ -10045,8 +10144,9 @@ fn marked_prefix_rows(tweak: impl FnOnce(&mut SettingsConfig)) -> Vec<String> {
 
 /// MAX-164: a mark's letter goes where the rows' markers are, next to the text: on the
 /// prefix's first column (the bar after the timestamp, or the inset prefix's), with borders
-/// too; else the left border's cell. A wrapped row keeps its `┆`; with neither, no letter,
-/// the text is never covered. `[ui.marks] letters = false` shows none.
+/// too; else the left border's cell, or without borders the marks' own column. A wrapped row
+/// keeps its `┆`. With `none` and no borders there is no such place: no letter, the text is
+/// never covered. `[ui.marks] letters = false` shows none.
 /// How: the prefix rows with marks, in each place.
 #[test]
 fn mark_letters_in_the_left_column() {
@@ -10057,6 +10157,14 @@ fn mark_letters_in_the_left_column() {
     assert!(rows[short + 2].starts_with("┆word"), "{rows:#?}");
 
     let rows = marked_prefix_rows(|_| {});
+    let short = rows.iter().position(|row| row.contains("short")).unwrap();
+    assert!(rows[short].starts_with("bshort"), "{rows:#?}");
+    assert!(rows[short + 1].starts_with("aword word"), "{rows:#?}");
+    assert!(rows[short + 2].starts_with("┆word"), "{rows:#?}");
+
+    let rows = marked_prefix_rows(|s| {
+        s.line_mode.prefix_place = crate::configs::settings::PrefixPlace::None;
+    });
     let short = rows.iter().position(|row| row.contains("short")).unwrap();
     assert!(rows[short].starts_with("short"), "{rows:#?}");
     assert!(rows[short + 1].starts_with("word word"), "{rows:#?}");
@@ -10099,7 +10207,8 @@ fn mark_letters_in_the_left_column() {
 }
 
 /// MAX-164: in terminal mode a mark's letter goes on the bar after the row's time, with
-/// borders too; without timestamps in the left border's cell; with neither, none.
+/// borders too; without timestamps in the left border's cell; with neither, none (the row's
+/// first cell is tinted, `terminal_marks_tint_the_first_cell`).
 /// How: three lines, b on the first, a on the cursor's; with borders, with timestamps, both.
 #[test]
 fn terminal_mark_letters_in_the_left_column() {
@@ -10419,11 +10528,12 @@ fn active_client_runs_the_comets() {
 }
 
 /// MAX-298 (step 3): a client's narration shows in a banner at the top of the view, centered,
-/// its name on the top border and its text under it, as dim as the border; the comets run on
-/// it, the frame asking for the next one; it opens no popup; three banners at most; with `[ui] narration_banner`
-/// off none shows.
-/// How: a 60x16 line-mode view with borders, client `agent` narrating; four more clients
-/// narrating; the setting off.
+/// with no border: its name and its text on one row lit by the `api` color, half a row of
+/// margin over and under it; it's still and opens no popup. A text too long for it slides, the
+/// frame asking for the next one, cut with the animations off; three banners at most; with `[ui]
+/// narration_banner` off none shows.
+/// How: a 60x16 line-mode view with borders, client `agent` narrating; a long text, with the
+/// animations then without; four more clients narrating; the setting off.
 #[test]
 fn narration_banner() {
     let mut h = Harness::line_mode_with(LineDisplayMode::Pretty, 60, 16, |s| {
@@ -10435,21 +10545,45 @@ fn narration_banner() {
     };
     h.app.client_connected(1);
     h.app.client_named(1, "agent");
+    h.feed(format!("{}\r\n", "text ".repeat(100)).as_bytes());
     narrate(&mut h, 1, "memory test 2/3");
     h.app.notifications.dismiss_all();
     let rows = h.draw();
-    let column = |row: &str, text: &str| row.find(text).map(|at| row[..at].chars().count());
-    // a box 19 wide from column 20: the text centered in its 17 columns
-    assert_eq!(column(&rows[1], " agent "), Some(21), "{rows:#?}");
-    assert_eq!(column(&rows[2], "memory test 2/3"), Some(22), "{rows:#?}");
-    assert_eq!(column(&rows[3], "└"), Some(20), "{rows:#?}");
+    // a blank column on each side, the view's text around
+    for row in &rows[1..4] {
+        let cells: Vec<char> = row.chars().collect();
+        assert_eq!((cells[15], cells[43]), (' ', ' '), "{rows:#?}");
+        assert!(cells[10..15].iter().any(|&c| c != ' '), "{rows:#?}");
+    }
+    let part = |row: &str| row.chars().skip(16).take(27).collect::<String>();
+    assert_eq!(part(&rows[1]), "▄".repeat(27), "{rows:#?}");
+    assert_eq!(part(&rows[2]), "  agent · memory test 2/3  ", "{rows:#?}");
+    assert_eq!(part(&rows[3]), "▀".repeat(27), "{rows:#?}");
     assert!(h.app.frame_map().popup.is_none());
-    assert!(h.app.frame_map().animated.is_some());
-    // the text as dim as the border's cells no comet is on
+    assert!(h.app.frame_map().animated.is_none());
+    // lit from end to end, the margin's half rows in the same color; nothing beside it
     let buf = h.terminal.backend().buffer().clone();
-    let text_fg = buf[(22, 2)].fg;
-    let border: Vec<_> = (20..39).map(|x| buf[(x, 3)].fg).collect();
-    assert!(border.contains(&text_fg), "{text_fg:?} {border:?}");
+    let plain = buf[(15, 2)].bg;
+    assert!((16..43).all(|x| buf[(x, 2)].bg != plain && buf[(x, 1)].fg == buf[(x, 2)].bg));
+    assert!(
+        (16..43).all(|x| buf[(x, 2)].bg == buf[(16, 2)].bg),
+        "one color"
+    );
+    assert_eq!(buf[(43, 2)].bg, plain);
+
+    let long = format!("flashing {} done", "the image ".repeat(8));
+    narrate(&mut h, 1, &long);
+    h.app.notifications.dismiss_all();
+    let rows = h.draw();
+    assert!(has(&rows, "agent · flashing the image"), "{rows:#?}");
+    assert!(!has(&rows, "…"), "{rows:#?}");
+    assert!(h.app.frame_map().animated.is_some());
+    h.app.settings_mut().ui.animations = false;
+    let rows = h.draw();
+    assert!(has(&rows, "…  "), "{rows:#?}");
+    assert!(h.app.frame_map().animated.is_none());
+    h.app.settings_mut().ui.animations = true;
+    narrate(&mut h, 1, "memory test 2/3");
 
     for conn in 2..=5 {
         h.app.client_connected(conn);
@@ -13988,7 +14122,7 @@ fn terminal_comment_rows_in_copy_mode_and_folded() {
 }
 
 /// MAX-297: on the live view, a row holding comments gets the bar in the left border's cell,
-/// in the color of who wrote it; none without borders. Scrolled up, the rows show from the
+/// in the color of who wrote it. Scrolled up, the rows show from the
 /// border's cell with `comments.bar = "border"`.
 /// How: `terminal_commented` with borders, live; then scrolled up 3, the bar in the border
 #[test]
@@ -14010,6 +14144,85 @@ fn terminal_live_bars_and_bar_in_the_border() {
     assert!(
         rows.iter().any(|row| row.starts_with("┃about line 25")),
         "{rows:#?}"
+    );
+}
+
+/// The live view without borders: a row holding comments gets its bar on the `│` after the
+/// time; without timestamps either, its first cell in the color of who wrote it, the device's
+/// char kept. None on the alternate screen.
+/// How: `terminal_commented`, with timestamps, without, then on the alternate screen
+#[test]
+fn terminal_live_bars_without_borders() {
+    use ratatui::style::Color;
+    let mut h = terminal_commented(30);
+    let rows = h.draw();
+    let y = row_with(&rows, "line 25");
+    assert!(rows[y as usize].starts_with("line 25"), "{rows:#?}");
+    let cell = h.terminal.backend().buffer()[(0, y)].clone();
+    assert_eq!((cell.bg, cell.fg), (h.theme.palette.main, Color::Black));
+    assert_ne!(bg_at(&h, (1, y)), Some(h.theme.palette.main));
+    assert_ne!(bg_at(&h, (0, y - 1)), Some(h.theme.palette.main));
+
+    h.app.settings_mut().show_timestamps = true;
+    h.app.settings_mut().timestamp_format = String::from("%M:%S");
+    h.app.settings_mut().refresh_timestamp_width();
+    let rows = h.draw();
+    let y = row_with(&rows, "line 25");
+    let after_time = |y: u16| rows[y as usize].chars().skip(5).collect::<String>();
+    assert!(after_time(y).starts_with("┃line 25"), "{rows:#?}");
+    assert!(after_time(y - 1).starts_with("│line 24"), "{rows:#?}");
+    assert_eq!(
+        h.terminal.backend().buffer()[(5, y)].fg,
+        h.theme.palette.main
+    );
+
+    h.app.settings_mut().show_timestamps = false;
+    h.app.feed_rx(b"\x1b[?1049h\x1b[Hfull screen");
+    h.draw();
+    let height = h.app.frame_areas().content.height;
+    assert!((0..height).all(|y| bg_at(&h, (0, y)) != Some(h.theme.palette.main)));
+}
+
+/// Terminal mode with neither borders nor timestamps: a marked row's first cell takes the
+/// mark's color, the device's char kept, over a comment's color; `[ui.marks] letters = false`
+/// tints none. The copy cursor and the selection are drawn over it.
+/// How: `terminal_commented`, marks on lines 24 and 25 (the commented one); line 25 selected
+#[test]
+fn terminal_marks_tint_the_first_cell() {
+    let mut h = terminal_commented(30);
+    h.draw();
+    h.app.terminal_mode.add_mark_at('a', 24);
+    h.app.terminal_mode.add_mark_at('b', 25);
+    let rows = h.draw();
+    let y = row_with(&rows, "line 25");
+    let mark = h.theme.ui.mark.fg;
+    assert!(mark.is_some());
+    assert!(rows[y as usize].starts_with("line 25"), "{rows:#?}");
+    assert_eq!(bg_at(&h, (0, y)), mark);
+    assert_eq!(bg_at(&h, (0, y - 1)), mark);
+    assert_ne!(bg_at(&h, (1, y)), mark);
+    assert_ne!(bg_at(&h, (0, y - 2)), mark);
+
+    h.app.settings_mut().ui.marks.letters = false;
+    h.draw();
+    assert_eq!(bg_at(&h, (0, y)), Some(h.theme.palette.main));
+    assert_ne!(bg_at(&h, (0, y - 1)), mark);
+    h.app.settings_mut().ui.marks.letters = true;
+
+    h.app.update(Action::CopyMode(CopyModeAction::Enter));
+    let rows = h.draw();
+    let last = row_with(&rows, "line 24");
+    while h.app.terminal_mode.copy_state().cursor.line_idx > 24 {
+        h.app.update(Action::CopyMode(CopyModeAction::MoveUp));
+    }
+    h.app.update(Action::CopyMode(CopyModeAction::SelectLine));
+    let rows = h.draw();
+    let y = row_with(&rows, "line 24");
+    let selected = h.theme.ui.selection_style(false).bg;
+    assert_eq!(
+        bg_at(&h, (0, y)),
+        selected,
+        "row {y}, was {last}: {rows:#?}"
     );
 }
 

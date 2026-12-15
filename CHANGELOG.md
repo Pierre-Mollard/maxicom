@@ -8,8 +8,41 @@ you says so in an "Upgrading" section.
 
 ## [Unreleased]
 
+### Upgrading
+
+The default look changed (see Changed). A `config.toml` and a `theme.toml`
+written before hold the old values and keep the old look. For the new one,
+set `show_borders = false` in `[ui]` and `layout = "band"` in
+`[ui.status_bar]`, and in `theme.toml` `bg = "#2D2F38"` in `[ui.status_bar]`.
+
 ### Changed
 
+- maxicom starts without borders, as minicom does: the device's text fills
+  the window, over a status bar with a background of its own. The borders are
+  two settings away, `show_borders = true` in `[ui]` and `layout = "border"`
+  in `[ui.status_bar]`. See
+  [Borders](https://pierre-mollard.github.io/maxicom/settings.html#borders).
+- The status bar's default background is a soft gray, `#2D2F38` (was
+  `#1E232D`), so the `band` layout shows on a dark terminal.
+- The default status bar keeps its colors for what to notice: the time and the
+  armed triggers are gray, the line settings white, `+CR`, `+LF` and
+  the `?` and `≡` buttons yellow. A link is no longer given a purple close to the
+  `api` color. A `config.toml` written before keeps its bar: remove `left`,
+  `center` and `right` from `[ui.status_bar]` for the new one.
+- What an agent or a program narrates shows in a popup with no border, on a
+  soft purple, its name before its text. A text too long for it slides by,
+  where it was cut.
+- The mode badge's sweep is a soft light gliding across the badge, where a
+  lit cell jumped from one letter to the next.
+- Line mode without borders nor timestamps keeps a column on the left for the
+  row marks (`┆` a wrapped row, `╎` the line still coming in) and the letters
+  of your marks, which had nowhere to show. `prefix_place = "none"` in
+  `[line_mode]` gives the column back to the text.
+- Terminal mode without borders nor timestamps shows your marks and the
+  comments: the row's first character takes their color behind it. With
+  timestamps only, a comment's bar goes after the time.
+- In line mode, a word longer than a row is cut beside the row's prefix, no
+  longer leaving the prefix alone on its row.
 - The session backup and the recordings are written by a thread of their
   own, so a slow or stuck disk (a network drive) no longer freezes the screen
   or stops maxicom reading the device. The backup's folder and files are made

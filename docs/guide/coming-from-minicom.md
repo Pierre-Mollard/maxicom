@@ -8,6 +8,10 @@ Every key can be changed in `keymap.toml`; delete the file to get these
 defaults back. Note that `c` and `C` (Shift-c) are two different keys, see
 [how keys are written](introduction.md#how-keys-are-written).
 
+The screen is laid out as minicom's: the device's text, and a status bar
+under it. The [borders](settings.md#borders) some of this guide's screenshots
+have are off until you turn them on.
+
 ## Keys
 
 | `Ctrl-a` + | minicom           | maxicom                          |

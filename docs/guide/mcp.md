@@ -17,16 +17,18 @@ order, and maxicoms can come and go while the agent runs.
 </video>
 
 In this session, OpenCode is on the left and maxicom on the right, on U-Boot
-running in QEMU. It's a real session, in real time, about two minutes long.
-OpenCode was asked why the board doesn't boot, and to comment each line that
-mattered as it went. It:
+running in QEMU. maxicom has its [borders](settings.md#borders) on here, off
+by default, as they light up while the agent works. It's a real session, in
+real time, about two minutes long. OpenCode was asked why the board doesn't
+boot, and to comment each line that mattered as it went. It:
 
-- restarts the board and stops the autoboot at U-Boot's prompt, saying in
-  maxicom what it is doing
-- reads the boot command, the boot devices and the boot methods
-- runs the boot command, and finds that QEMU supplies no kernel
+- reads the boot log already there, saying in maxicom what it is doing
 - marks the `fatal: no kernel available` line `f`, and adds a trigger that
   marks it again next time
+- restarts the board and stops the autoboot at U-Boot's prompt
+- reads the boot command and the boot order, scans for something to boot,
+  and finds that QEMU supplies no kernel: the trigger marks the line again
+- lists the boot devices, to check there is no other
 - leaves a comment under each line it interpreted, in its own color
   ([Comments](comments.md))
 
@@ -203,7 +205,7 @@ level:
 | Tool | Does |
 | --- | --- |
 | `work` | Says the agent starts its work (`working` true), so maxicom shows it at work between its calls, or that it's done (`working` false) with an `outcome` and its `level`, which stay in the agent's notification box |
-| `narrate` | Shows a line saying what the agent is doing in a box at the top of the view, until it narrates again or sends an empty text |
+| `narrate` | Shows a line saying what the agent is doing in a popup at the top of the view, until it narrates again or sends an empty text |
 
 With `run`, the agent can also leave [comments](comments.md) under the lines
 it talks about, in both modes: `comment-at 42 "the sensor stopped answering
@@ -258,7 +260,7 @@ An agent driving your board for minutes should say so. With `work`, it
 starts its work before a run of steps, a test or a flash and boot, and the
 animations keep going until it says it's done, even while it thinks between
 two calls. With `narrate`, it shows the step it is on, "memory test 2/3",
-in a box at the top of the view. When it's done, the narration goes and
+in a popup at the top of the view. When it's done, the narration goes and
 the outcome it gives, "3/3 passed", stays in its notification box for you
 to read later.
 

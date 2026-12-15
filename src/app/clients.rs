@@ -27,6 +27,8 @@ pub struct Client {
     pub last_read: Option<Instant>,
     pub work: Option<Instant>,
     pub narration: Option<String>,
+    /// The animation step its narration came at: a long one slides from its start
+    narrated_at: u64,
     announced: bool,
     said: Option<String>,
 }
@@ -69,6 +71,7 @@ impl App {
             last_read: None,
             work: None,
             narration: None,
+            narrated_at: 0,
             announced: false,
             said: None,
         };
@@ -188,9 +191,13 @@ impl App {
         let Origin::Client { conn, .. } = origin else {
             return Note::warn("narrate is for API clients: it shows what one is doing");
         };
+        let step = self.animation_step();
         let Some(client) = self.clients.get_mut(conn) else {
             return Note::warn("No such API client");
         };
+        if text != client.narration {
+            client.narrated_at = step;
+        }
         let note = match (&text, &client.narration) {
             (Some(_), _) => "Narration shown",
             (None, Some(_)) => "Narration ended",
@@ -200,8 +207,9 @@ impl App {
         Note::info(note)
     }
 
-    /// What the clients narrate (MAX-298), by connection: each one's label and text
-    pub fn narrations(&self) -> Vec<(String, &str)> {
+    /// What the clients narrate (MAX-298), by connection: each one's label, text and the
+    /// animation step it came at
+    pub fn narrations(&self) -> Vec<(String, &str, u64)> {
         let mut narrations: Vec<_> = (self.clients.iter())
             .filter_map(|(&conn, client)| {
                 let text = client.narration.as_deref()?;
@@ -209,12 +217,12 @@ impl App {
                     .name
                     .clone()
                     .unwrap_or_else(|| format!("client {conn}"));
-                Some((conn, label, text))
+                Some((conn, label, text, client.narrated_at))
             })
             .collect();
         narrations.sort_by_key(|(conn, ..)| *conn);
         (narrations.into_iter())
-            .map(|(_, label, text)| (label, text))
+            .map(|(_, label, text, at)| (label, text, at))
             .collect()
     }
 

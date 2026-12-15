@@ -56,7 +56,7 @@ For each scenario:
 
 1. **A throwaway home.** `target/screenshots/<name>/` becomes `HOME`, and the
    `XDG_*` variables are unset. maxicom writes its default config files there,
-   which the scenario then adjusts: `mode = "line"`, a `links.toml`, a
+   which the scenario then adjusts: `mode = "line"` with the borders on (`LINE`), a `links.toml`, a
    `triggers.toml`, past sessions in the cache.
 2. **Fake devices.** A pty plays the role of a serial port, fed line by line
    by a thread: an ESP32 boot log, a board's shell, a full-screen process
@@ -116,6 +116,18 @@ image.
 
 The README's MCP demo isn't one of them: it's a real agent session,
 recorded once by [tools/demo](../demo/README.md).
+
+## With or without borders
+
+maxicom starts without borders, and the images show it that way, with two
+exceptions. Each one says so where it's shown:
+
+- **Line mode** (`LINE` holds `BORDERS`): the boxes set the input line apart
+  from the history.
+- **The MCP demo** ([tools/demo](../demo/README.md)): the borders light up
+  while the agent works.
+
+Some of the looks have them too, named in their captions.
 
 ## Adding a scenario
 

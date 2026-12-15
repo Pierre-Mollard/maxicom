@@ -635,8 +635,8 @@ them get a warning.
 | --- | --- |
 | `work start` | Keeps the program shown at work between its calls |
 | `work done [level] [outcome]` | Ends its work, with how it went in the program's notification box: `work done warn "2/3 panics recovered"` |
-| `narrate <text>` | Shows what the program is doing in a box at the top of the view: `narrate "memory test 2/3"` |
-| `narrate off` | Takes the box away |
+| `narrate <text>` | Shows what the program is doing in a popup at the top of the view: `narrate "memory test 2/3"` |
+| `narrate off` | Takes the popup away |
 
 See [Working on the board](api.md#working-on-the-board) and
 [Narration](api.md#narration).

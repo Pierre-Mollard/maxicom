@@ -218,7 +218,7 @@ fn narration_comes_and_goes() {
     run_for(&mut app, 1, "narrate \"flashing\"");
     let texts = |app: &App| -> Vec<(String, String)> {
         (app.narrations().into_iter())
-            .map(|(label, text)| (label, text.to_string()))
+            .map(|(label, text, _)| (label, text.to_string()))
             .collect()
     };
     let pair = |label: &str, text: &str| (label.to_string(), text.to_string());

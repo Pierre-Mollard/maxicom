@@ -54,7 +54,8 @@ impl Default for PaletteColors {
             text_warn: Color::Red,
             text_good: Color::Green,
             unselected: Color::White,
-            links: [75, 141, 211, 117, 183, 110, 176, 152].map(Color::Indexed),
+            // no purple close to `api`: a link would look like a client's doing
+            links: [75, 115, 211, 117, 183, 110, 176, 152].map(Color::Indexed),
             api: Color::Rgb(0xb4, 0x8c, 0xff),
         }
     }
@@ -225,7 +226,7 @@ impl Default for UiStyles {
             hover: ConfigStyle::new(Style::new().add_modifier(Modifier::REVERSED)),
             status_bar: ConfigStyle::new(
                 Style::default()
-                    .bg(Color::Rgb(0x1e, 0x23, 0x2d))
+                    .bg(Color::Rgb(0x2d, 0x2f, 0x38))
                     .fg(Color::White),
             ),
             scrollbar_thumb: ConfigStyle::from_fg(Color::DarkGray),

@@ -70,8 +70,13 @@ below.
 
 A mark's letter replaces the column that marks the history's rows, on the
 line's first row on screen: the bar after the timestamp, or the inset
-prefix, or else the left border. When the line has none of these, no letter
-shows, but the scrollbar still does: the text is never covered.
+prefix, or else the left border. Without [borders](settings.md#borders),
+line mode keeps a column for it, unless `prefix_place` is `none`.
+
+Terminal mode keeps no column, so the device gets the window's full width:
+with neither borders nor timestamps, the first character of a marked row
+takes the mark's color behind it. A full-screen program isn't marked that
+way. The text is never covered.
 
 The scrollbar shows each mark's letter at its place in the whole history,
 so marks far up or down are easy to find. On the thumb, the letter takes

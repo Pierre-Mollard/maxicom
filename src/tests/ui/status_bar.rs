@@ -33,7 +33,7 @@ fn render(template: &str, app: &App) -> Vec<String> {
         .collect()
 }
 
-const BG: &str = "Some(Rgb(30, 35, 45))";
+const BG: &str = "Some(Rgb(45, 47, 56))";
 const MUTED: &str = "Some(Rgb(140, 146, 158))";
 
 fn span(text: &str, fg: &str, bg: &str, mods: &str) -> String {
@@ -64,7 +64,7 @@ fn default_left_terminal() {
             port(" /dev/ttyUSB0", "ttyUSB0"),
             span(" |", MUTED, BG, "NONE"),
             plain(" "),
-            span("115200", "Some(Cyan)", BG, "NONE"),
+            plain("115200"),
             plain(" "),
             plain("8N1"),
             span(" |", MUTED, BG, "NONE"),
@@ -158,7 +158,7 @@ fn tcp_link_has_no_baud_nor_framing() {
             port(" tcp://192.168.1.50:4000", "192.168.1.50_4000"),
             span(" |", MUTED, BG, "NONE"),
             plain(" "),
-            span("raw", "Some(Cyan)", BG, "NONE"),
+            plain("raw"),
             plain(" "),
             plain("TCP"),
             span(" |", MUTED, BG, "NONE"),
@@ -187,7 +187,7 @@ fn replay_shows_its_file_and_state() {
             port(" file://boot.raw", "boot.raw"),
             span(" |", MUTED, BG, "NONE"),
             plain(" "),
-            span("replay", "Some(Cyan)", BG, "NONE"),
+            plain("replay"),
             plain(" "),
             plain("RUN"),
             span(" |", MUTED, BG, "NONE"),
@@ -261,7 +261,7 @@ fn session_replay_shows_its_recorded_line() {
             port(" file://boot.raw", "boot.raw"),
             span(" |", MUTED, BG, "NONE"),
             plain(" "),
-            span("9600", "Some(Cyan)", BG, "NONE"),
+            plain("9600"),
             plain(" "),
             plain("7E1"),
             span(" |", MUTED, BG, "NONE"),
@@ -494,6 +494,7 @@ fn session_condition() {
 #[test]
 fn default_center_and_right() {
     let mut a = app(Mode::Terminal);
+    a.settings_mut().ui.show_borders = true;
     let d = StatusBarConfig::default();
     assert!(render(&d.center, &a).is_empty());
     assert_eq!(
@@ -503,7 +504,7 @@ fn default_center_and_right() {
             span(" | ", MUTED, BG, "NONE"),
             span("TX:    0", MUTED, BG, "NONE"),
             span(" | ", MUTED, BG, "NONE"),
-            span("TIME", "Some(Yellow)", BG, "NONE"),
+            span("TIME", MUTED, BG, "NONE"),
             plain(" "),
         ]
     );
@@ -512,9 +513,9 @@ fn default_center_and_right() {
     assert_eq!(
         right[right.len() - 4..],
         [
-            span("?", MUTED, BG, "NONE"),
+            span("?", "Some(Yellow)", BG, "NONE"),
             span(" ", MUTED, BG, "NONE"),
-            span("≡", MUTED, BG, "NONE"),
+            span("≡", "Some(Yellow)", BG, "NONE"),
             span(" ", MUTED, BG, "NONE"),
         ]
     );
@@ -527,6 +528,7 @@ fn default_center_and_right() {
 #[test]
 fn api_clients() {
     let mut a = app(Mode::Terminal);
+    a.settings_mut().ui.show_borders = true;
     let right = StatusBarConfig::default().right;
     let api = format!("Some({:?})", ThemeConfig::default().palette.api);
     let after_time = |a: &App| render(&right, a)[6..].to_vec();
@@ -552,84 +554,67 @@ fn api_clients() {
     );
 }
 
-/// MAX-286 (step 4a), MAX-298: the sweep's head swings from one end of the block to the
-/// other and back every `SWING` steps, staying longer on the cells near the ends, its trail
-/// where it was over the last steps: none at the start, behind it going right, behind it
-/// coming back; a one-cell block stays put.
-/// How: the head's cell over a swing on 6 cells; 4 cells at the start, going right, coming
-/// back; 1 cell.
+/// MAX-286 (step 4a), MAX-298: the sweep's light swings from one end of the block to the other
+/// and back every `SWING` steps. It glides: no cell changes much from a step to the next, nor
+/// from its neighbor; a one-cell block stays lit.
+/// How: the most lit cell over a swing on 6 cells, and the largest changes; 1 cell.
 #[test]
-fn sweep_goes_back_and_forth() {
-    let heads: Vec<usize> = (0..SWING)
-        .map(|step| {
-            let levels = sweep_levels(6, step);
-            levels.iter().position(|&level| level == 1.0).unwrap()
-        })
-        .collect();
-    let mut stays = [0; 6];
-    for &head in &heads {
-        stays[head] += 1;
-    }
-    assert_eq!(stays, [11, 8, 6, 6, 8, 11], "{heads:?}");
-    assert!(
-        heads.windows(2).all(|w| w[0].abs_diff(w[1]) <= 1),
-        "{heads:?}"
-    );
+fn sweep_glides_back_and_forth() {
+    let brightest = |step| {
+        let lights = sweep_lights(6, step);
+        (0..6)
+            .max_by(|&a, &b| lights[a].total_cmp(&lights[b]))
+            .unwrap()
+    };
+    let quarter = SWING / 4;
+    let path = [0, quarter, 2 * quarter + 1, 3 * quarter + 1, SWING].map(brightest);
+    assert_eq!((path[0], path[2], path[4]), (0, 5, 0), "{path:?}");
+    assert!((2..=3).contains(&path[1]) && (2..=3).contains(&path[3]));
 
-    assert_eq!(sweep_levels(4, 0), [1.0, 0.0, 0.0, 0.0]);
-    let out = sweep_levels(4, 15);
-    assert!(out[2] == 1.0 && out[1] > 0.0 && out[3] == 0.0, "{out:?}");
-    let back = sweep_levels(4, SWING - 15);
-    assert!(
-        back[2] == 1.0 && back[3] > 0.0 && back[1] == 0.0,
-        "{back:?}"
-    );
-    assert_eq!(sweep_levels(1, 9), [1.0]);
+    for step in 0..SWING {
+        let (now, next) = (sweep_lights(6, step), sweep_lights(6, step + 1));
+        let moves = now.iter().zip(&next).map(|(a, b)| (a - b).abs());
+        assert!(moves.fold(0.0, f32::max) < 0.07, "{now:?} then {next:?}");
+        let steps = now.windows(2).map(|w| (w[0] - w[1]).abs());
+        assert!(steps.fold(0.0, f32::max) < 0.2, "{now:?}");
+    }
+    assert_eq!(sweep_lights(1, 9), [1.0]);
 }
 
-/// MAX-286 (step 4a): the sweep draws over the block's own colors: each cell's background is
-/// blended from the bar's toward the sweep's color by its brightness, 8% at least
-/// (MAX-298), its text in the bar's
-/// color on the bright cells and in the sweep's on the dim ones, never mixed; on a named
-/// color the bright cells take it and the others the bar's.
-/// How: " TERM " at step 13 (head on cell 3, then 0.87, 0.54 and 0.22 behind it, none after), the block blue on cyan, the bar black, an RGB
-/// sweep then a named one.
+/// MAX-286 (step 4a): the sweep draws over the block's own colors: each cell's background goes
+/// from 4% to 65% of the sweep's color as the light comes, its text from that color
+/// toward white, black on a light bar. Where no blend is possible, the most lit cells are the
+/// bar's color on the sweep's, the others the other way round.
+/// How: " TERM " at the start (the light on the first cell, 7% of it on the last), the block
+/// blue on cyan, the bar black, white, then a named sweep.
 #[test]
-fn sweep_trail_fades() {
+fn sweep_blends_by_the_light() {
     let style = Style::default().fg(Color::Cyan).bg(Color::Blue);
-    let bar = Color::Rgb(0, 0, 0);
-    let cells = |color| -> Vec<String> {
-        (swept_spans(" TERM ", style, (color, bar), 13).iter())
-            .map(|span| format!("{}|{:?}|{:?}", span.content, span.style.fg, span.style.bg))
-            .collect()
+    let api = Color::Rgb(200, 100, 0);
+    let ends = |color, bar| {
+        let spans = swept_spans(" TERM ", style, (color, bar), 0);
+        assert_eq!(spans.len(), 6);
+        [0, 5].map(|at: usize| (spans[at].style.fg.unwrap(), spans[at].style.bg.unwrap()))
     };
+    let black = Color::Rgb(0, 0, 0);
     assert_eq!(
-        cells(Color::Rgb(200, 100, 0)),
+        ends(api, black),
         [
-            " |Some(Rgb(200, 100, 0))|Some(Rgb(44, 22, 0))",
-            "T|Some(Rgb(0, 0, 0))|Some(Rgb(108, 54, 0))",
-            "E|Some(Rgb(0, 0, 0))|Some(Rgb(174, 87, 0))",
-            "R|Some(Rgb(0, 0, 0))|Some(Rgb(200, 100, 0))",
-            "M|Some(Rgb(200, 100, 0))|Some(Rgb(16, 8, 0))",
-            " |Some(Rgb(200, 100, 0))|Some(Rgb(16, 8, 0))",
+            (Color::Rgb(255, 255, 255), Color::Rgb(130, 65, 0)),
+            (Color::Rgb(204, 111, 19), Color::Rgb(17, 9, 0)),
         ]
     );
+    let on_white = ends(api, Color::Rgb(255, 255, 255));
+    assert_eq!(on_white[0].0, black);
     assert_eq!(
-        cells(Color::Red),
-        [
-            " |Some(Red)|Some(Rgb(0, 0, 0))",
-            "T|Some(Rgb(0, 0, 0))|Some(Red)",
-            "E|Some(Rgb(0, 0, 0))|Some(Red)",
-            "R|Some(Rgb(0, 0, 0))|Some(Red)",
-            "M|Some(Red)|Some(Rgb(0, 0, 0))",
-            " |Some(Red)|Some(Rgb(0, 0, 0))",
-        ]
+        ends(Color::Red, black),
+        [(black, Color::Red), (Color::Red, black)]
     );
 }
 
 /// MAX-286 (step 4a): `sweep=<color>` draws the block a cell per span, its text kept; the
 /// default mode badge sweeps in the palette's `api` color while a client is at work
-/// (`client_active`), its head on that color with the bar's as text, over the prefix's pill
+/// (`client_active`), over the prefix's pill
 /// too, not otherwise; with `[ui] animations` off nothing sweeps.
 /// How: `[ TERM ](sweep=red)`; the default left part with no client, then a client's command
 /// just run, then the prefix on; then animations off.
@@ -654,10 +639,13 @@ fn sweep_style_word() {
     let spans = render(&left, &a);
     assert_eq!(texts(&spans[..6]), " TERM ");
     let theme = ThemeConfig::default();
-    let (api, bar) = (theme.palette.api, theme.ui.status_bar.bg.unwrap());
-    let head = format!("|Some({bar:?})|Some({api:?})|");
-    let heads = |spans: &[String]| spans[..6].iter().filter(|s| s.contains(&head)).count();
-    assert_eq!(heads(&spans), 1, "{spans:?}");
+    let bar = theme.ui.status_bar.bg.unwrap();
+    // the badge's cells each on a background of the sweep's, none on the bar's plain one
+    let sweeps = |spans: &[String]| {
+        let plain = format!("|Some({bar:?})|");
+        texts(&spans[..6]) == " TERM " && spans[..6].iter().all(|s| !s.contains(&plain))
+    };
+    assert!(sweeps(&spans), "{spans:?}");
     // every cell on the bar's background at least, in the border layout too
     assert!(
         spans[..6].iter().all(|s| !s.contains("|Some(Reset)|")),
@@ -666,7 +654,7 @@ fn sweep_style_word() {
     // over the prefix's pill: still the sweep
     a.update(Action::App(AppAction::SetPrefix(true)));
     let spans = render(&left, &a);
-    assert_eq!(heads(&spans), 1, "{spans:?}");
+    assert!(sweeps(&spans), "{spans:?}");
     a.update(Action::App(AppAction::SetPrefix(false)));
 
     a.settings_mut().ui.animations = false;

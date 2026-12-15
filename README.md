@@ -50,6 +50,21 @@
   <sub><b>Make it yours.</b> Each look above is a few lines of <a href="docs/guide/theme.md"><code>theme.toml</code></a> and <a href="docs/guide/settings.md"><code>config.toml</code></a>: the colors, the borders, and a <a href="docs/guide/status-bar.md">status bar</a> you write yourself, Powerline arrows included. <code>Ctrl-a r</code> reloads them, no restart.</sub>
 </p>
 
+**With or without borders.** maxicom starts without borders, as minicom does:
+your device's text fills the window, with a status bar under it. Some images
+below have the borders on: the line mode ones, where the boxes set the input
+line apart from the log, and the AI agent demo, where they light up while the
+agent works. For that look, change two settings in `config.toml`, then press
+`Ctrl-a r`:
+
+```toml
+[ui]
+show_borders = true
+
+[ui.status_bar]
+layout = "border"
+```
+
 ## A tour
 
 Every screenshot below comes from the [user guide](https://pierre-mollard.github.io/maxicom/), where each feature has its own page.
@@ -57,7 +72,7 @@ Every screenshot below comes from the [user guide](https://pierre-mollard.github
 <table>
   <tr>
     <td width="50%" valign="top"><img src="docs/guide/images/terminal-mode.png" alt="Terminal mode running a full-screen process viewer on a board" width="100%"><p align="center"><sub><b><a href="docs/guide/terminal-mode.md">Terminal mode</a>.</b> A full terminal emulator for shells and full-screen programs, with its scrollback.</sub></p></td>
-    <td width="50%" valign="top"><img src="docs/guide/images/line-mode.png" alt="Line mode: a boot log with timestamps, and a line being typed in the input box" width="100%"><p align="center"><sub><b><a href="docs/guide/line-mode.md">Line mode</a>.</b> For logs: each line timestamped, an input box with its own history, the same data as terminal mode.</sub></p></td>
+    <td width="50%" valign="top"><img src="docs/guide/images/line-mode.png" alt="Line mode: a boot log with timestamps, and a line being typed in the input box" width="100%"><p align="center"><sub><b><a href="docs/guide/line-mode.md">Line mode</a>.</b> For logs: each line timestamped, an input box with its own history, the same data as terminal mode. Shown with the borders on.</sub></p></td>
   </tr>
   <tr>
     <td colspan="2"><img src="docs/guide/images/terminal-dump.png" alt="Terminal mode with the dump in hex: an address selected on the screen, its bytes and the color sequences around them lit in the dump" width="100%"><p align="center"><sub><b><a href="docs/guide/raw-side-panel.md">Raw side panel</a>.</b> The bytes in hex, octal or binary beside the text. In terminal mode, select something on the screen and the bytes that drew it light up in the dump.</sub></p></td>
@@ -91,9 +106,9 @@ U-Boot in QEMU. The agent restarts it, stops the autoboot, reads how it tries
 to boot, and explains each line that matters, right where it is in the log.
 
 <p align="center">
-  <a href="https://pierre-mollard.github.io/maxicom/mcp.html"><img src="docs/guide/images/mcp-demo.gif" alt="OpenCode on the left, maxicom on the right on a U-Boot board in QEMU: the agent restarts the board, stops the autoboot, reads the boot environment and devices, runs the boot command, marks the fatal no kernel line, adds a trigger, and leaves a comment under each line it interprets, then sums up that the board needs a kernel" width="100%"></a>
+  <a href="https://pierre-mollard.github.io/maxicom/mcp.html"><img src="docs/guide/images/mcp-demo.gif" alt="OpenCode on the left, maxicom on the right on a U-Boot board in QEMU: the agent marks the fatal no kernel line, adds a trigger, restarts the board, stops the autoboot, reads the boot environment, scans for something to boot, and leaves a comment under each line it interprets, then sums up that the board needs a kernel" width="100%"></a>
   <br>
-  <sub>A real session, four times faster. <a href="https://pierre-mollard.github.io/maxicom/mcp.html">The full video</a> is in the guide, with how to set up <a href="docs/guide/mcp.md">Claude Code, OpenCode, Codex CLI or Pi</a>.</sub>
+  <sub>A real session, four times faster, with the borders on: they light up while the agent works. <a href="https://pierre-mollard.github.io/maxicom/mcp.html">The full video</a> is in the guide, with how to set up <a href="docs/guide/mcp.md">Claude Code, OpenCode, Codex CLI or Pi</a>.</sub>
 </p>
 
 `maxicom mcp` is the MCP server the agent starts. Your `[api]` settings decide

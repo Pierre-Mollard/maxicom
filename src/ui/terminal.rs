@@ -2,9 +2,9 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use ratatui::{
     Frame,
-    buffer::Buffer,
+    buffer::{Buffer, Cell},
     layout::Rect,
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Paragraph, ScrollbarState},
 };
@@ -262,9 +262,16 @@ fn draw_comment_rows(app: &App, buf: &mut Buffer, area: Rect, layout: &TermLayou
     }
 }
 
-/// On the live view, the bar of the comments under a row in the left border's cell, in the
-/// color of who wrote the first one (MAX-297); nothing without borders or on the alternate
-/// screen
+/// `color` behind a row's first cell, the device's char kept, in black: where a mark or a
+/// comment shows when the row has no border and no timestamp bar beside it
+fn tint_cell(cell: &mut Cell, color: Color) {
+    let style = Style::default().bg(color).fg(Color::Black);
+    cell.set_style(style.remove_modifier(Modifier::REVERSED));
+}
+
+/// On the live view, the bar of the comments under a row, in the color of who wrote the first
+/// one (MAX-297): in the left border's cell, else on the bar after the time, else that color
+/// behind the row's first cell; nothing on the alternate screen
 fn draw_live_bars(
     app: &App,
     buf: &mut Buffer,
@@ -273,18 +280,53 @@ fn draw_live_bars(
     theme: &ThemeConfig,
 ) {
     let left = gutter.map_or(content.x, |gutter| gutter.x);
-    if !app.show_borders() || left == 0 || app.terminal_mode.vt100_screen().alternate_screen() {
+    if app.terminal_mode.vt100_screen().alternate_screen() {
         return;
     }
+    let bar_x = if app.show_borders() && left > 0 {
+        Some(left - 1)
+    } else {
+        gutter.map(|gutter| gutter.x + app.settings().timestamp_width() as u16)
+    };
     let (top, bottom) = app.terminal_mode.visible_lines();
     for (line, y) in (top..=bottom).zip(content.top()..content.bottom()) {
         let Some(&(_, id)) = app.terminal_mode.comment_rows_at(line).first() else {
             continue;
         };
         if let Some(comment) = app.comments.iter().find(|comment| comment.id == id) {
-            buf[(left - 1, y)]
-                .set_symbol(COMMENT_BAR_IN_BORDER)
-                .set_fg(source_color(&comment.source, theme));
+            let color = source_color(&comment.source, theme);
+            match bar_x {
+                Some(x) => {
+                    buf[(x, y)].set_symbol(COMMENT_BAR_IN_BORDER).set_fg(color);
+                }
+                None => tint_cell(&mut buf[(content.x, y)], color),
+            }
+        }
+    }
+}
+
+/// The marked rows' first cell in the mark's color, when their letters have no place
+/// (`draw_mark_letters`): not on the alternate screen, a full-screen program's own
+fn draw_mark_tints(
+    app: &App,
+    buf: &mut Buffer,
+    content: Rect,
+    layout: &TermLayout,
+    theme: &ThemeConfig,
+) {
+    if !app.settings().ui.marks.letters || app.terminal_mode.vt100_screen().alternate_screen() {
+        return;
+    }
+    let marks = app.terminal_mode.marks();
+    for (&row, y) in (layout.rows().iter()).zip(content.top()..content.bottom()) {
+        if let TermRow::Device(line) = row
+            && let Some(letter) = marks.letter_at(line)
+        {
+            let color = mark_style(marks.owner(letter), theme).fg;
+            tint_cell(
+                &mut buf[(content.x, y)],
+                color.unwrap_or(theme.palette.secondary),
+            );
         }
     }
 }
@@ -347,12 +389,11 @@ fn update_comment_rows(
 }
 
 /// The grid in one piece, when no comment row is in the view (the live view, mostly): the
-/// widget over vt100 as the scroll left it, its highlights and links, and on the live view the
-/// bars of the rows holding comments, in the border
+/// widget over vt100 as the scroll left it, its highlights and links
 fn draw_grid_whole(
     app: &App,
     frame: &mut Frame,
-    (content, gutter): (Rect, Option<Rect>),
+    content: Rect,
     (theme, highlights): (&ThemeConfig, &[KeywordHighlight]),
     focused: bool,
 ) {
@@ -362,7 +403,6 @@ fn draw_grid_whole(
     let screen = app.terminal_mode.vt100_screen();
     highlight_grid(frame.buffer_mut(), content, screen, pan, highlights);
     draw_links(app, frame.buffer_mut(), content, pan, theme);
-    draw_live_bars(app, frame.buffer_mut(), content, gutter, theme);
 }
 
 /// What the mouse finds on each row of the view (MAX-113): a world line's row has its chars
@@ -633,7 +673,7 @@ pub fn render_vt100_terminal(
     let looks = (theme, highlights);
     match laid {
         true => draw_grid_runs(app, frame, content_area, &layout, looks, grid_focused),
-        false => draw_grid_whole(app, frame, (content_area, gutter), looks, grid_focused),
+        false => draw_grid_whole(app, frame, content_area, looks, grid_focused),
     }
 
     // from here on, everything finds its row through the layout
@@ -651,6 +691,12 @@ pub fn render_vt100_terminal(
     }
     if laid {
         draw_comment_rows(app, frame.buffer_mut(), content_area, &layout, comment_x);
+    } else {
+        draw_live_bars(app, frame.buffer_mut(), content_area, gutter, theme);
+    }
+    // under the selection and the cursors, and over a comment's tint: a mark wins the cell
+    if gutter.is_none() && !app.show_borders() {
+        draw_mark_tints(app, frame.buffer_mut(), content_area, &layout, theme);
     }
     if let Some(raw_area) = raw_side_area {
         raw_side::terminal::render(app, frame, raw_area, theme);
@@ -733,7 +779,8 @@ fn render_timestamp_gutter(
 }
 
 /// The history marks' letters on their rows (MAX-164), next to the text: on the timestamp
-/// gutter's `│`, else in the left border; with neither, none (never over the screen's text)
+/// gutter's `│`, else in the left border; with neither, none (never over the screen's text):
+/// `draw_mark_tints` shows the row is marked
 pub fn draw_mark_letters(
     app: &App,
     buf: &mut Buffer,
