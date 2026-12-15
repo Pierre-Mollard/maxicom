@@ -162,7 +162,7 @@ Nothing reaches the device unless one of these sends it:
 | The terminal | The answers to its queries, above | `answer_groups` |
 | Opening a link | DTR and RTS, which can reset a board | `dtr` and `rts`, see [DTR and RTS on open](links.md#dtr-and-rts-on-open) |
 | [Triggers](triggers.md) | What their rule says, when its text comes | `triggers.toml`, and `trigger add` |
-| [Profiles](profiles.md) | Their `on_load` lines when a link opens | The profiles you enable; the built-in ones start disabled |
+| [Profiles](profiles.md) | Their `on_load` lines when a link opens | The profiles you give to a link; none has one by default |
 | [Named commands](keybindings.md#named-commands) | Their command line, on their key | `keymap.toml` |
 | [Programs and agents](api.md) | What they send | The `device` level of `[api]`, off by default |
 

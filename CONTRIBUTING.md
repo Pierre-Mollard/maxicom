@@ -176,6 +176,18 @@ its chapter, and in [CHANGELOG.md](CHANGELOG.md) under Unreleased.
   mdbook serve docs --open
   ```
 
+- The French guide is in `docs/guide/fr/`, one page per English page. A change
+  to an English page goes in the French one too; technical words, keys,
+  settings and messages stay in English. `tidy` gives the headings their
+  English ids, `check` (run by CI) says what differs between the two, and
+  `build` writes both sites to `docs/book/`:
+
+  ```bash
+  python3 tools/docs/guide.py tidy
+  python3 tools/docs/guide.py check
+  python3 tools/docs/guide.py build
+  ```
+
 - Redo the guide's screenshots (`docs/guide/images/`) after a UI change, see
   [tools/screenshots](tools/screenshots/README.md) for what it needs:
 

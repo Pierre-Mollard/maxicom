@@ -194,3 +194,14 @@ html:not(.js) {
 .on-dark { display: none; }
 .navy .on-dark, .coal .on-dark, .ayu .on-dark { display: inline; }
 .navy .on-light, .coal .on-light, .ayu .on-light { display: none; }
+
+/* the link to the same page in the other language (theme/language.js) */
+.menu-bar .language-button {
+  padding: 0 10px;
+  font-size: 1.4rem;
+  color: var(--icons);
+}
+.menu-bar .language-button:hover {
+  color: var(--icons-hover);
+  text-decoration: none;
+}

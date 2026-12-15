@@ -1,5 +1,6 @@
-# The user guide as a website, built by mdBook: `mdbook serve docs` to read it
-# locally, `mdbook build docs` to write it to docs/book/
+# The user guide as a website, built by mdBook: `mdbook serve docs` to read the
+# English one locally, `python3 tools/docs/guide.py build` to write it to
+# docs/book/, with the French one in docs/book/fr/
 
 [book]
 title = "maxicom"
@@ -17,6 +18,7 @@ create-missing = false
 default-theme = "light"
 preferred-dark-theme = "navy"
 additional-css = ["theme/tokyonight.css"]
+additional-js = ["theme/language.js"]
 git-repository-url = "https://github.com/Pierre-Mollard/maxicom"
 edit-url-template = "https://github.com/Pierre-Mollard/maxicom/edit/main/docs/{path}"
 site-url = "/maxicom/"

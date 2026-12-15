@@ -83,7 +83,7 @@ line.
 | | Add CR | Add LF |
 | --- | --- | --- |
 | Key | `Ctrl-a u` | `Ctrl-a a` |
-| Settings popup | `R` | `F` |
+| Settings popup | `U` | `A` |
 | Command line | `set add-cr on\|off` | `set add-lf on\|off` |
 | `config.toml` | `add_cr = true` | `add_lf = true` |
 

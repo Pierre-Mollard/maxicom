@@ -331,7 +331,7 @@ See [Terminal mode](terminal-mode.md).
 | `byte_trace` | `true` | Record which received bytes drew which cells, to connect the screen and the raw side panel, see [The byte trace](raw-side-panel.md#the-byte-trace). Takes up to 256 bytes per `history_size` row (about 25 MB by default) and a little time on a fast link (TCP, a replay); `false` records nothing and gives the memory back |
 | `device_clipboard` | `false` | Let the device copy to your clipboard, see [Copying from the device](terminal-mode.md#copying-from-the-device) |
 | `enq_answer` | `""` | Sent back on ENQ (the answerback), nothing when empty |
-| `answer_groups` | `["status", "identity", "size", "modes"]` | Which queries are answered, none when empty, see [Answering the device's queries](terminal-mode.md#answering-the-devices-queries) |
+| `answer_groups` | `["status", "identity", "size", "modes", "focus"]` | Which queries are answered, none when empty, see [Answering the device's queries](terminal-mode.md#answering-the-devices-queries) |
 | `notify_unhandled` | `[]` | A notification counting what the terminal received but didn't handle, for these groups, see [What the terminal doesn't handle](terminal-mode.md#what-the-terminal-doesnt-handle) |
 | `mark_unhandled` | `[]` | A marker in the cell where something of these groups wasn't handled, see [Markers on the screen](terminal-mode.md#markers-on-the-screen) |
 

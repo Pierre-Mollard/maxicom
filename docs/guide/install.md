@@ -128,7 +128,7 @@ require the tag:
 
 ```bash
 gh attestation verify maxicom-x86_64-unknown-linux-musl.tar.gz \
-  --repo Pierre-Mollard/maxicom --source-ref refs/tags/v0.1.7
+  --repo Pierre-Mollard/maxicom --source-ref refs/tags/v0.1.8
 ```
 
 It fails for a file changed after the build, or built anywhere else.

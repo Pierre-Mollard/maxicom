@@ -30,7 +30,7 @@
 </p>
 
 <p align="center">
-  <a href="https://pierre-mollard.github.io/maxicom/"><b>User guide</b></a> ·
+  <a href="https://pierre-mollard.github.io/maxicom/"><b>User guide</b></a> (<a href="https://pierre-mollard.github.io/maxicom/fr/">en français</a>) ·
   <a href="#a-tour">A tour</a> ·
   <a href="#ai-agents">AI agents</a> ·
   <a href="#features">Features</a> ·
@@ -187,8 +187,9 @@ most: [Quick start](docs/guide/quick-start.md).
 ## Documentation
 
 The user guide is online at
-[pierre-mollard.github.io/maxicom](https://pierre-mollard.github.io/maxicom/).
-Its pages, which GitHub also shows:
+[pierre-mollard.github.io/maxicom](https://pierre-mollard.github.io/maxicom/),
+and [in French](https://pierre-mollard.github.io/maxicom/fr/). Its pages,
+which GitHub also shows:
 
 - [Introduction](docs/guide/introduction.md)
 - [Install](docs/guide/install.md)

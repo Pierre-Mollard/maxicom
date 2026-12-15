@@ -8,12 +8,23 @@ you says so in an "Upgrading" section.
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-15
+
 ### Upgrading
 
 The default look changed (see Changed). A `config.toml` and a `theme.toml`
 written before hold the old values and keep the old look. For the new one,
 set `show_borders = false` in `[ui]` and `layout = "band"` in
 `[ui.status_bar]`, and in `theme.toml` `bg = "#2D2F38"` in `[ui.status_bar]`.
+Remove `left`, `center` and `right` from `[ui.status_bar]` in `config.toml`
+for the new bar, and put `"115"` in place of `"141"` in `links` of
+`theme.toml` for the new link color.
+
+### Added
+
+- The user guide in French, at
+  [pierre-mollard.github.io/maxicom/fr](https://pierre-mollard.github.io/maxicom/fr/).
+  A button at the top of each page switches between the two languages.
 
 ### Changed
 
@@ -25,10 +36,9 @@ set `show_borders = false` in `[ui]` and `layout = "band"` in
 - The status bar's default background is a soft gray, `#2D2F38` (was
   `#1E232D`), so the `band` layout shows on a dark terminal.
 - The default status bar keeps its colors for what to notice: the time and the
-  armed triggers are gray, the line settings white, `+CR`, `+LF` and
-  the `?` and `≡` buttons yellow. A link is no longer given a purple close to the
-  `api` color. A `config.toml` written before keeps its bar: remove `left`,
-  `center` and `right` from `[ui.status_bar]` for the new one.
+  armed triggers are gray, the line settings white, `+CR`, `+LF` and the `?`
+  and `≡` buttons yellow. A link is no longer given a purple close to the
+  `api` color.
 - What an agent or a program narrates shows in a popup with no border, on a
   soft purple, its name before its text. A text too long for it slides by,
   where it was cut.
@@ -1176,7 +1186,8 @@ The first release. Everything below is described in the
   [status bar](https://pierre-mollard.github.io/maxicom/status-bar.html),
   reloaded while it runs (`Ctrl-a r`).
 
-[Unreleased]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.7...HEAD
+[Unreleased]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.8...HEAD
+[0.1.8]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.4...v0.1.5

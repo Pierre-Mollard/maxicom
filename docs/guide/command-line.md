@@ -86,8 +86,8 @@ started before or after it.
 `[transfers] dir` or the folder given.
 
 All show their progress on a row over the status bar, and `cancel` stops
-them. The rest of the line doesn't wait for the file: `send-file a; send b`
-sends `b` first. See [File transfers](file-transfers.md).
+them. The rest of the line waits for the file: `send-file a; send b` sends
+`b` once the file went through. See [File transfers](file-transfers.md).
 
 ### Control lines and break
 
