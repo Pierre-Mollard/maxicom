@@ -467,7 +467,10 @@ fn named_commands_complete_and_parse() {
             ..Names::default()
         },
     );
-    assert_eq!(values(&completion), ["baud", "board-reset", "break", "bye"]);
+    assert_eq!(
+        values(&completion),
+        ["baud", "board-reset", "break", "busy", "bye"]
+    );
     let help = |value: &str| {
         let candidate = completion.candidates.iter().find(|c| c.value == value);
         candidate.unwrap().help.clone()
@@ -481,7 +484,7 @@ fn named_commands_complete_and_parse() {
     };
     assert_eq!(
         values(&complete("commands b", &names)),
-        ["baud", "board-reset", "break", "bye"]
+        ["baud", "board-reset", "break", "busy", "bye"]
     );
 
     let names = |line: &str| -> Vec<&str> {
@@ -802,7 +805,7 @@ fn commands_that_ask_the_user() {
 }
 
 /// MAX-287 (step 2): what each command reaches, for the API's levels. The queries and popups
-/// only read, and `work` and `narrate` (MAX-298), which change only what is shown; every other
+/// only read, and `busy` and `narrate` (MAX-298), which change only what is shown; every other
 /// command changes maxicom's state (`control`) unless it is in this list: what it does
 /// reaches the device or the link, or sends on its own later (triggers armed, a profile's
 /// hooks). A new command is `control` until it goes in this list: one that writes to the
@@ -848,7 +851,7 @@ fn commands_that_reach_the_device() {
             "upload",
         ]
     );
-    // the queries and popups read; `work` and `narrate` too (MAX-298): only what is shown;
+    // the queries and popups read; `busy` and `narrate` too (MAX-298): only what is shown;
     // the session searches (MAX-221) read files
     for spec in COMMANDS {
         let searches = [
@@ -857,7 +860,7 @@ fn commands_that_reach_the_device() {
             "search-sessions-page",
         ];
         let reads = matches!(spec.target, Target::Query(_) | Target::Popup { .. })
-            || matches!(spec.name, "work" | "narrate")
+            || matches!(spec.name, "busy" | "narrate")
             || searches.contains(&spec.name);
         assert_eq!(spec.access == Access::Read, reads, "{}", spec.name);
     }

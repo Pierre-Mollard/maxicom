@@ -172,10 +172,7 @@ impl Default for HighlightConfig {
                     &[
                         "ERROR", "ERR", "FAIL", "FAILED", "FAILURE", "FATAL", "PANIC",
                     ],
-                    Style::default()
-                        .fg(Color::White)
-                        .bg(Color::Red)
-                        .add_modifier(bold),
+                    Style::default().fg(Color::Red).add_modifier(bold),
                 ),
             ),
             (

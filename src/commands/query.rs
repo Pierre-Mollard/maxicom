@@ -147,14 +147,18 @@ pub fn wait_word(wait: Option<Wait>) -> &'static str {
 }
 
 /// `clients` (MAX-286), for a trigger, a profile or a client (the user gets the popup): each
-/// API client connected, by its connection's number: its name when its `hello` gave one, when
+/// API client connected, by its connection's number: its name when its `hello` gave one, its
+/// caller (MAX-323), when
 /// it connected, its jobs running with what each waits for, its last command and when, what
-/// the user let it do always, whether it is at work, what it narrates (MAX-298)
+/// the user let it do always, whether it is busy, what it narrates (MAX-298)
 pub fn clients(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
     let rows = app.client_rows().into_iter().map(|row| {
         let mut entries = vec![("conn".to_string(), Value::Int(row.conn as i64))];
         if let Some(name) = row.name {
             entries.push(("name".to_string(), Value::Text(name)));
+        }
+        if let Some(caller) = row.caller {
+            entries.push(("caller".to_string(), Value::Text(caller)));
         }
         entries.push(("since".to_string(), time(row.since)));
         let jobs = (row.jobs.into_iter())
@@ -175,7 +179,7 @@ pub fn clients(app: &mut App, _args: &[ArgValue]) -> Result<Value, String> {
             .into_iter()
             .map(|access| Value::text(access_word(access)));
         entries.push(("always".to_string(), Value::List(always.collect())));
-        entries.push(("working".to_string(), Value::Bool(row.working)));
+        entries.push(("busy".to_string(), Value::Bool(row.busy)));
         if let Some(text) = row.narration {
             entries.push(("narration".to_string(), Value::Text(text)));
         }

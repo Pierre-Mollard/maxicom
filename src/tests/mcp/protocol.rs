@@ -117,7 +117,7 @@ fn tools_list_and_call() {
             "run",
             "send",
             "reset",
-            "work",
+            "busy",
             "narrate"
         ]
         .map(|name| json!(name))

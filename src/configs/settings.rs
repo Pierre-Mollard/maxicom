@@ -186,10 +186,11 @@ pub struct ApiConfig {
     /// How long an `ask` waits for the user's answer, refused after
     #[serde(with = "super::duration")]
     pub ask_timeout: Duration,
-    /// How long a client at work (`work start`) may go without a call before its work is
-    /// ended (MAX-298): a crashed agent doesn't stay shown at work
+    /// How long a client busy (`busy on`) or narrating may go without a call before that ends
+    /// (MAX-298): a crashed agent doesn't stay shown busy. A caller is said again after it
+    /// (MAX-323)
     #[serde(with = "super::duration")]
-    pub work_idle: Duration,
+    pub client_idle: Duration,
 }
 
 impl Default for ApiConfig {
@@ -200,7 +201,7 @@ impl Default for ApiConfig {
             control: Level::On,
             device: Level::Off,
             ask_timeout: Duration::from_secs(30),
-            work_idle: Duration::from_secs(10 * 60),
+            client_idle: Duration::from_secs(10 * 60),
         }
     }
 }

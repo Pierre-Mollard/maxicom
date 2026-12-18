@@ -1344,17 +1344,17 @@ pub static COMMANDS: &[CommandSpec] = {
             "List the commands, or show one's arguments and what it needs",
         ),
         CommandSpec::build(
-            "work",
+            "busy",
             &[
-                arg("state", ArgKind::Enum(&["start", "done"])),
+                arg("state", ArgKind::Enum(&["on", "off"])),
                 ArgSpec {
                     name: "outcome",
                     kind: ArgKind::String,
                     optional: true,
                 },
             ],
-            build::work,
-            "For an API client: shown at work until `work done`: work done warn \"2/3 passed\"",
+            build::busy,
+            "For an API client: shown busy until `busy off`: busy off warn \"2/3 passed\"",
         )
         .repeating()
         .reading(),

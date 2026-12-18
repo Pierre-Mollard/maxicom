@@ -18,7 +18,7 @@ fn line_of(args: &[&str]) -> String {
 }
 
 /// MAX-285: the options come before the action, `--instance` takes its value glued or next,
-/// and `--help` stops there. MAX-292: `--socket` too.
+/// and `--help` stops there. MAX-292: `--socket` too. MAX-323: `--caller` too.
 #[test]
 fn options_before_the_action() {
     let args = parsed(&["--instance", "board", "--json", "status"]).unwrap();
@@ -40,6 +40,9 @@ fn options_before_the_action() {
         Some("/tmp/b.sock")
     );
     assert_eq!(parsed(&["status"]).unwrap().socket, None);
+    let args = parsed(&["--caller", "flash", "status"]).unwrap();
+    assert_eq!(args.caller.as_deref(), Some("flash"));
+    assert_eq!(parsed(&["status"]).unwrap().caller, None);
     assert_eq!(action(&["--help", "whatever"]), CliAction::Help);
     assert_eq!(action(&["-h"]), CliAction::Help);
 }
@@ -107,6 +110,8 @@ fn quoted_words_split_back() {
 fn verbs() {
     assert_eq!(action(&["list"]), CliAction::List);
     assert_eq!(parsed(&["list", "x"]).unwrap_err(), "Unknown argument 'x'.");
+    assert_eq!(action(&["drop"]), CliAction::Drop);
+    assert_eq!(parsed(&["drop", "x"]).unwrap_err(), "Unknown argument 'x'.");
     assert_eq!(action(&["events"]), CliAction::Events(Vec::new()));
     assert_eq!(
         action(&["events", "link-opened", "link-lost"]),
@@ -134,7 +139,7 @@ fn verbs() {
 /// every command line reaches maxicom.
 #[test]
 fn verbs_are_not_commands() {
-    for verb in ["list", "events", "rx"] {
+    for verb in ["list", "events", "rx", "drop"] {
         assert!(crate::commands::find_by_name(verb).is_none(), "{verb}");
     }
 }
@@ -226,6 +231,19 @@ fn hex_dump() {
     assert!(hex_lines(0, b"").is_empty());
 }
 
+/// MAX-323: the caller by default is the controlling terminal, a pty by its name, another by its
+/// shell's session; none without one. The process's name can hold spaces and parentheses.
+/// How: `/proc/<pid>/stat` lines of `pts/10`, `pts/300`, `tty1` and no terminal.
+#[cfg(target_os = "linux")]
+#[test]
+fn terminal_of_a_process() {
+    let stat = |tty: i32| format!("42 (a) b (c) S 7 42 29319 {tty} 42 4194304 0");
+    assert_eq!(terminal_in(&stat(34826)).as_deref(), Some("pts/10"));
+    assert_eq!(terminal_in(&stat(1083436)).as_deref(), Some("pts/300"));
+    assert_eq!(terminal_in(&stat(1025)).as_deref(), Some("shell 29319"));
+    assert_eq!(terminal_in(&stat(0)), None);
+}
+
 /// MAX-292: `maxicom api` takes `--instance` and `--socket` as `maxicom cli` does, `--help`,
 /// and nothing else: the session's requests come on stdin, not as arguments.
 #[test]
@@ -293,4 +311,5 @@ fn completion_tables_parse() {
     assert_eq!(action(&["list"]), CliAction::List);
     assert_eq!(action(&["events"]), CliAction::Events(Vec::new()));
     assert!(matches!(action(&["rx"]), CliAction::Rx { .. }));
+    assert_eq!(action(&["drop"]), CliAction::Drop);
 }

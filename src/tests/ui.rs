@@ -3936,7 +3936,8 @@ fn api_toasts_have_the_api_border() {
     use crate::notification::API_SLOT;
     let mut h = Harness::line_mode(LineDisplayMode::Pretty, 100, 30);
     h.app.client_connected(1);
-    h.app.client_named(1, "py");
+    h.app.client_named(1, "py", None);
+    h.app.client_read(1);
     h.app
         .show_note(Note::warn("API not started: busy").in_slot(API_SLOT));
     h.app.show_note(Note::info("plain toast"));
@@ -10544,7 +10545,7 @@ fn narration_banner() {
         let _ = h.app.set_narration(&origin, Some(text.to_string()));
     };
     h.app.client_connected(1);
-    h.app.client_named(1, "agent");
+    h.app.client_named(1, "agent", None);
     h.feed(format!("{}\r\n", "text ".repeat(100)).as_bytes());
     narrate(&mut h, 1, "memory test 2/3");
     h.app.notifications.dismiss_all();
@@ -10607,7 +10608,7 @@ fn narration_banner() {
 fn clients_popup_lists_and_disconnects() {
     let mut h = Harness::line_mode(LineDisplayMode::Pretty, 100, 24);
     h.app.client_connected(3);
-    h.app.client_named(3, "py");
+    h.app.client_named(3, "py", None);
     h.app.client_ran(3, "mark a".to_string());
     h.app.notifications.dismiss_all();
     h.app.update(KeyBindingAction::Clients.to_action(&h.app));
@@ -13466,7 +13467,7 @@ fn notifications_popup() {
     // the level's icon then the time
     let busy = row("busy");
     assert!(busy.contains("◆ ") && busy.contains(':'), "{rows:#?}");
-    assert!(row("done").contains("ℹ "), "{rows:#?}");
+    assert!(row("done").contains("i "), "{rows:#?}");
     assert!(has(&rows, "…"), "{rows:#?}");
     let deep = |rows: &[String]| rows.iter().filter(|row| row.contains("deep/")).count();
     // its row, then the text in full on lines of their own

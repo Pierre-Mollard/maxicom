@@ -208,7 +208,7 @@ Les outils qui vous disent ce que fait l'agent, et ne demandent que le niveau
 
 | Outil | Effet |
 | --- | --- |
-| `work` | Dit que l'agent commence son travail (`working` à true), pour que maxicom le montre au travail entre ses appels, ou qu'il a fini (`working` à false) avec un `outcome` et son `level`, qui restent dans la boîte de notification de l'agent |
+| `busy` | Dit que l'agent est occupé (`busy` à true), pour que maxicom le montre entre ses appels, ou qu'il a fini (`busy` à false) avec un `outcome` et son `level`, qui restent dans la boîte de notification de l'agent |
 | `narrate` | Montre une ligne qui dit ce que fait l'agent dans un popup en haut de la vue, jusqu'à ce qu'il en envoie une autre ou un texte vide |
 
 Avec `run`, l'agent peut aussi laisser des [commentaires](comments.md) sous les
@@ -265,14 +265,14 @@ n'importe quel octet gardé.
 ### Vous dire ce qu'il fait {#telling-you-what-it-does}
 
 Un agent qui pilote votre carte pendant des minutes devrait le dire. Avec
-`work`, il commence son travail avant une suite d'étapes, un test ou un flash et
+`busy`, il se dit occupé avant une suite d'étapes, un test ou un flash et
 un boot, et les animations continuent jusqu'à ce qu'il dise avoir fini, même
 quand il réfléchit entre deux appels. Avec `narrate`, il montre l'étape en
 cours, « memory test 2/3 », dans un popup en haut de la vue. Quand il a fini, la
 narration disparaît et le résultat qu'il donne, « 3/3 passed », reste dans sa
 boîte de notification pour que vous le lisiez plus tard.
 
-Vous pouvez le demander dans votre requête (« dis quand tu travailles et raconte
+Vous pouvez le demander dans votre requête (« dis quand tu es occupé et raconte
 pendant le test »), et la description des outils le suggère. Voir [Travailler
 sur la carte](api.md#working-on-the-board) et [Narration](api.md#narration).
 

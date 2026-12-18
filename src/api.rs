@@ -223,12 +223,14 @@ pub fn answer(app: &mut App, instance: &Instance, request: &Request) -> Option<S
     Some(rpc::reply(id, result))
 }
 
-/// `hello {client?}`: who this maxicom is, its link by its label, its saved name (null when
+/// `hello {client?, caller?}`: who this maxicom is, its link by its label, its saved name (null when
 /// it isn't saved) and its address (MAX-285). `client` is the name the client gives itself, kept
-/// with its connection by `Server::serve` for its jobs
+/// with its connection by `Server::serve` for its jobs; `caller` is who makes its calls when
+/// each is a connection of its own (MAX-323)
 // TODO: (MAX-286) the clients and their names shown in the TUI (A3)
 fn hello(app: &App, instance: &Instance, params: Option<&Json>) -> Result<Json, RpcError> {
     let _client = text_param(params, "client", false)?;
+    let _caller = text_param(params, "caller", false)?;
     Ok(json!({
         "api": API_VERSION,
         "version": env!("CARGO_PKG_VERSION"),
@@ -697,13 +699,21 @@ impl Server {
                 (None, "run") => self.run(conn, app, &request),
                 (None, "send") => self.send(conn, app, &request),
                 (None, "cancel") => self.cancel(conn, app, &request),
+                // its caller's busy state and narration ended (MAX-324)
+                (None, "drop") => {
+                    let note = app.drop_caller(conn);
+                    let result = json!({ "notes": [note.text] });
+                    (request.id.as_ref()).map(|id| rpc::reply(id, Ok(result)))
+                }
                 (None, method) => {
                     let reply = answer(app, instance, &request);
+                    let params = request.params.as_ref();
                     if method == "hello"
-                        && let Ok(Some(name)) = text_param(request.params.as_ref(), "client", false)
+                        && let Ok(Some(name)) = text_param(params, "client", false)
+                        && let Ok(caller) = text_param(params, "caller", false)
                     {
                         self.names.insert(conn, name.to_string());
-                        app.client_named(conn, name);
+                        app.client_named(conn, name, caller);
                     }
                     if method == "query" {
                         app.client_read(conn);

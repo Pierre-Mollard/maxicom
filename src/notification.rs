@@ -25,7 +25,7 @@ impl ToastLevel {
 
     pub fn icon(&self) -> &'static str {
         match self {
-            Self::Info => "ℹ ",
+            Self::Info => "i ",
             Self::Success => "✓ ",
             Self::Warn => "◆ ",
             Self::Error => "✗ ",

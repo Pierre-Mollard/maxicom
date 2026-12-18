@@ -236,6 +236,8 @@ pub struct App {
     allowed_always: Vec<(u64, Access)>,
     /// The API's clients connected, by connection (MAX-286)
     pub clients: BTreeMap<u64, clients::Client>,
+    /// The callers whose coming was said, by their box, and their last call (MAX-323)
+    callers: HashMap<String, Instant>,
     /// The clients' count and `client_active` at the last tick (MAX-286)
     client_signals: (usize, bool),
     /// When the animations' clock started (MAX-286)
@@ -471,6 +473,7 @@ impl App {
             finished: Vec::new(),
             allowed_always: Vec::new(),
             clients: BTreeMap::new(),
+            callers: HashMap::new(),
             client_signals: (0, false),
             animation_epoch: Instant::now(),
             command_history: VecDeque::new(),
@@ -1933,9 +1936,9 @@ impl App {
         let busy = self.busy().is_some();
         // a flash is redrawn until it's over, the last frame without it
         let flashing = self.terminal_mode.has_pending_flash() || self.line_flash.is_some();
-        // a client's work left too long without a call ended (MAX-298), then a client come or
-        // gone, starting or ending its work (MAX-286)
-        let ended = self.end_idle_work(now);
+        // a client left busy too long without a call ended (MAX-298), then a client come or
+        // gone, busy or done (MAX-286)
+        let ended = self.end_idle_clients(now);
         let clients = self.client_signals_turned() || ended;
         // an animation shown, its next step due (MAX-286)
         let animating =
@@ -2307,17 +2310,23 @@ impl App {
                 }
                 UpdateEffect::None
             }
-            AppAction::Work { start, outcome } => {
-                let before = self.client_work(origin);
-                report.notes.push(self.set_work(origin, start, outcome));
-                let after = self.client_work(origin);
-                if let Some(at_work) = after.filter(|_| after != before) {
+            AppAction::Busy { on, outcome } => {
+                if let Origin::Client { conn, .. } = origin {
+                    self.join_caller(*conn);
+                }
+                let before = self.client_busy(origin);
+                report.notes.push(self.set_busy(origin, on, outcome));
+                let after = self.client_busy(origin);
+                if let Some(busy) = after.filter(|_| after != before) {
                     let cause = Cause::from(origin);
-                    self.emit(Event::Work { at_work, cause });
+                    self.emit(Event::Busy { busy, cause });
                 }
                 UpdateEffect::None
             }
             AppAction::Narrate(text) => {
+                if let Origin::Client { conn, .. } = origin {
+                    self.join_caller(*conn);
+                }
                 let before = self.client_narration(origin);
                 report.notes.push(self.set_narration(origin, text));
                 let after = self.client_narration(origin);

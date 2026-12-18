@@ -157,6 +157,43 @@ path, the [bench as a local socket](#the-bench-as-a-local-socket) for example. T
 `MAXICOM_SOCKET` variable does the same for every call. With neither,
 `maxicom cli` looks for the maxicoms running on this computer, as above.
 
+### Who calls
+
+Each call is a connection of its own, but maxicom shows the calls you make
+from one terminal as one client, named after it: `'maxicom-cli' (pts/10)`.
+The scripts you run in that terminal are part of it. Calls made from no
+terminal, by an agent, a cron job or SSH with a command, are all
+`(no terminal)`.
+
+`--caller <name>` gives another name, and so does the `MAXICOM_CALLER`
+variable, for every call of a script:
+
+```sh
+export MAXICOM_CALLER=flash
+maxicom cli detach && idf.py flash; maxicom cli attach
+```
+
+What a script says with [`narrate`](#narration) and
+[`busy on`](#working-on-the-board) stays from one call to the next, until
+it ends it or makes no call for `client_idle`. A script can clear it all when it
+stops, whatever the reason:
+
+```sh
+trap 'maxicom cli drop' EXIT
+maxicom cli narrate "erasing"
+idf.py erase-flash
+maxicom cli narrate "flashing"
+idf.py flash
+```
+
+`maxicom cli drop` ends the caller's busy state and narration at once, and its next
+call is said connected again. With `--caller <name>`, it drops that one, from
+any terminal. It doesn't stop the caller's calls still running.
+
+On Linux the name is the terminal's, or `shell` and a number for one that
+isn't a pty, as on macOS. On Windows, every call without a name is
+`(shared)`.
+
 ### Following the events
 
 `maxicom cli events` prints the [events](protocol.md#events) as they
@@ -402,19 +439,22 @@ up is in the theme's [`api`](theme.md#palette) color, purple by default.
 
 | You see | When |
 | --- | --- |
-| A notification with a purple border, `API client 'py' connected` | A program asks its first request |
+| A notification with a purple border, `API client 'py' connected` | A program sends its first request after `hello` |
 | `API 2` at the right end of the [status bar](status-bar.md) | Programs are connected, bold while one acts or reads |
-| The mode badge sweeping, comets running around the history's box and the prompt's | A program is at work: its command runs, it ran one or read in the last second, or it said it started its work |
+| The mode badge sweeping, comets running around the history's box and the prompt's | A program is at work: its command runs, it ran one or read in the last second, or it said it is busy |
 | A purple popup at the top of the view, starting with the program's name | The program narrates what it is doing |
-| A notification in the program's box | It notified you, or said its work is done and how it ended |
+| A notification in the program's box | It notified you, or said it is done and how it ended |
 | A purple mark letter | A program set the mark |
 
 ### Connecting and leaving
 
-A program shows up with its first request, under the name its `hello` gave,
-so a program that only checks maxicom is running shows nothing. Each name
-has its notification box: a script making fifty `maxicom cli` calls in a
-row gives one `API client 'maxicom-cli' connected ×50`, not a hundred boxes.
+A program shows up with its first request after `hello`, under the name
+that `hello` gave, so a program that only checks maxicom is running shows
+nothing. Each name has its notification box. `maxicom cli` connects for each
+call, so it is said connected once per [caller](#who-calls), not for each
+call, and leaving isn't said. A caller that made no call for `client_idle` in
+[`[api]`](settings.md#api), ten minutes by default, is said again.
+
 A program leaving while its box still shows adds nothing, whether the box
 says it connected or shows something the program told you; one leaving
 later, an agent's session for example, says `disconnected` in its box. A
@@ -446,25 +486,26 @@ them off; the `API 2` block and the colors stay.
 An agent works in bursts: a call, some seconds of thinking, the next call.
 Between two calls the animations would stop, and you couldn't tell an agent
 halfway through a test from one that is done. So a program can say it is
-at work for as long as it is:
+busy for as long as it is:
 
 | Command | Does |
 | --- | --- |
-| `work start` | Keeps the animations going between the program's calls |
-| `work done` | Ends its work: the animations stop with its last call |
-| `work done [level] <outcome>` | Ends it and says how it went, in the program's notification box: `work done warn "2/3 panics recovered"` |
+| `busy on` | Keeps the animations going between the program's calls |
+| `busy off` | Says it is done: the animations stop with its last call |
+| `busy off [level] <outcome>` | Says it is done and says how it went, in the program's notification box: `busy off warn "2/3 panics recovered"` |
 
 The outcome's level is `info` when the first word isn't one of `info`,
 `success`, `warn` or `error`. It stays in the program's box after it
 leaves, and in the [notification history](notifications.md#reading-them-again).
 
-maxicom ends a program's work on its own when the program disconnects, or
-when it makes no call for `work_idle` in [`[api]`](settings.md#api), ten
-minutes by default, so a crashed agent doesn't stay shown at work. Its box
-says so. The clients popup shows `at work` on the program's row, and
-`query clients` gives `working` for each one.
+maxicom ends this on its own when the program disconnects (a
+`maxicom cli` call that ends [doesn't count](#who-calls)), or
+when it makes no call for `client_idle` in [`[api]`](settings.md#api), ten
+minutes by default, so a crashed agent doesn't stay shown busy. Its box
+says so. The clients popup shows `busy` on the program's row, and
+`query clients` gives `busy` for each one.
 
-A program at work changes nothing else: you can type, send and run commands
+A busy program changes nothing else: you can type, send and run commands
 as usual. To stop an agent, stop it where it runs (Esc in Claude Code), or
 drop it with `d` in the clients popup.
 
@@ -484,13 +525,13 @@ under the other. The text is one line, 200 characters at most. When it's
 longer than the popup, it stays still for 2 seconds, then slides by and comes
 round again; with `animations = false` it is cut.
 
-The popup also goes when the program says its work is done, disconnects, or
-makes no call for `work_idle`. `narration_banner = false` in
+The popup also goes when the program says `busy off`, disconnects (a
+`maxicom cli` call that ends [doesn't count](#who-calls)), or makes no call for `client_idle`. `narration_banner = false` in
 [`[ui]`](settings.md#ui) hides it; the status bar still shows the program at
 work. The clients popup shows the text on the program's row, and
 `query clients` gives it as `narration`.
 
-`work` and `narrate` only need the `read` level: they change nothing but
+`busy` and `narrate` only need the `read` level: they change nothing but
 what you see, and you or a trigger running them get a warning.
 
 ### Their marks
@@ -506,8 +547,8 @@ same letter is yours.
 `clients` on the command line, or a click on the status bar's `API n`,
 opens the programs connected right now. Its first line gives what every
 program may do, from your [`[api]` levels](#permissions). Then one row per
-program: its name (from its `hello`, else `client` and its connection's
-number), when it connected, `idle` or the job it runs and what that job
+program: its name (from its `hello`, with its caller if any, else `client`
+and its connection's number), when it connected, `idle` or the job it runs and what that job
 waits for, its last command and when, and what you let it do with Always.
 
 On top of the [popup keys](popups.md), `d` (or Delete, or the Disconnect
@@ -516,7 +557,7 @@ its commands are stopped and its connection closed, and `n` or Esc keeps
 it. The others stay connected; `disconnect-clients` drops them all.
 
 A program gets the same list as a value with `query clients`: each one's
-`conn`, `name`, `since`, `jobs` (`id` and `wait`), `last` and
+`conn`, `name`, `caller`, `since`, `jobs` (`id` and `wait`), `last` and
 `last_time`, and `always`.
 
 ## Permissions
@@ -527,7 +568,7 @@ command belongs to one of three kinds:
 
 | Level | Covers | Default |
 | --- | --- | --- |
-| `read` | `query`, `subscribe` and `unsubscribe`: reading the state; `work` and `narrate`, which only change what you see | `on` |
+| `read` | `query`, `subscribe` and `unsubscribe`: reading the state; `busy` and `narrate`, which only change what you see | `on` |
 | `control` | Commands that change maxicom itself: the view, marks, settings, recording | `on` |
 | `device` | Commands that reach the device or the link: sending, DTR and RTS, line settings, opening a link, replays, file transfers, triggers and profiles | `off` |
 

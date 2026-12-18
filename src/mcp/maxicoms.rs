@@ -111,7 +111,7 @@ impl Maxicoms {
         if let Some(maxicom) = kept.filter(|maxicom| !maxicom.waiting.is_gone()) {
             return Some((maxicom, None));
         }
-        let Greeted::Answered(found) = client::greet(running.clone(), client) else {
+        let Greeted::Answered(found) = client::greet(running.clone(), client, None) else {
             return None;
         };
         let hello = found.hello.clone();

@@ -533,7 +533,7 @@ ci-dessous aux programmes déjà connectés.
 | `control` | `"on"` | Changer maxicom lui-même : la vue, les marques, les réglages. `off`, `ask` ou `on` |
 | `device` | `"off"` | Toucher l'appareil : envois, DTR et RTS, réglages de ligne, ouverture d'un lien, triggers et profils. `off`, `ask` ou `on` |
 | `ask_timeout` | `"30s"` | Combien de temps un `ask` attend votre réponse avant de refuser |
-| `work_idle` | `"10m"` | Combien de temps un programme au travail (`work start`) peut rester sans appel avant que maxicom termine son travail, pour qu'un agent planté ne reste pas affiché au travail |
+| `client_idle` | `"10m"` | Combien de temps un programme occupé (`busy on`) ou qui raconte (`narrate`) peut rester sans appel avant que maxicom y mette fin, pour qu'un agent planté ne reste pas affiché comme occupé. Un [appelant](api.md#who-calls) est annoncé de nouveau ensuite |
 
 `off` refuse, `on` autorise, et `ask` vous montre ce que le programme veut
 lancer, pour l'autoriser ou le refuser ([Popups](popups.md#questions)). Un

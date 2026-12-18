@@ -667,25 +667,25 @@ fn notify_level(word: &str) -> ToastLevel {
     }
 }
 
-/// `work start` / `work done [level] [outcome]...` (MAX-298): the client starts its work, or
+/// `busy on` / `busy off [level] [outcome]...` (MAX-298): the client is busy between its calls, or
 /// says it's done with how it ended, at `level` (a first word of `NOTIFY_LEVELS`, `info`
 /// without), on one line as a narration
-pub fn work(_app: &App, args: &[ArgValue]) -> Result<Action, String> {
+pub fn busy(_app: &App, args: &[ArgValue]) -> Result<Action, String> {
     let [ArgValue::Enum(state), words @ ..] = args else {
-        unreachable!("work takes start or done, then words");
+        unreachable!("busy takes on or off, then words");
     };
     let words = strings(words);
-    let start = *state == "start";
+    let on = *state == "on";
     let outcome = match words.as_slice() {
         [] => None,
-        _ if start => return Err("an outcome goes with `work done`".to_string()),
+        _ if on => return Err("an outcome goes with `busy off`".to_string()),
         [level, text @ ..] if !text.is_empty() && NOTIFY_LEVELS.contains(level) => {
             Some((notify_level(level), one_line(text)))
         }
         text => Some((ToastLevel::Info, one_line(text))),
     };
     let outcome = outcome.filter(|(_, text)| !text.is_empty());
-    Ok(Action::App(AppAction::Work { start, outcome }))
+    Ok(Action::App(AppAction::Busy { on, outcome }))
 }
 
 /// The words of a command taking every word left

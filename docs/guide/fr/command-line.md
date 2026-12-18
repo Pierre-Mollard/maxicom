@@ -650,8 +650,8 @@ vous ou un trigger, elles donnent un avertissement.
 
 | Commande | Effet |
 | --- | --- |
-| `work start` | Garde le programme affiché comme au travail entre ses appels |
-| `work done [level] [outcome]` | Termine son travail, avec le résultat dans la notification du programme : `work done warn "2/3 panics recovered"` |
+| `busy on` | Montre le programme occupé entre ses appels |
+| `busy off [level] [outcome]` | Dit qu'il a fini, avec le résultat dans la notification du programme : `busy off warn "2/3 panics recovered"` |
 | `narrate <text>` | Montre ce que fait le programme dans un popup en haut de la vue : `narrate "memory test 2/3"` |
 | `narrate off` | Enlève le popup |
 

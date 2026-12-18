@@ -144,8 +144,8 @@ pub enum AppAction {
     DismissToast(Option<u64>),
     DismissToasts,
     Notify(ToastLevel, String),
-    Work {
-        start: bool,
+    Busy {
+        on: bool,
         outcome: Option<(ToastLevel, String)>,
     },
     Narrate(Option<String>),

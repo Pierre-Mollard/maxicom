@@ -551,7 +551,7 @@ impl Runtime {
                 UpdateEffect::DisconnectClients => {
                     let count =
                         (self.api_server.as_mut()).map_or(0, |server| server.disconnect_all(app));
-                    app.clients_dropped();
+                    let count = count + app.clients_dropped();
                     let note = match count {
                         1 => "Disconnected 1 API client".to_string(),
                         n => format!("Disconnected {n} API clients"),

@@ -10,27 +10,29 @@ use crate::{
 /// How far PageUp and PageDown move the selection
 const PAGE: usize = 10;
 
-/// An API client as the popup lists it (MAX-286): its connection, the name its `hello` gave,
-/// when it connected, its jobs running with what each waits for, its last command and when,
-/// what the user let it do always, whether it is at work and what it narrates (MAX-298)
+/// An API client as the popup lists it (MAX-286): its connection, the name its `hello` gave
+/// and its caller (MAX-323), when it connected, its jobs running with what each waits for, its last command and when,
+/// what the user let it do always, whether it is busy and what it narrates (MAX-298)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientRow {
     pub conn: u64,
     pub name: Option<String>,
+    pub caller: Option<String>,
     pub since: Timestamp,
     pub jobs: Vec<(JobId, &'static str)>,
     pub last: Option<(String, Timestamp)>,
     pub always: Vec<Access>,
-    pub working: bool,
+    pub busy: bool,
     pub narration: Option<String>,
 }
 
 impl ClientRow {
     /// What the popup and the notices call it: its name, else its connection's number
     pub fn label(&self) -> String {
-        match &self.name {
-            Some(name) => format!("'{name}'"),
-            None => format!("client {}", self.conn),
+        match (&self.name, &self.caller) {
+            (Some(name), Some(caller)) => format!("'{name}' ({caller})"),
+            (Some(name), None) => format!("'{name}'"),
+            (None, _) => format!("client {}", self.conn),
         }
     }
 }
@@ -52,6 +54,13 @@ impl ClientBrowser {
             rows,
             selected: 0,
             confirm: None,
+        }
+    }
+
+    /// The client of connection `from` goes on as `to`: its caller called again (MAX-324)
+    pub fn moved(&mut self, from: u64, to: u64) {
+        for row in self.rows.iter_mut().filter(|row| row.conn == from) {
+            row.conn = to;
         }
     }
 

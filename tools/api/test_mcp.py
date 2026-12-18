@@ -168,7 +168,7 @@ class McpTest(unittest.TestCase):
                 "run",
                 "send",
                 "reset",
-                "work",
+                "busy",
                 "narrate",
             ],
         )

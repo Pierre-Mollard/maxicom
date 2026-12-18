@@ -77,7 +77,8 @@ as its connection:
 | What you allowed it until it disconnects | Your "always" in the ask popup |
 
 When the connection closes, from either side, its jobs are cancelled and
-the rest is forgotten. A program that reconnects starts a new session; it
+the rest is forgotten, except a [caller's](#drop) `busy` and `narrate`. A
+program that reconnects starts a new session; it
 can get the events it missed with `subscribe` and `since`.
 
 maxicom closes a connection when a line isn't JSON or is too long (see
@@ -205,6 +206,7 @@ See [Notifications](#notifications) for each of them.
 | [`run`](#run) | Runs a command line as a job, replies when it ends | Each command's |
 | [`send`](#send) | Sends raw bytes to the device | `device` |
 | [`cancel`](#cancel) | Stops this session's jobs | None |
+| [`drop`](#drop) | Ends the program's `busy` and `narrate` | None |
 | [`subscribe`](#subscribe) | Asks for events and streams | `read` |
 | [`unsubscribe`](#unsubscribe) | Stops some of them, or all | `read` |
 
@@ -219,6 +221,7 @@ Says who this maxicom is, and gives the program its levels.
 | Param | Type | Required | Is |
 | --- | --- | --- | --- |
 | `client` | string | no | The program's name: the ask popup and the events it causes show it. A later `hello` replaces it |
+| `caller` | string | no | Who makes the calls, for a program that connects for each one, as `maxicom cli` does: the connections with the same `client` and `caller` are shown to you as one |
 
 | Result | Type | Is |
 | --- | --- | --- |
@@ -231,7 +234,7 @@ Says who this maxicom is, and gives the program its levels.
 | `since` | string | When this maxicom started, a [time](#times) |
 | `access` | object | `read` (`"on"` or `"off"`), `control` and `device` (`"on"`, `"ask"` or `"off"`) |
 
-Errors: -32602 when `client` isn't a string.
+Errors: -32602 when `client` or `caller` isn't a string.
 
 ### query
 
@@ -368,6 +371,18 @@ Each `run` or `send` waiting on a job cancelled gets its reply, the error
 
 Errors: -32602 when `job` isn't a number, or isn't one of this session's
 jobs still running or waiting.
+
+### drop
+
+Ends the program's `busy` and `narrate` at once. They outlive the
+connection of a program that gave a `caller` in its [`hello`](#hello), until
+its next connection with the same `client` and `caller` changes them, or
+until it makes no call for `client_idle`. `drop` ends them, and the caller's
+next call is said connected again. It takes no parameter.
+
+| Result | Type | Is |
+| --- | --- | --- |
+| `notes` | array of strings | `"Dropped 'flash'"`, or `"Nothing to drop"` |
 
 ### subscribe
 
@@ -519,7 +534,7 @@ who did it.
 | `link-saved`, `link-deleted` | `name` (string): the saved link of `links.toml` |
 | `session-named` | `name` (string): left out when the name was taken away |
 | `profiles-laid` | `profiles` (array of strings): the stack laid. Its cause is `link` when a saved link opened with its profiles |
-| `work` | `at_work` (boolean): a program says it's at work, or done |
+| `busy` | `busy` (boolean): a program says it is busy, or done |
 | `narrate` | `text` (string): what a program says it is doing, left out when it stopped |
 | `config-reloaded` | `settings` (array of strings): the settings the files changed, each said first by its `setting-changed` with the cause `config` |
 

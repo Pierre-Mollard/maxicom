@@ -20,8 +20,7 @@ INFO = "Cyan" # a word on its own: its color
 words = ["ERROR", "ERR", "FAIL", "FAILED", "FAILURE", "FATAL", "PANIC"]
 ignore_case = true
 whole_word = true
-fg = "White"
-bg = "Red"
+fg = "Red"
 bold = true
 
 [warnings]

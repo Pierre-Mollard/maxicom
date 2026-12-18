@@ -204,7 +204,7 @@ level:
 
 | Tool | Does |
 | --- | --- |
-| `work` | Says the agent starts its work (`working` true), so maxicom shows it at work between its calls, or that it's done (`working` false) with an `outcome` and its `level`, which stay in the agent's notification box |
+| `busy` | Says the agent is busy (`busy` true), so maxicom shows it between its calls, or that it's done (`busy` false) with an `outcome` and its `level`, which stay in the agent's notification box |
 | `narrate` | Shows a line saying what the agent is doing in a popup at the top of the view, until it narrates again or sends an empty text |
 
 With `run`, the agent can also leave [comments](comments.md) under the lines
@@ -256,15 +256,15 @@ getter gives the same time for any byte kept.
 
 ### Telling you what it does
 
-An agent driving your board for minutes should say so. With `work`, it
-starts its work before a run of steps, a test or a flash and boot, and the
+An agent driving your board for minutes should say so. With `busy`, it
+says it is busy before a run of steps, a test or a flash and boot, and the
 animations keep going until it says it's done, even while it thinks between
 two calls. With `narrate`, it shows the step it is on, "memory test 2/3",
 in a popup at the top of the view. When it's done, the narration goes and
 the outcome it gives, "3/3 passed", stays in its notification box for you
 to read later.
 
-You can ask for it in your request ("say when you work and narrate while
+You can ask for it in your request ("say when you're busy and narrate while
 you test"), and the tools' descriptions suggest it. See
 [Working on the board](api.md#working-on-the-board) and
 [Narration](api.md#narration).

@@ -102,9 +102,9 @@ const TOOLS: &[Tool] = &[
         run: reset,
     },
     Tool {
-        name: "work",
-        definition: work_tool,
-        run: work,
+        name: "busy",
+        definition: busy_tool,
+        run: busy,
     },
     Tool {
         name: "narrate",
@@ -798,29 +798,29 @@ fn reset(call: &Call) -> Json {
     wait(call, maxicom, &patterns, timeout_ms(call), since)
 }
 
-fn work_tool() -> Json {
+fn busy_tool() -> Json {
     json!({
-        "name": "work",
-        "title": "Work on the board",
-        "description": "Tells the user you are at work in maxicom: with `working` true its \
+        "name": "busy",
+        "title": "Busy on the board",
+        "description": "Tells the user you are busy in maxicom: with `busy` true its \
             animations keep showing you between your calls, until you call it again with \
-            `working` false. Start before a run of steps on the board (a test, a flash and \
+            `busy` false. Start before a run of steps on the board (a test, a flash and \
             boot), say you're done after, with `outcome`: how it ended in one line (\"3/3 \
             passed\"), which stays in your notification box for the user, at `level` (warn \
             or error for a failure). Being done ends your narration too. It changes nothing \
-            else. maxicom ends your work if you disconnect or make no call for a while \
-            ([api] work_idle, 10 minutes by default).",
+            else. maxicom ends it if you disconnect or make no call for a while \
+            ([api] client_idle, 10 minutes by default).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "working": {
+                "busy": {
                     "type": "boolean",
                     "description": "true when you start, false when you're done",
                 },
                 "outcome": {
                     "type": "string",
                     "maxLength": NARRATION_MAX,
-                    "description": "With working false: how your work ended, one line",
+                    "description": "With busy false: how it ended, one line",
                 },
                 "level": {
                     "type": "string",
@@ -829,7 +829,7 @@ fn work_tool() -> Json {
                 },
                 "instance": instance_property(),
             },
-            "required": ["working"],
+            "required": ["busy"],
             "additionalProperties": false,
         },
         "annotations": {
@@ -841,9 +841,9 @@ fn work_tool() -> Json {
     })
 }
 
-fn work(call: &Call) -> Json {
-    let Some(working) = call.argument("working").and_then(Json::as_bool) else {
-        return tool_error("work needs \"working\": true when you start, false when you're done");
+fn busy(call: &Call) -> Json {
+    let Some(busy) = call.argument("busy").and_then(Json::as_bool) else {
+        return tool_error("busy needs \"busy\": true when you start, false when you're done");
     };
     let found = match call.maxicom() {
         Ok(found) => found,
@@ -860,19 +860,19 @@ fn work(call: &Call) -> Json {
     if !NOTIFY_LEVELS.contains(&level) {
         return tool_error(&format!("no level '{level}': info, success, warn or error"));
     }
-    if working && outcome.is_some_and(|outcome| !outcome.is_empty()) {
-        return tool_error("an outcome goes with working false, when you're done");
+    if busy && outcome.is_some_and(|outcome| !outcome.is_empty()) {
+        return tool_error("an outcome goes with busy false, when you're done");
     }
     // the level always written: an outcome's first word is never taken for one
-    let line = match (working, outcome) {
-        (true, _) => "work start".to_string(),
+    let line = match (busy, outcome) {
+        (true, _) => "busy on".to_string(),
         (false, Some(outcome)) if !outcome.is_empty() => {
-            format!("work done {level} {}", quoted(outcome))
+            format!("busy off {level} {}", quoted(outcome))
         }
-        (false, _) => "work done".to_string(),
+        (false, _) => "busy off".to_string(),
     };
     match found.connection.run(&line, call.cancel) {
-        Ok(Ok(result)) => text_result(ran_text(&result, "Done."), json!({ "working": working })),
+        Ok(Ok(result)) => text_result(ran_text(&result, "Done."), json!({ "busy": busy })),
         Ok(Err(error)) => tool_error(&error.message),
         Err(lost) => tool_error(&lost_reason(lost)),
     }
@@ -885,7 +885,7 @@ fn narrate_tool() -> Json {
         "description": "Shows the user what you are doing, in a banner at the top of \
             maxicom's view, under your client's name: one short line (\"memory test 2/3\", \
             \"waiting for the boot\"), replaced by your next one. Narrate the steps that \
-            matter, not each call. An empty text ends it, as being done with your work does. It \
+            matter, not each call. An empty text ends it, as being no longer busy does. It \
             changes nothing else.",
         "inputSchema": {
             "type": "object",

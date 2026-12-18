@@ -545,8 +545,8 @@ fn one_of_each() -> Vec<Event> {
             profiles: vec![text()],
             cause: Cause::link(),
         },
-        Event::Work {
-            at_work: true,
+        Event::Busy {
+            busy: true,
             cause: cause(),
         },
         Event::Narrate {
@@ -802,7 +802,7 @@ seen_table!(app_action_seen, APP_ACTIONS, AppAction, {
         No("the user's screen: a notice going away changes nothing")
     },
     AppAction::Notify(..) => No("the `notifications` getter gives the history"),
-    AppAction::Work { .. } => Events(&["work"]),
+    AppAction::Busy { .. } => Events(&["busy"]),
     AppAction::Narrate(_) => Events(&["narrate"]),
     AppAction::StartMash(_) => Events(&["mash-started"]),
     AppAction::WaitFor(_) => No("a step of its job: what came in is the job's answer"),

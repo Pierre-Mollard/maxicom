@@ -78,7 +78,8 @@ longtemps que sa connexion :
 | Ce que vous lui avez autorisé jusqu'à sa déconnexion | Votre « toujours » dans le popup de question |
 
 Quand la connexion se ferme, d'un côté ou de l'autre, ses travaux sont annulés
-et le reste est oublié. Un programme qui se reconnecte commence une nouvelle
+et le reste est oublié, sauf le `busy` et le `narrate` d'un
+[appelant](#drop). Un programme qui se reconnecte commence une nouvelle
 session ; il peut récupérer les événements manqués avec `subscribe` et `since`.
 
 maxicom ferme une connexion quand une ligne n'est pas du JSON ou est trop longue
@@ -212,6 +213,7 @@ Voir [Notifications](#notifications) pour chacune.
 | [`run`](#run) | Lance une ligne de commande comme un travail, répond quand il se termine | Celui de chaque commande |
 | [`send`](#send) | Envoie des octets bruts à l'appareil | `device` |
 | [`cancel`](#cancel) | Arrête les travaux de cette session | Aucun |
+| [`drop`](#drop) | Termine le `busy` et le `narrate` du programme | Aucun |
 | [`subscribe`](#subscribe) | Demande des événements et des flux | `read` |
 | [`unsubscribe`](#unsubscribe) | En arrête certains, ou tous | `read` |
 
@@ -227,6 +229,7 @@ Dit qui est ce maxicom, et donne ses niveaux au programme.
 | Paramètre | Type | Obligatoire | Contenu |
 | --- | --- | --- | --- |
 | `client` | string | non | Le nom du programme : le popup de question et les événements qu'il cause le montrent. Un `hello` suivant le remplace |
+| `caller` | string | non | Qui fait les appels, pour un programme qui se connecte à chacun, comme `maxicom cli` : les connexions de mêmes `client` et `caller` vous sont montrées comme une seule |
 
 | Résultat | Type | Contenu |
 | --- | --- | --- |
@@ -239,7 +242,7 @@ Dit qui est ce maxicom, et donne ses niveaux au programme.
 | `since` | string | Quand ce maxicom a démarré, une [date](#times) |
 | `access` | object | `read` (`"on"` ou `"off"`), `control` et `device` (`"on"`, `"ask"` ou `"off"`) |
 
-Erreurs : -32602 quand `client` n'est pas un texte.
+Erreurs : -32602 quand `client` ou `caller` n'est pas un texte.
 
 ### query {#query}
 
@@ -383,6 +386,19 @@ Un programme ne peut annuler que ses propres travaux.
 
 Erreurs : -32602 quand `job` n'est pas un nombre, ou n'est pas un travail de
 cette session encore en cours ou en attente.
+
+### drop {#drop}
+
+Termine tout de suite le `busy` et le `narrate` du programme. Ils survivent à la
+connexion d'un programme qui a donné un `caller` dans son [`hello`](#hello),
+jusqu'à ce que sa prochaine connexion avec les mêmes `client` et `caller` les
+change, ou jusqu'à ce qu'il ne fasse aucun appel pendant `client_idle`. `drop` y
+met fin, et le prochain appel de cet appelant est annoncé de nouveau. Aucun
+paramètre.
+
+| Résultat | Type | Contenu |
+| --- | --- | --- |
+| `notes` | tableau de string | `"Dropped 'flash'"`, ou `"Nothing to drop"` |
 
 ### subscribe {#subscribe}
 
@@ -537,7 +553,7 @@ qui l'a fait.
 | `link-saved`, `link-deleted` | `name` (string) : le lien enregistré de `links.toml` |
 | `session-named` | `name` (string) : absent quand le nom a été enlevé |
 | `profiles-laid` | `profiles` (tableau de string) : la pile posée. Sa cause est `link` quand un lien enregistré s'est ouvert avec ses profils |
-| `work` | `at_work` (boolean) : un programme dit qu'il est au travail, ou qu'il a fini |
+| `busy` | `busy` (boolean) : un programme dit qu'il est occupé, ou qu'il a fini |
 | `narrate` | `text` (string) : ce qu'un programme dit faire, absent quand il s'est arrêté |
 | `config-reloaded` | `settings` (tableau de string) : les réglages que les fichiers ont changés, chacun annoncé d'abord par son `setting-changed` avec la cause `config` |
 

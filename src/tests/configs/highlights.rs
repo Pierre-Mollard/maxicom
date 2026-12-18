@@ -63,7 +63,8 @@ fn default_file_round_trips() {
     let timeout = style_of(&rules, "TIMEOUT");
     assert_eq!(timeout.fg, Some(Color::Magenta));
     assert!(timeout.add_modifier.contains(Modifier::BOLD));
-    assert_eq!(style_of(&rules, "FAILED").bg, Some(Color::Red));
+    let failed = style_of(&rules, "FAILED");
+    assert_eq!((failed.fg, failed.bg), (Some(Color::Red), None));
     assert_eq!(style_of(&rules, "WARNING").fg, Some(Color::Yellow));
     assert_eq!(style_of(&rules, "OK").fg, Some(Color::Green));
 }

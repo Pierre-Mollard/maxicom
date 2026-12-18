@@ -633,8 +633,8 @@ them get a warning.
 
 | Command | Does |
 | --- | --- |
-| `work start` | Keeps the program shown at work between its calls |
-| `work done [level] [outcome]` | Ends its work, with how it went in the program's notification box: `work done warn "2/3 panics recovered"` |
+| `busy on` | Shows the program busy between its calls |
+| `busy off [level] [outcome]` | Says it is done, with how it went in the program's notification box: `busy off warn "2/3 panics recovered"` |
 | `narrate <text>` | Shows what the program is doing in a popup at the top of the view: `narrate "memory test 2/3"` |
 | `narrate off` | Takes the popup away |
 

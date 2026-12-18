@@ -520,7 +520,7 @@ already connected.
 | `control` | `"on"` | Changing maxicom itself: the view, marks, settings. `off`, `ask` or `on` |
 | `device` | `"off"` | Reaching the device: sending, DTR and RTS, line settings, opening a link, triggers and profiles. `off`, `ask` or `on` |
 | `ask_timeout` | `"30s"` | How long an `ask` waits for your answer before refusing |
-| `work_idle` | `"10m"` | How long a program at work (`work start`) may go without a call before maxicom ends its work, so a crashed agent doesn't stay shown at work |
+| `client_idle` | `"10m"` | How long a program that is busy (`busy on`) or narrating (`narrate`) may go without a call before maxicom ends that, so a crashed agent doesn't stay shown busy. A [caller](api.md#who-calls) is said connected again after it |
 
 `off` refuses, `on` allows, and `ask` shows you what the program wants
 to run, for you to allow or refuse ([Popups](popups.md#questions)). A program can't change these levels:

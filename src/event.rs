@@ -278,8 +278,8 @@ pub enum Event {
     SessionNamed { name: Option<String>, cause: Cause },
     /// The profile stack laid: by a command, or by the link opened (`link`)
     ProfilesLaid { profiles: Vec<String>, cause: Cause },
-    /// A client at work, or done
-    Work { at_work: bool, cause: Cause },
+    /// A client busy, or done
+    Busy { busy: bool, cause: Cause },
     /// A client's narration, none when it ended
     Narrate { text: Option<String>, cause: Cause },
     /// The config files read again and applied: `settings` the ones it changed, each said by
@@ -422,7 +422,7 @@ pub const KINDS: [&str; 66] = [
     "link-deleted",
     "session-named",
     "profiles-laid",
-    "work",
+    "busy",
     "narrate",
     "config-reloaded",
     "terminal-mode",
@@ -494,7 +494,7 @@ impl Event {
             Self::LinkDeleted { .. } => "link-deleted",
             Self::SessionNamed { .. } => "session-named",
             Self::ProfilesLaid { .. } => "profiles-laid",
-            Self::Work { .. } => "work",
+            Self::Busy { .. } => "busy",
             Self::Narrate { .. } => "narrate",
             Self::ConfigReloaded { .. } => "config-reloaded",
             Self::TerminalMode { .. } => "terminal-mode",
@@ -727,7 +727,7 @@ impl Event {
             | Self::LinkDeleted { .. }
             | Self::SessionNamed { .. }
             | Self::ProfilesLaid { .. }
-            | Self::Work { .. }
+            | Self::Busy { .. }
             | Self::Narrate { .. }
             | Self::ConfigReloaded { .. }
             | Self::TerminalMode { .. }

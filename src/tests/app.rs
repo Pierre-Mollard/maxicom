@@ -1973,7 +1973,7 @@ fn setting_changes_are_published() {
 
 /// MAX-288 (step 2): the session's actions are published with who did them, once they took
 /// effect: a trigger added, its arming, its counts reset, removed; a comment added, the
-/// comments cleared; a recording started and stopped; a client at work and
+/// comments cleared; a recording started and stopped; a client busy and
 /// narrating, then done (its narration gone with it). A refusal publishes nothing.
 /// How: a named client's chain, its device level on, on a test app fed a line; then
 /// `trigger on` with no trigger.
@@ -1994,9 +1994,9 @@ fn session_actions_are_published() {
     };
     let since = app.events.last();
     let line = format!(
-        "work start; narrate flashing; trigger add a boot 'notify info hi'; trigger off; \
+        "busy on; narrate flashing; trigger add a boot 'notify info hi'; trigger off; \
          trigger reset; trigger remove a; comment hi; comments clear; record-start text {record}; \
-         record-stop; work done"
+         record-stop; busy off"
     );
     let run = |app: &mut App, origin: Origin, line: &str| {
         let chain = crate::commands::parse(line).unwrap();
@@ -2017,7 +2017,7 @@ fn session_actions_are_published() {
     assert_eq!(
         kinds,
         [
-            "work",
+            "busy",
             "narrate",
             "trigger-added",
             "triggers-armed",
@@ -2027,7 +2027,7 @@ fn session_actions_are_published() {
             "comments-cleared",
             "recording-started",
             "recording-stopped",
-            "work",
+            "busy",
         ]
     );
     let cause = serde_json::json!({ "kind": "client", "name": "agent" });
@@ -2044,7 +2044,7 @@ fn session_actions_are_published() {
     assert_eq!(field(6, "text"), "hi");
     assert_eq!(field(7, "count"), 1);
     assert_eq!(field(8, "stream"), "text");
-    assert_eq!(field(10, "at_work"), false);
+    assert_eq!(field(10, "busy"), false);
     let _ = std::fs::remove_dir_all(&dir);
 
     let since = app.events.last();
@@ -4069,8 +4069,8 @@ fn every_command_shows_what_it_did() {
         ),
         ("notify info hi", "info hi"),
         (
-            "work start",
-            "warn work is for API clients: it shows one at work between its calls",
+            "busy on",
+            "warn busy is for API clients: it shows one busy between its calls",
         ),
         (
             "narrate hi",

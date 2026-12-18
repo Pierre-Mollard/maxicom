@@ -131,6 +131,7 @@ pub fn print_script(shell: &str) -> ExitCode {
 pub const CLI_OPTIONS: &[OptionSpec] = &[
     with("", "--instance", ArgKind::String, "The maxicom to reach: pid, link or address"),
     with("", "--socket", ArgKind::Path, "The socket to reach it at"),
+    with("", "--caller", NO_SUGGESTION, "Who calls, else the terminal"),
     flag("", "--json", "The reply as the wire gives it"),
     flag("-h", "--help", "Print help"),
 ];
@@ -157,6 +158,7 @@ const CLI_ACTIONS: &[(&str, &str)] = &[
     ("list", "The maxicoms running"),
     ("events", "The events of these kinds, live"),
     ("rx", "The bytes received"),
+    ("drop", "End this caller's busy state and narration"),
 ];
 
 /// What the shell completes the word with: these values, each with its help line, or the

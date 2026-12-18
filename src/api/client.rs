@@ -94,10 +94,11 @@ impl<C> Found<C> {
 /// those that take the connection but don't answer in `HELLO_WAIT` (busy, or stuck). One that
 /// refuses the connect is left out: gone, or another user's pipe (Windows). With `socket`,
 /// the one at that path only, its pid from its `hello` (MAX-292): an error when nothing is
-/// there. `client` is the name given in `hello`
+/// there. `client` is the name given in `hello`, `caller` who makes its calls (MAX-323)
 pub fn found(
     socket: Option<&str>,
     client: &str,
+    caller: Option<&str>,
 ) -> Result<(Vec<Found<Connection>>, Vec<Running>), String> {
     let running = match socket {
         Some(path) => vec![Running {
@@ -112,7 +113,7 @@ pub fn found(
     };
     let (mut answering, mut silent) = (Vec::new(), Vec::new());
     for running in running {
-        match greet(running, client) {
+        match greet(running, client, caller) {
             Greeted::Answered(found) => answering.push(found),
             Greeted::Silent(running) => silent.push(running),
             Greeted::Refused => {}
@@ -136,14 +137,18 @@ pub enum Greeted {
     Refused,
 }
 
-/// Connects to `running` and says `hello` as `client` (MAX-149: one maxicom at a time, for
+/// Connects to `running` and says `hello` as `client`, for `caller` if any (MAX-149: one maxicom at a time, for
 /// `maxicom mcp`'s connection per pid)
-pub fn greet(running: Running, client: &str) -> Greeted {
+pub fn greet(running: Running, client: &str, caller: Option<&str>) -> Greeted {
     let Ok(mut connection) = Connection::open(&running.location) else {
         return Greeted::Refused;
     };
     connection.wait_at_most(Some(HELLO_WAIT));
-    let hello = connection.call("hello", json!({ "client": client }));
+    let mut params = json!({ "client": client });
+    if let Some(caller) = caller {
+        params["caller"] = json!(caller);
+    }
+    let hello = connection.call("hello", params);
     connection.wait_at_most(None);
     match hello {
         Ok(Ok(hello)) => Greeted::Answered(Found {

@@ -5,11 +5,12 @@ fn row(conn: u64, name: Option<&str>) -> ClientRow {
     ClientRow {
         conn,
         name: name.map(str::to_string),
+        caller: None,
         since: Timestamp::now(),
         jobs: Vec::new(),
         last: None,
         always: Vec::new(),
-        working: false,
+        busy: false,
         narration: None,
     }
 }

@@ -50,7 +50,8 @@ fn ask(app: &mut App, method: &str, params: Json) -> Json {
 
 /// MAX-284 (step 1): `hello` takes the client's name, a string; params given by position or
 /// a name that isn't a string are refused as invalid params.
-/// How: `hello` with a name, a number for it, an array of params.
+/// MAX-323: so is a `caller` that isn't one.
+/// How: `hello` with a name, a number for it, an array of params, a number as `caller`.
 #[test]
 fn hello_takes_a_client_name() {
     let mut app = crate::app::tests::app();
@@ -61,6 +62,12 @@ fn hello_takes_a_client_name() {
         number["error"]["code"],
         json!(rpc::INVALID_PARAMS),
         "{number}"
+    );
+    let caller = ask(&mut app, "hello", json!({"client": "script", "caller": 1}));
+    assert_eq!(
+        caller["error"]["code"],
+        json!(rpc::INVALID_PARAMS),
+        "{caller}"
     );
     let array = ask(&mut app, "hello", json!(["script"]));
     assert_eq!(
@@ -874,13 +881,14 @@ mod socket {
         let mut app = crate::app::tests::app();
         let instance = Instance::now();
         let mut client = Client::connect(&server);
-        client.send(r#"{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"py"}}"#);
+        client.send(r#"{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"py","caller":"pts/1"}}"#);
         client.send(r#"{"jsonrpc":"2.0","id":2,"method":"query","params":{"command":"status"}}"#);
         serve_requests(&mut server, &mut app, 2);
         client.reply();
         client.reply();
         let (_, known) = app.clients.iter().next().expect("a client");
         assert_eq!(known.name.as_deref(), Some("py"));
+        assert_eq!(known.caller.as_deref(), Some("pts/1"));
         assert!(known.last_read.is_some());
         client.send(r#"{"jsonrpc":"2.0","id":3,"method":"run","params":{"command":"get  mode"}}"#);
         serve_until_reply(&mut server, &mut app, &mut client);
@@ -905,6 +913,47 @@ mod socket {
             0,
             "the job outlived its client"
         );
+    }
+
+    /// MAX-324: a caller's narration stays once its connection closed, and `drop` on its next one
+    /// ends it, saying so, then that there's nothing left.
+    /// How: `narrate` as caller `flash` then closed; a second connection: `hello`, `drop` twice.
+    #[test]
+    fn a_caller_dropped() {
+        let mut server = TestServer::start("drop-caller");
+        let mut app = crate::app::tests::app();
+        let instance = Instance::now();
+        let hello = r#"{"jsonrpc":"2.0","id":1,"method":"hello","params":{"client":"cli","caller":"flash"}}"#;
+        let mut first = Client::connect(&server);
+        first.send(hello);
+        serve_requests(&mut server, &mut app, 1);
+        first.reply();
+        first.send(
+            r#"{"jsonrpc":"2.0","id":2,"method":"run","params":{"command":"narrate erasing"}}"#,
+        );
+        serve_until_reply(&mut server, &mut app, &mut first);
+        drop(first);
+        for _ in 0..20 {
+            server.serve(&mut app, &instance);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(app.narrations().len(), 1);
+
+        let mut second = Client::connect(&server);
+        second.send(hello);
+        second.send(r#"{"jsonrpc":"2.0","id":3,"method":"drop"}"#);
+        second.send(r#"{"jsonrpc":"2.0","id":4,"method":"drop"}"#);
+        serve_requests(&mut server, &mut app, 3);
+        second.reply();
+        assert_eq!(
+            second.reply()["result"]["notes"],
+            json!(["Dropped 'flash'"])
+        );
+        assert_eq!(
+            second.reply()["result"]["notes"],
+            json!(["Nothing to drop"])
+        );
+        assert!(app.narrations().is_empty());
     }
 
     /// MAX-286 (step 5): `disconnect` drops one client: its `run` whose job the app cancelled

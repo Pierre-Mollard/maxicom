@@ -254,7 +254,14 @@ fn cli_options_and_actions() {
     );
     assert_eq!(
         offered(&["cli"], "-"),
-        ["--instance", "--socket", "--json", "-h", "--help"]
+        [
+            "--instance",
+            "--socket",
+            "--caller",
+            "--json",
+            "-h",
+            "--help"
+        ]
     );
     assert_eq!(
         helped(&["cli", "--instance"], ""),

@@ -31,6 +31,14 @@ const OPTION: &str = "--instance";
 /// The variable naming the socket to reach, as `--socket` does (MAX-292)
 const SOCKET_VAR: &str = "MAXICOM_SOCKET";
 
+/// The variable naming the caller, as `--caller` does (MAX-323)
+const CALLER_VAR: &str = "MAXICOM_CALLER";
+
+/// The caller of the calls made from no terminal, all the same one: an agent's shell or a cron
+/// job has a session of its own for each call, so nothing else ties them
+#[cfg(unix)]
+const NO_TERMINAL: &str = "no terminal";
+
 /// How a call ends, its exit code
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Exit {
@@ -58,11 +66,12 @@ impl From<Exit> for ExitCode {
 
 /// What `maxicom cli` is asked: the instance to reach (`--instance`: a pid, a saved link's
 /// name or an address; else the only one running), the socket to reach it at in place of the
-/// ones found (`--socket`, MAX-292), the reply as the wire gives it (`--json`), and what to do
+/// ones found (`--socket`, MAX-292), who calls (`--caller`, MAX-323), the reply as the wire gives it (`--json`), and what to do
 #[derive(Debug, PartialEq, Eq)]
 pub struct CliArgs {
     pub instance: Option<String>,
     pub socket: Option<String>,
+    pub caller: Option<String>,
     pub json: bool,
     pub action: CliAction,
 }
@@ -83,6 +92,8 @@ pub enum CliAction {
         follow: bool,
         hex: bool,
     },
+    /// the caller's busy state and narration ended at once (MAX-324)
+    Drop,
     /// the help page
     Help,
 }
@@ -98,12 +109,11 @@ pub fn main(args: Vec<String>) -> ExitCode {
         }
     };
     // a socket given, else in the environment: a forwarded one (MAX-292)
-    let socket = (args.socket.clone()).or_else(|| {
-        std::env::var(SOCKET_VAR)
-            .ok()
-            .filter(|path| !path.is_empty())
-    });
-    let found = || found(socket.as_deref(), CLIENT);
+    let socket = (args.socket.clone()).or_else(|| variable(SOCKET_VAR));
+    let caller = (args.caller.clone().filter(|caller| !caller.is_empty()))
+        .or_else(|| variable(CALLER_VAR))
+        .unwrap_or_else(terminal);
+    let found = || found(socket.as_deref(), CLIENT, Some(&caller));
     let exit = match args.action {
         CliAction::Help => {
             print_api_help();
@@ -130,6 +140,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
                         };
                         rx(connection, since, follow, output)
                     }
+                    CliAction::Drop => drop_caller(connection, args.json),
                     CliAction::Help | CliAction::List => unreachable!("answered above"),
                 }
             }
@@ -140,6 +151,58 @@ pub fn main(args: Vec<String>) -> ExitCode {
         },
     };
     exit.into()
+}
+
+/// An environment variable's value, none when empty
+fn variable(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+/// The terminal `maxicom cli` runs in, the caller by default (MAX-323): the calls typed in it
+/// and those of the scripts run there have the same one, whatever their redirections
+#[cfg(target_os = "linux")]
+fn terminal() -> String {
+    std::fs::read_to_string("/proc/self/stat")
+        .ok()
+        .and_then(|stat| terminal_in(&stat))
+        .unwrap_or_else(|| NO_TERMINAL.to_string())
+}
+
+/// The controlling terminal of a process from its `/proc/<pid>/stat`: `pts/10`, else the
+/// shell's session number when it isn't a pty (a console, a serial login); none without one
+#[cfg(target_os = "linux")]
+fn terminal_in(stat: &str) -> Option<String> {
+    // the fields after the name in parentheses, which can hold spaces and parentheses itself
+    let (_, fields) = stat.rsplit_once(')')?;
+    let mut fields = fields.split_whitespace().skip(3);
+    let session = fields.next()?;
+    let tty = fields.next()?.parse::<i32>().ok()? as u32;
+    if tty == 0 {
+        return None;
+    }
+    // the device's number as the kernel packs it, the ptys' majors being 136 to 143
+    let (major, minor) = ((tty >> 8) & 0xfff, (tty & 0xff) | ((tty >> 12) & 0xfff00));
+    Some(match major {
+        136..=143 => format!("pts/{}", (major - 136) * 256 + minor),
+        _ => format!("shell {session}"),
+    })
+}
+
+/// As Linux's, by the shell's session number: `/dev/tty` opens only with a terminal
+#[cfg(all(unix, not(target_os = "linux")))]
+fn terminal() -> String {
+    match std::fs::File::open("/dev/tty") {
+        // SAFETY: no pointer, and it can't fail for the calling process
+        Ok(_) => format!("shell {}", unsafe { libc::getsid(0) }),
+        Err(_) => NO_TERMINAL.to_string(),
+    }
+}
+
+/// Windows has no session of a shell's: every call has the same caller
+// TODO: (MAX-323) a caller per console on Windows
+#[cfg(not(unix))]
+fn terminal() -> String {
+    "shared".to_string()
 }
 
 /// `list`: the maxicoms `found`, those `id` names when given, as a table of their pid, link
@@ -242,6 +305,17 @@ fn run(connection: &mut Connection, line: &str, json: bool) -> Exit {
         }
     }
     exit
+}
+
+/// `drop`: the caller's busy state and narration ended, the note saying so
+fn drop_caller(connection: &mut Connection, json: bool) -> Exit {
+    match connection.call("drop", json!({})) {
+        Ok(Ok(result)) if json => print_lines([result.to_string()]),
+        Ok(Ok(result)) => print_lines(result_lines(&result)),
+        Ok(Err(error)) => return refused(&error),
+        Err(_) => return gone(),
+    }
+    Exit::Done
 }
 
 /// `events`: subscribed to `kinds`, every kind when none, then each event on a line of JSON
@@ -449,23 +523,26 @@ fn print_lines(lines: impl IntoIterator<Item = String>) {
 }
 
 /// The options first, then the action: one of the client's own verbs (`list`, `events`,
-/// `rx`) with its own options, else a command line
+/// `rx`, `drop`) with its own options, else a command line
 fn parse(args: impl IntoIterator<Item = String>) -> Result<CliArgs, ParseError> {
     let mut args = args.into_iter().peekable();
     let mut instance = None;
     let mut socket = None;
+    let mut caller = None;
     let mut json = false;
     while let Some(arg) = args.next_if(|arg| arg.starts_with('-')) {
         let (name, glued) = split_glued(&arg);
         match name {
             "--instance" => instance = Some(value("--instance", glued, &mut args)?),
             "--socket" => socket = Some(value("--socket", glued, &mut args)?),
+            "--caller" => caller = Some(value("--caller", glued, &mut args)?),
             "--json" if glued.is_none() => json = true,
             "--help" | "-h" if glued.is_none() => {
                 let action = CliAction::Help;
                 return Ok(CliArgs {
                     instance,
                     socket,
+                    caller,
                     json,
                     action,
                 });
@@ -484,6 +561,10 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<CliArgs, ParseError> 
             Some(arg) => return Err(ParseError::UnknownArgument(arg.clone())),
             None => CliAction::List,
         },
+        Some("drop") => match words.get(1) {
+            Some(arg) => return Err(ParseError::UnknownArgument(arg.clone())),
+            None => CliAction::Drop,
+        },
         Some("events") => match words[1..].iter().find(|word| word.starts_with('-')) {
             Some(arg) => return Err(ParseError::UnknownArgument(arg.clone())),
             None => CliAction::Events(words[1..].to_vec()),
@@ -494,6 +575,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<CliArgs, ParseError> 
     Ok(CliArgs {
         instance,
         socket,
+        caller,
         json,
         action,
     })
@@ -605,12 +687,8 @@ pub fn bridge(args: Vec<String>) -> ExitCode {
         print_bridge_help();
         return Exit::Done.into();
     }
-    let socket = (args.socket.clone()).or_else(|| {
-        std::env::var(SOCKET_VAR)
-            .ok()
-            .filter(|path| !path.is_empty())
-    });
-    let found = found(socket.as_deref(), CLIENT);
+    let socket = (args.socket.clone()).or_else(|| variable(SOCKET_VAR));
+    let found = found(socket.as_deref(), CLIENT, None);
     let maxicom = match found.and_then(|found| pick(args.instance.as_deref(), found.0, OPTION)) {
         Ok(maxicom) => maxicom,
         Err(message) => {
@@ -692,6 +770,7 @@ Usage:
   maxicom cli [OPTIONS] list
   maxicom cli [OPTIONS] events [KIND...]
   maxicom cli [OPTIONS] rx [--since <OFFSET>] [--follow] [--hex]
+  maxicom cli [OPTIONS] drop
 
   COMMAND LINE             Run in maxicom as typed on its command line, waiting
                            for it to end: maxicom cli 'send \"reboot\\r\";
@@ -705,6 +784,8 @@ Usage:
       --since <OFFSET>     From this offset on [default: the oldest kept]
       --follow             Then the bytes as they come, until maxicom quits
       --hex                In hex
+  drop                     End this caller's busy state and narration, which else
+                           stay from one call to the next
 
 Options, before the action:
       --instance <ID>      The maxicom to reach: its pid, its saved link's name or
@@ -712,6 +793,9 @@ Options, before the action:
       --socket <PATH>      The socket to reach it at, a forwarded one, in place of
                            the ones running here [default: $MAXICOM_SOCKET when
                            set, else the maxicoms running on this computer]
+      --caller <NAME>      Who calls: the calls of one caller show as one client in
+                           maxicom [default: $MAXICOM_CALLER when set, else the
+                           terminal they come from]
       --json               The reply as JSON, as the API gives it
   -h, --help               Print help
 "

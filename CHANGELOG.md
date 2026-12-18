@@ -8,6 +8,39 @@ you says so in an "Upgrading" section.
 
 ## [Unreleased]
 
+### Upgrading
+
+The API command `work` is now `busy`, since it says a program is busy, not
+what to do. Scripts and agents that use it must change:
+
+| Before | Now |
+| --- | --- |
+| `work start`, `work done [level] [outcome]` | `busy on`, `busy off [level] [outcome]` |
+| The MCP tool `work`, with `working` | `busy`, with `busy` |
+| The event `work`, with `at_work` | `busy`, with `busy` |
+| `working` in `query clients` | `busy` |
+| `work_idle` in `[api]` of `config.toml` | `client_idle` |
+
+### Added
+
+- `maxicom cli --caller <name>` and the `MAXICOM_CALLER` variable name who
+  makes the calls, the terminal they come from by default. The `hello` of
+  the API takes it as `caller`, and `query clients` gives it.
+- `narrate` and `busy on` last in `maxicom cli`: they stay from one call
+  to the next of the same caller. `maxicom cli drop` ends them at once, as
+  does the API's new `drop` method.
+
+### Changed
+
+- The `maxicom cli` calls of one terminal show as one client: its connection
+  is said once, not at each call, and no longer in the other maxicoms
+  running. A program that only sent `hello` isn't said connected.
+- Errors are red text by default, not white on a red background. A
+  `highlights.toml` written before keeps its colors: for the new ones, put
+  `fg = "Red"` in place of `fg` and `bg` in `[errors]`.
+- Info notifications have a plain `i`, not the `ℹ` symbol some terminals draw as
+  an emoji.
+
 ## [0.1.8] - 2026-12-15
 
 ### Upgrading
