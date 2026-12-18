@@ -680,9 +680,9 @@ pub fn busy(_app: &App, args: &[ArgValue]) -> Result<Action, String> {
         [] => None,
         _ if on => return Err("an outcome goes with `busy off`".to_string()),
         [level, text @ ..] if !text.is_empty() && NOTIFY_LEVELS.contains(level) => {
-            Some((notify_level(level), one_line(text)))
+            Some((notify_level(level), one_line(text, NARRATION_MAX)))
         }
-        text => Some((ToastLevel::Info, one_line(text))),
+        text => Some((ToastLevel::Info, one_line(text, NARRATION_MAX))),
     };
     let outcome = outcome.filter(|(_, text)| !text.is_empty());
     Ok(Action::App(AppAction::Busy { on, outcome }))
@@ -698,12 +698,12 @@ fn strings(words: &[ArgValue]) -> Vec<&str> {
         .collect()
 }
 
-/// `words` on one line, as a narration or an outcome shows (MAX-298): control chars as spaces,
-/// spaces collapsed, `NARRATION_MAX` chars at most
-fn one_line(words: &[&str]) -> String {
+/// `words` on one line, as a narration or an outcome shows (MAX-298), or the name an agent
+/// takes (MAX-325): control chars as spaces, spaces collapsed, `max` chars at most
+pub fn one_line(words: &[&str], max: usize) -> String {
     let text: String = (words.join(" ").chars())
         .map(|c| if c.is_control() { ' ' } else { c })
-        .take(NARRATION_MAX)
+        .take(max)
         .collect();
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -718,7 +718,7 @@ pub fn narrate(_app: &App, args: &[ArgValue]) -> Result<Action, String> {
     if words == ["off"] {
         return Ok(Action::App(AppAction::Narrate(None)));
     }
-    let text = one_line(&words);
+    let text = one_line(&words, NARRATION_MAX);
     if text.is_empty() {
         return Err("nothing to narrate".to_string());
     }

@@ -236,22 +236,20 @@ fn requests_after_the_handshake() {
 #[test]
 fn hello_names_the_agent() {
     let server = Server::default();
-    assert_eq!(server.client_name(None), "maxicom mcp");
+    let client_name = |params: Option<&Json>| {
+        let agent = server.agent_name(params);
+        server.maxicoms.client_name(agent.as_deref())
+    };
+    assert_eq!(client_name(None), "maxicom mcp");
     let modern = json!({ "_meta": meta() });
-    assert_eq!(
-        server.client_name(Some(&modern)),
-        "maxicom mcp (claude-code)"
-    );
+    assert_eq!(client_name(Some(&modern)), "maxicom mcp (claude-code)");
     let params = json!({
         "protocolVersion": "2025-11-25",
         "capabilities": {},
         "clientInfo": { "name": "opencode", "version": "2.3.2" },
     });
     legacy_reply(&server, "initialize", params).unwrap();
-    assert_eq!(
-        server.client_name(Some(&json!({}))),
-        "maxicom mcp (opencode)"
-    );
+    assert_eq!(client_name(Some(&json!({}))), "maxicom mcp (opencode)");
 }
 
 /// MAX-149 step 4c: a tool that fails answers its reason with `isError: true`, not an error

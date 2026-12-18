@@ -26,6 +26,11 @@ META = {
 }
 
 
+def clock_offset():
+    """The wall clock against one that never steps: it changes when the wall clock is set"""
+    return time.time() - time.monotonic()
+
+
 def setUpModule():
     build()
 
@@ -87,7 +92,7 @@ class Agent:
             return {"error": result["content"][0]["text"]}
         return result["structuredContent"]
 
-    def tool(self, name, **arguments):
+    def tool(self, name, /, **arguments):
         """`name`'s result: its text, its structured content, whether it failed"""
         params = {"name": name, "arguments": arguments}
         result = self.request("tools/call", params)["result"]
@@ -395,14 +400,18 @@ class McpTest(unittest.TestCase):
             device.send(b"v1.2.3\r\n")
 
         threading.Thread(target=board, daemon=True).start()
+        offset = clock_offset()
         text, value, failed = self.agent.tool("send", text="version", wait_for=["v1."])
+        stepped = abs(clock_offset() - offset) > 0.04
         self.assertFalse(failed, text)
         self.assertEqual(value["matched"], "v1.")
         self.assertEqual(value["lines"][-1], "v1.2.3")
-        # the answer's time, from the send (MAX-300)
-        self.assertGreaterEqual(value["elapsed_ms"], 150)
-        self.assertLess(value["elapsed_ms"], 5000)
-        self.assertLess(value["since_at"], value["at"])
+        # the answer's time, from the send (MAX-300): wall clock times, wrong when the clock
+        # was set meanwhile, as WSL does every 30 s or so
+        if not stepped:
+            self.assertGreaterEqual(value["elapsed_ms"], 150)
+            self.assertLess(value["elapsed_ms"], 5000)
+            self.assertLess(value["since_at"], value["at"])
         self.assertIn(f"{value['elapsed_ms']} ms after since=", text)
         # the same text again, `since` the answer's own offset: counted from that byte
         _, again, _ = self.agent.tool("wait_for", patterns=["v1."], since=value["offset"])
@@ -450,6 +459,31 @@ class McpTest(unittest.TestCase):
         self.assertFalse(failed, text)
         self.assertEqual(value["command"], "board-reset")
         self.assertIn(f"since={value['since']}", text)
+
+    def test_busy_names_the_agent(self):
+        """`busy` with a `name` (MAX-325): the clients list gives it after the agent's own,
+        on the same connection, and the calls after keep it; a refused call changes nothing"""
+        self.initialize()
+        self.start_maxicom()
+
+        def client():
+            # the unnamed ones only check the socket is alive
+            clients = self.agent.query("clients")["value"]
+            [client] = [client for client in clients if "name" in client]
+            return client
+
+        before = client()
+        self.agent.tool("busy", busy=True, outcome="no", name="refused")
+        self.assertEqual(client()["name"], before["name"])
+        self.agent.tool("busy", busy=True, name="flash tests")
+        named = client()
+        self.assertEqual(named["name"], before["name"][:-1] + ": flash tests)")
+        self.assertEqual(named["conn"], before["conn"])
+        self.assertTrue(named["busy"])
+        self.agent.tool("busy", busy=False)
+        self.assertEqual(client()["name"], named["name"])
+        self.agent.tool("busy", busy=True, name="")
+        self.assertEqual(client()["name"], before["name"])
 
     def test_stdin_end_exits(self):
         """Closing stdin ends the server, cleanly, its maxicom connections with it"""

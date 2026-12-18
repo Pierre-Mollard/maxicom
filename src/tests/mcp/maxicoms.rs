@@ -88,3 +88,22 @@ fn cancel_tells_the_call_listening() {
     quiet.cancel();
     assert!(heard.try_recv().is_err());
 }
+
+/// MAX-325: the name an agent takes goes after its own, never in its place, on one line and
+/// cut to `NAME_MAX`; the next one replaces it, an empty one takes it back.
+#[test]
+fn an_agent_takes_a_name() {
+    let maxicoms = Maxicoms::default();
+    let name = || maxicoms.client_name(Some("claude-code"));
+    maxicoms.rename(" flash\n\x1b tests ");
+    assert_eq!(name(), "maxicom mcp (claude-code: flash tests)");
+    assert_eq!(
+        maxicoms.client_name(None),
+        "maxicom mcp (unknown agent: flash tests)"
+    );
+    maxicoms.rename(&"é".repeat(NAME_MAX + 1));
+    let cut = "é".repeat(NAME_MAX);
+    assert_eq!(name(), format!("maxicom mcp (claude-code: {cut})"));
+    maxicoms.rename(" ");
+    assert_eq!(name(), "maxicom mcp (claude-code)");
+}

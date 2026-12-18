@@ -92,7 +92,7 @@ fn definitions() {
         );
     }
     let cancel = Cancel::default();
-    assert!(call(&Maxicoms::default(), "nope", None, "test", &cancel).is_none());
+    assert!(call(&Maxicoms::default(), "nope", None, Some("test"), &cancel).is_none());
 }
 
 /// MAX-296: a pattern goes into the command line matched as it is: the tokenizer gives back

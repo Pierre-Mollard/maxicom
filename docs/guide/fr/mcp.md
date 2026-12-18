@@ -208,7 +208,7 @@ Les outils qui vous disent ce que fait l'agent, et ne demandent que le niveau
 
 | Outil | Effet |
 | --- | --- |
-| `busy` | Dit que l'agent est occupé (`busy` à true), pour que maxicom le montre entre ses appels, ou qu'il a fini (`busy` à false) avec un `outcome` et son `level`, qui restent dans la boîte de notification de l'agent |
+| `busy` | Dit que l'agent est occupé (`busy` à true), pour que maxicom le montre entre ses appels, ou qu'il a fini (`busy` à false) avec un `outcome` et son `level`, qui restent dans la boîte de notification de l'agent. Son `name` [nomme l'agent](#naming-an-agent) d'après sa tâche |
 | `narrate` | Montre une ligne qui dit ce que fait l'agent dans un popup en haut de la vue, jusqu'à ce qu'il en envoie une autre ou un texte vide |
 
 Avec `run`, l'agent peut aussi laisser des [commentaires](comments.md) sous les
@@ -276,6 +276,18 @@ Vous pouvez le demander dans votre requête (« dis quand tu es occupé et raco
 pendant le test »), et la description des outils le suggère. Voir [Travailler
 sur la carte](api.md#working-on-the-board) et [Narration](api.md#narration).
 
+### Nommer un agent {#naming-an-agent}
+
+Deux sessions du même agent ont le même nom dans maxicom. Pour les distinguer,
+un agent peut donner à `busy` un `name` pour sa tâche, de 30 caractères au plus :
+`flash tests` s'affiche `maxicom mcp (claude-code: flash tests)` dans le popup des
+clients, le popup de l'API, sa narration et ses notifications. Le nom de l'agent
+lui-même reste toujours devant.
+
+Ce nom dure jusqu'à ce que l'agent en donne un autre ou que sa session se
+termine, et un nom vide l'enlève. Les sous-agents qui partagent la connexion de
+leur parent partagent aussi son nom : le dernier donné s'affiche.
+
 ## Ce que l'agent peut faire {#what-the-agent-can-do}
 
 ### Vos permissions {#your-permissions}
@@ -291,7 +303,8 @@ seul.
 Il se connecte une fois à chaque maxicom et garde cette connexion pendant toute
 sa session : une réponse « autoriser jusqu'à sa déconnexion » dans le popup vaut
 donc pour le reste de la session de l'agent. Le popup nomme l'agent :
-`maxicom mcp (claude-code)`, avec le nom que l'agent se donne.
+`maxicom mcp (claude-code)`, avec le nom que l'agent se donne, et celui de
+[sa tâche](#naming-an-agent) s'il en a donné un.
 
 ### Les permissions de l'agent lui-même {#the-agents-own-permissions}
 

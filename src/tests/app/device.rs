@@ -3083,6 +3083,15 @@ fn poll_for(app: &mut App, time: Duration) {
     }
 }
 
+/// An `open` that fails run to its end, back on `address`: Windows takes 2 s to refuse a closed
+/// port, Linux none
+#[track_caller]
+fn poll_back_on(app: &mut App, address: &str) {
+    poll_until(app, "open failed", |app| {
+        app.link_config().address.to_string() == address
+    });
+}
+
 /// A TCP link detached, its device still there to take it: nothing may connect to it
 fn detached() -> (App, TcpListener, String) {
     let (listener, address) = listener();
@@ -3114,11 +3123,12 @@ fn failed_open_goes_back_detached() {
     let (closed, closed_address) = self::listener();
     drop(closed);
     run_line(&mut app, &format!("open {closed_address}"));
+    poll_back_on(&mut app, &address);
     assert_still_detached(&mut app, &listener, &address);
 
     app.open_directory(vec![closed_address]);
     app.dispatch(Action::Overlay(DialogAction::Confirm));
-    poll_for(&mut app, Duration::from_millis(100));
+    poll_back_on(&mut app, &address);
     app.dispatch(Action::Overlay(DialogAction::Close));
     assert_still_detached(&mut app, &listener, &address);
 }
@@ -3208,6 +3218,7 @@ fn failed_open_back_to_a_gone_link_says_lost() {
     let (closed, closed_address) = listener();
     drop(closed);
     run_line(&mut app, &format!("open {closed_address}"));
+    poll_back_on(&mut app, &address);
     poll_for(&mut app, REOPEN_EVERY + Duration::from_millis(200));
     assert_eq!(
         app.overlay().map(Overlay::name),

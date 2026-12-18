@@ -29,6 +29,8 @@ what to do. Scripts and agents that use it must change:
 - `narrate` and `busy on` last in `maxicom cli`: they stay from one call
   to the next of the same caller. `maxicom cli drop` ends them at once, as
   does the API's new `drop` method.
+- The MCP tool `busy` takes a `name`, the agent's task: two sessions of the
+  same agent show apart, as `maxicom mcp (claude-code: flash tests)`.
 
 ### Changed
 

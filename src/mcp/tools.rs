@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use serde_json::{Value as Json, json};
 
 use super::{
-    maxicoms::{Cancel, Lost, Maxicom, Maxicoms},
+    maxicoms::{Cancel, Lost, Maxicom, Maxicoms, NAME_MAX},
     output,
 };
 use crate::{
@@ -118,21 +118,20 @@ pub fn definitions() -> Vec<Json> {
     TOOLS.iter().map(|tool| (tool.definition)()).collect()
 }
 
-/// The result of the tool `name` called with `arguments`, `client` the name given to the
-/// maxicoms in `hello`, `cancel` the agent's cancel of the call; none for a tool that doesn't
-/// exist
+/// The result of the tool `name` called with `arguments`, `agent` the agent's own name,
+/// `cancel` the agent's cancel of the call; none for a tool that doesn't exist
 pub fn call(
     maxicoms: &Maxicoms,
     name: &str,
     arguments: Option<&Json>,
-    client: &str,
+    agent: Option<&str>,
     cancel: &Cancel,
 ) -> Option<Json> {
     let tool = TOOLS.iter().find(|tool| tool.name == name)?;
     let call = Call {
         maxicoms,
         arguments,
-        client,
+        agent,
         cancel,
     };
     Some((tool.run)(&call))
@@ -142,7 +141,7 @@ pub fn call(
 struct Call<'a> {
     maxicoms: &'a Maxicoms,
     arguments: Option<&'a Json>,
-    client: &'a str,
+    agent: Option<&'a str>,
     cancel: &'a Cancel,
 }
 
@@ -158,7 +157,7 @@ impl Call<'_> {
             Json::String(text) => text.clone(),
             other => other.to_string(),
         });
-        self.maxicoms.instance(instance.as_deref(), self.client)
+        self.maxicoms.instance(instance.as_deref(), self.agent)
     }
 
     /// The value of the getter `command` from `maxicom`, or why there's none
@@ -205,7 +204,7 @@ fn list_instances_tool() -> Json {
 }
 
 fn list_instances(call: &Call) -> Json {
-    let instances = call.maxicoms.list(call.client);
+    let instances = call.maxicoms.list(call.agent);
     tool_result(json!({ "instances": instances }))
 }
 
@@ -807,7 +806,8 @@ fn busy_tool() -> Json {
             `busy` false. Start before a run of steps on the board (a test, a flash and \
             boot), say you're done after, with `outcome`: how it ended in one line (\"3/3 \
             passed\"), which stays in your notification box for the user, at `level` (warn \
-            or error for a failure). Being done ends your narration too. It changes nothing \
+            or error for a failure). Give a `name` when you start, so the user tells you \
+            from the other agents. Being done ends your narration too. It changes nothing \
             else. maxicom ends it if you disconnect or make no call for a while \
             ([api] client_idle, 10 minutes by default).",
         "inputSchema": {
@@ -827,6 +827,12 @@ fn busy_tool() -> Json {
                     "enum": ["info", "success", "warn", "error"],
                     "description": "The outcome's level, info by default",
                 },
+                "name": {
+                    "type": "string",
+                    "maxLength": NAME_MAX,
+                    "description": "Your task in two or three words (\"flash tests\"), shown \
+                        after your client's name until you give another; empty to take it back",
+                },
                 "instance": instance_property(),
             },
             "required": ["busy"],
@@ -845,10 +851,6 @@ fn busy(call: &Call) -> Json {
     let Some(busy) = call.argument("busy").and_then(Json::as_bool) else {
         return tool_error("busy needs \"busy\": true when you start, false when you're done");
     };
-    let found = match call.maxicom() {
-        Ok(found) => found,
-        Err(why) => return tool_error(&why),
-    };
     let outcome = call
         .argument("outcome")
         .and_then(Json::as_str)
@@ -863,6 +865,14 @@ fn busy(call: &Call) -> Json {
     if busy && outcome.is_some_and(|outcome| !outcome.is_empty()) {
         return tool_error("an outcome goes with busy false, when you're done");
     }
+    // before the maxicom is reached: its `hello` then gives the new name (MAX-325)
+    if let Some(name) = call.argument("name").and_then(Json::as_str) {
+        call.maxicoms.rename(name);
+    }
+    let found = match call.maxicom() {
+        Ok(found) => found,
+        Err(why) => return tool_error(&why),
+    };
     // the level always written: an outcome's first word is never taken for one
     let line = match (busy, outcome) {
         (true, _) => "busy on".to_string(),

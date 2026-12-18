@@ -204,7 +204,7 @@ level:
 
 | Tool | Does |
 | --- | --- |
-| `busy` | Says the agent is busy (`busy` true), so maxicom shows it between its calls, or that it's done (`busy` false) with an `outcome` and its `level`, which stay in the agent's notification box |
+| `busy` | Says the agent is busy (`busy` true), so maxicom shows it between its calls, or that it's done (`busy` false) with an `outcome` and its `level`, which stay in the agent's notification box. Its `name` [names the agent](#naming-an-agent) after its task |
 | `narrate` | Shows a line saying what the agent is doing in a popup at the top of the view, until it narrates again or sends an empty text |
 
 With `run`, the agent can also leave [comments](comments.md) under the lines
@@ -269,6 +269,18 @@ you test"), and the tools' descriptions suggest it. See
 [Working on the board](api.md#working-on-the-board) and
 [Narration](api.md#narration).
 
+### Naming an agent
+
+Two sessions of the same agent have the same name in maxicom. To tell them
+apart, an agent can give `busy` a `name` for its task, 30 characters at
+most: `flash tests` shows as `maxicom mcp (claude-code: flash tests)` in the
+clients popup, the API popup, its narration and its notifications. The
+agent's own name always stays in front.
+
+The name lasts until the agent gives another one or its session ends, and
+an empty one takes it back. Subagents that share their parent's connection
+share its name too: the last one given shows.
+
 ## What the agent can do
 
 ### Your permissions
@@ -283,7 +295,8 @@ in the API popup, or `"on"` for a bench the agent drives alone.
 It connects to each maxicom once and keeps that connection while its
 session lasts, so an "allow until it disconnects" answer in the popup
 covers the rest of the agent's session. The popup names the agent:
-`maxicom mcp (claude-code)`, with the name the agent gives itself.
+`maxicom mcp (claude-code)`, with the name the agent gives itself, and
+its [task's name](#naming-an-agent) if it gave one.
 
 ### The agent's own permissions
 

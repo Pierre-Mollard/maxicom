@@ -143,20 +143,16 @@ impl Server {
             ));
         };
         let arguments = params.and_then(|params| params.get("arguments"));
-        let client = self.client_name(params);
-        tools::call(&self.maxicoms, name, arguments, &client, cancel)
+        let agent = self.agent_name(params);
+        tools::call(&self.maxicoms, name, arguments, agent.as_deref(), cancel)
             .ok_or_else(|| RpcError::invalid_params(format!("Unknown tool: {name}")))
     }
 
-    /// The name given to the maxicoms in `hello`: the agent's own, from the request's
-    /// `_meta` or the handshake, as "maxicom mcp (claude-code)"
-    fn client_name(&self, params: Option<&Json>) -> String {
+    /// The agent's own name, from the request's `_meta` or the handshake
+    fn agent_name(&self, params: Option<&Json>) -> Option<String> {
         let info = (params.and_then(|params| params.get("_meta")?.get(CLIENT_INFO).cloned()))
             .or_else(|| self.handshake.client_info());
-        match info.as_ref().and_then(|info| info.get("name")?.as_str()) {
-            Some(agent) => format!("maxicom mcp ({agent})"),
-            None => "maxicom mcp".to_string(),
-        }
+        Some(info?.get("name")?.as_str()?.to_string())
     }
 }
 

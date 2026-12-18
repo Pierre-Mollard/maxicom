@@ -20,27 +20,53 @@ use interprocess::local_socket::Stream;
 use serde_json::{Value as Json, json};
 
 use super::{Line, read_line};
-use crate::api::{
-    self, Running,
-    client::{self, Found, Greeted, HELLO_WAIT},
-    rpc::RpcError,
+use crate::{
+    api::{
+        self, Running,
+        client::{self, Found, Greeted, HELLO_WAIT},
+        rpc::RpcError,
+    },
+    commands::build::one_line,
 };
 
 /// Why a tool has no maxicom when none runs
 const NONE_RUNNING: &str = "no maxicom is running with its [api] enabled: ask the user to start one, e.g. `maxicom --headless`";
 
-/// The maxicoms reached, by pid
+/// How many chars the name an agent takes keeps at most (MAX-325): it shows in popups
+pub const NAME_MAX: usize = 30;
+
+/// The maxicoms reached, by pid, and the name the agent took for what it does (MAX-325): kept
+/// here as each call says `hello` again, so every maxicom hears it
 #[derive(Default)]
 pub struct Maxicoms {
     by_pid: Mutex<HashMap<u32, Arc<Maxicom>>>,
+    name: Mutex<Option<String>>,
 }
 
 impl Maxicoms {
+    /// The agent takes `name`, on one line and cut to `NAME_MAX`; an empty one takes it back
+    pub fn rename(&self, name: &str) {
+        let name = one_line(&[name], NAME_MAX);
+        *self.name.lock().unwrap_or_else(|p| p.into_inner()) = Some(name).filter(|n| !n.is_empty());
+    }
+
+    /// The name given to the maxicoms in `hello`: `agent`, the agent's own, then the one it
+    /// took, never alone, as "maxicom mcp (claude-code: flash tests)"
+    pub fn client_name(&self, agent: Option<&str>) -> String {
+        let name = self.name.lock().unwrap_or_else(|p| p.into_inner());
+        match (agent, name.as_deref()) {
+            (Some(agent), Some(name)) => format!("maxicom mcp ({agent}: {name})"),
+            (Some(agent), None) => format!("maxicom mcp ({agent})"),
+            (None, Some(name)) => format!("maxicom mcp (unknown agent: {name})"),
+            (None, None) => "maxicom mcp".to_string(),
+        }
+    }
+
     /// The maxicoms running now, as `list_instances` gives them: each one's `hello` and
     /// `answering: true`, or its pid, its link from the lock files and `answering: false`
     /// when it doesn't answer
-    pub fn list(&self, client: &str) -> Vec<Json> {
-        let (answering, silent) = self.found(client);
+    pub fn list(&self, agent: Option<&str>) -> Vec<Json> {
+        let (answering, silent) = self.found(agent);
         let answering = answering.into_iter().map(|found| {
             let mut hello = found.hello;
             hello["answering"] = json!(true);
@@ -57,9 +83,9 @@ impl Maxicoms {
     pub fn instance(
         &self,
         instance: Option<&str>,
-        client: &str,
+        agent: Option<&str>,
     ) -> Result<Found<Arc<Maxicom>>, String> {
-        let (answering, silent) = self.found(client);
+        let (answering, silent) = self.found(agent);
         if answering.is_empty() && silent.is_empty() {
             return Err(NONE_RUNNING.to_string());
         }
@@ -68,9 +94,10 @@ impl Maxicoms {
 
     /// The maxicoms running now: those that answer, with their `hello` (asked again on a kept
     /// connection, so its link is today's) and their connection, and those that don't answer
-    /// in `HELLO_WAIT`. A new connection says `hello` as `client`. The connections of the
+    /// in `HELLO_WAIT`. Each `hello` gives `client_name`. The connections of the
     /// maxicoms gone are dropped
-    fn found(&self, client: &str) -> (Vec<Found<Arc<Maxicom>>>, Vec<Running>) {
+    fn found(&self, agent: Option<&str>) -> (Vec<Found<Arc<Maxicom>>>, Vec<Running>) {
+        let client = &self.client_name(agent);
         let running = api::running(
             api::socket_dir().as_deref(),
             crate::link::lock::lock_dir().as_deref(),
