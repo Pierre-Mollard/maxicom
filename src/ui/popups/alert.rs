@@ -90,8 +90,8 @@ impl LinkAlert {
         }
     }
 
-    fn lines(self, label: String, theme: &ThemeConfig) -> Vec<Line<'static>> {
-        vec![
+    fn lines(self, label: String, reason: Option<&str>, theme: &ThemeConfig) -> Vec<Line<'static>> {
+        let mut lines = vec![
             Line::from(Span::styled(
                 self.headline,
                 Style::default()
@@ -106,12 +106,18 @@ impl LinkAlert {
             ]),
             Line::from(self.next),
             Line::from(""),
-        ]
+        ];
+        if let Some(reason) = reason {
+            let muted = Style::default().fg(theme.palette.text_muted);
+            let reason = Span::styled(reason.to_string(), muted);
+            lines.insert(lines.len() - 1, Line::from(reason));
+        }
+        lines
     }
 }
 
 /// The link's popups name it as the notices do: `label`, a saved one by its name (MAX-185).
-/// The read error that closed it, if any, under the next line (MAX-199)
+/// The read error that closed it (MAX-199), or who holds it (MAX-327), under the next line
 pub fn render_disconnected_popup(
     kind: LinkKind,
     label: String,
@@ -121,29 +127,43 @@ pub fn render_disconnected_popup(
     theme: &ThemeConfig,
     targets: &mut Vec<(Rect, PopupTarget)>,
 ) -> Rect {
-    let mut text = LinkAlert::disconnected(kind).lines(label, theme);
-    if let Some(reason) = reason {
-        let reason = Span::styled(
-            reason.to_string(),
-            Style::default().fg(theme.palette.text_muted),
-        );
-        text.insert(text.len() - 1, Line::from(reason));
-    }
+    let text = LinkAlert::disconnected(kind).lines(label, reason, theme);
     let hints = link_hints(resolver, None, theme);
 
     let tone = theme.palette.text_warn;
     render_alert("Connection Lost", tone, text, hints, frame, theme, targets)
 }
 
+/// What a detached link does (MAX-327): opens, by an attach or an `open`, or waits for one, with
+/// why the last one failed if it did
+pub enum Detached<'a> {
+    Opening,
+    Waiting(Option<&'a str>),
+}
+
 pub fn render_detached_popup(
     kind: LinkKind,
     label: String,
+    state: Detached,
     resolver: &KeyResolver,
     frame: &mut Frame,
     theme: &ThemeConfig,
     targets: &mut Vec<(Rect, PopupTarget)>,
 ) -> Rect {
-    let text = LinkAlert::detached(kind).lines(label, theme);
+    let mut alert = LinkAlert::detached(kind);
+    let reason = match state {
+        Detached::Opening => {
+            (alert.after, alert.next) = (" is opening...", "");
+            None
+        }
+        // it can't say the port is free when the attach just found it isn't
+        Detached::Waiting(Some(reason)) => {
+            alert.next = "It didn't open again:";
+            Some(reason)
+        }
+        Detached::Waiting(None) => None,
+    };
+    let text = alert.lines(label, reason, theme);
     let hints = link_hints(resolver, Some("Reattach"), theme);
 
     let tone = theme.palette.text_warn;

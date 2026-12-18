@@ -233,6 +233,11 @@ impl Opener {
         self.start(config);
     }
 
+    /// Drops the open running: its device closes with its result
+    pub fn cancel(&mut self) {
+        self.pending = None;
+    }
+
     /// The result of the open started last, once it is done
     pub fn finished(&mut self) -> Option<Result<ByteSource, LinkError>> {
         let received = self.pending.as_ref()?.try_recv();

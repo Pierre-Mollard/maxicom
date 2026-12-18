@@ -180,8 +180,21 @@ Another program can then use the port, a flasher or another terminal.
 `Ctrl-a D` again opens it.
 
 If the reattach fails, for example because another program took the port in
-the meantime, the link stays detached and its popup stays up. maxicom doesn't
-keep retrying behind your back.
+the meantime, the link stays detached and its popup stays up, with the reason:
+on a serial port, the program that has it when maxicom can tell. maxicom
+doesn't keep retrying behind your back.
+
+Only two things end a detach: an attach that works (`Ctrl-a D`, Enter in the
+popup, `attach`), or another link that opens. Until then maxicom doesn't touch
+the port, whatever you, a trigger or a program does:
+
+- An `open` that fails, or a pick in the directory, goes back to the detached
+  link.
+- A replay played meanwhile gives the link back detached when it stops. An
+  `attach` during the replay ends it and attaches.
+- A detach while maxicom connects or reconnects stops that too.
+
+What you type while a link is connecting isn't sent, and maxicom says so.
 
 ## When a port goes away
 

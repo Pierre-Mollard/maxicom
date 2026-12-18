@@ -29,7 +29,8 @@ pub struct LinkState {
     rts: LineLevel,
     last_rx_activity: Instant,
     last_reconnect_attempt: Instant,
-    /// Detached by hand or when idle: not reopened until an attach, or another link
+    /// Detached by hand or when idle: not reopened until an attach. Only an open that worked ends
+    /// it (MAX-327): neither one that runs or failed, nor a replay over it
     detached: bool,
 }
 
@@ -214,11 +215,10 @@ impl LinkState {
     }
 
     /// Starts opening the link for `why`: the open running is dropped, but an attach takes its
-    /// result. Not detached any more
+    /// result. Detached until it worked (MAX-327)
     pub fn begin_open(&mut self, why: OpenFor) {
         let attach = matches!(why, OpenFor::Attach);
         self.open_for = why;
-        self.detached = false;
         if attach {
             self.opener.start(&self.config);
         } else {
@@ -229,26 +229,44 @@ impl LinkState {
     /// The link closes and `config` opens in its place, as a reconnect does; a failure goes
     /// back to the address and line that were open (MAX-12, MAX-185)
     pub fn switch_to(&mut self, config: LinkConfig) {
+        self.cancel_open();
         let previous = mem::replace(&mut self.config, config);
         self.device = None;
         self.break_until = None;
         self.begin_open(OpenFor::Open { previous });
     }
 
+    /// The open running dropped, the device it gets closed with it (MAX-327): one for another
+    /// address goes back to the address and line before
+    pub fn cancel_open(&mut self) {
+        self.opener.cancel();
+        if let OpenFor::Open { previous } = mem::replace(&mut self.open_for, OpenFor::Retry) {
+            self.config = previous;
+        }
+    }
+
+    /// An `open` or an attach runs, its result not there yet
+    pub fn is_switching(&self) -> bool {
+        matches!(self.open_for, OpenFor::Open { .. } | OpenFor::Attach)
+    }
+
     /// A replay's file in place of the device, which closes (MAX-166)
     pub fn set_replay(&mut self, replay: Replay) {
+        self.cancel_open();
         self.device = Some(ByteSource::Replay(replay));
         self.break_until = None;
-        self.detached = false;
     }
 
     pub fn close(&mut self) {
         self.device = None;
     }
 
-    /// Closes the link until an attach: by hand, or idle
+    /// Closes the link until an attach: by hand, or idle. The open running is dropped, or its
+    /// result would open the link again (MAX-327)
     pub fn detach(&mut self) {
+        self.cancel_open();
         self.device = None;
+        self.break_until = None;
         self.detached = true;
     }
 
@@ -283,6 +301,7 @@ impl LinkState {
         Some(match result {
             Ok(device) => {
                 self.opened();
+                self.detached = false;
                 self.device = Some(device);
                 self.last_rx_activity = Instant::now();
                 (why, Ok(()))

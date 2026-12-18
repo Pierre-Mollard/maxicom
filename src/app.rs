@@ -171,8 +171,6 @@ pub struct App {
     pub key_resolver: KeyResolver,
     /// The link: its config, the device while open, the open running (MAX-168)
     link: LinkState,
-    /// The missing device's popup waits for the restore question's answer (MAX-148)
-    disconnected_after_restore: bool,
     /// Started on the directory, no device picked yet: the link waits detached (MAX-181)
     device_unpicked: bool,
     /// The disconnected popup was shown and the link hasn't opened since (MAX-181)
@@ -180,6 +178,9 @@ pub struct App {
     /// The read error that closed the link, said in its popup; none for a plain close
     /// (MAX-199)
     lost_reason: Option<String>,
+    /// Why the last try to open the link failed, said in its popup: any reason for an attach,
+    /// who holds the port for a retry (MAX-327)
+    open_error: Option<String>,
     /// A failed write was said: quiet until a write goes through or the link opens again
     /// (MAX-199)
     write_failing: bool,
@@ -442,10 +443,10 @@ impl App {
             settings,
             key_resolver,
             link: LinkState::new(link_config),
-            disconnected_after_restore: false,
             device_unpicked: false,
             link_lost: false,
             lost_reason: None,
+            open_error: None,
             write_failing: false,
             link_test: None,
             overlay: None,
@@ -640,6 +641,11 @@ impl App {
     /// Whether the link is open: the commands that need it refuse otherwise (MAX-12)
     pub fn is_link_open(&self) -> bool {
         self.link.is_open()
+    }
+
+    /// Whether an attach or an `open` runs, for the detached popup (MAX-327)
+    pub fn is_link_opening(&self) -> bool {
+        self.link.is_switching()
     }
 
     /// The link's address and line settings (MAX-168)
@@ -2650,12 +2656,7 @@ impl App {
                 report.extend(pasted);
                 effect
             }
-            // the live link a replay replaced comes back with the attach key too (MAX-166)
-            AppAction::ToggleAttach if self.replaced_link().is_some() => UpdateEffect::StopReplay,
             AppAction::ToggleAttach => UpdateEffect::ToggleAttach,
-            AppAction::SetAttached(true) if self.replaced_link().is_some() => {
-                UpdateEffect::StopReplay
-            }
             AppAction::SetAttached(attach) => UpdateEffect::SetAttached(attach),
             AppAction::ReloadConfig => UpdateEffect::ReloadConfig,
             AppAction::Redraw => UpdateEffect::Redraw,

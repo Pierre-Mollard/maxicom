@@ -186,8 +186,23 @@ programme peut alors utiliser le port, un outil de flash ou un autre terminal.
 `Ctrl-a D` à nouveau le rouvre.
 
 Si le rattachement échoue, par exemple parce qu'un autre programme a pris le
-port entre-temps, le lien reste détaché et son popup reste affiché. maxicom ne
-réessaie pas dans votre dos.
+port entre-temps, le lien reste détaché et son popup reste affiché, avec la
+raison : sur un port série, le programme qui l'a quand maxicom peut le savoir.
+maxicom ne réessaie pas dans votre dos.
+
+Seules deux choses mettent fin à un détachement : un rattachement qui marche
+(`Ctrl-a D`, Entrée dans le popup, `attach`), ou un autre lien qui s'ouvre.
+D'ici là, maxicom ne touche pas au port, quoi que fassent vous, un trigger ou un
+programme :
+
+- Un `open` qui échoue, ou un choix dans le répertoire, revient au lien détaché.
+- Un replay joué entre-temps rend le lien détaché quand il s'arrête. Un `attach`
+  pendant le replay y met fin et rattache le lien.
+- Un détachement pendant que maxicom se connecte ou se reconnecte arrête aussi
+  cela.
+
+Ce que vous tapez pendant qu'un lien se connecte n'est pas envoyé, et maxicom le
+dit.
 
 ## Quand un port disparaît {#when-a-port-goes-away}
 

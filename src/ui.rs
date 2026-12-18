@@ -38,7 +38,7 @@ use crate::{
         plot::render_plot_panel,
         popups::{
             alert::{
-                render_ask_popup, render_confirm_quit_popup, render_delete_link_popup,
+                Detached, render_ask_popup, render_confirm_quit_popup, render_delete_link_popup,
                 render_detached_popup, render_disconnected_popup, render_error_popup,
                 render_loading_popup, render_no_device_popup, render_restore_popup,
             },
@@ -365,8 +365,12 @@ fn render_active_overlay(
             render_disconnected_popup(kind, label, reason, resolver, frame, theme, &mut targets)
         }
         Some(Overlay::DeviceDetached) => {
-            let (kind, label) = (app.link_kind(), app.link_label());
-            render_detached_popup(kind, label, resolver, frame, theme, &mut targets)
+            let (kind, label, reason) = (app.link_kind(), app.link_label(), app.lost_reason());
+            let reason = match app.is_link_opening() {
+                true => Detached::Opening,
+                false => Detached::Waiting(reason),
+            };
+            render_detached_popup(kind, label, reason, resolver, frame, theme, &mut targets)
         }
         Some(Overlay::NoDevice) => render_no_device_popup(resolver, frame, theme, &mut targets),
         Some(Overlay::Error(err)) => render_error_popup(err, resolver, frame, theme, &mut targets),

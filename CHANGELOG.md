@@ -38,8 +38,20 @@ what to do. Scripts and agents that use it must change:
 - Errors are red text by default, not white on a red background. A
   `highlights.toml` written before keeps its colors: for the new ones, put
   `fg = "Red"` in place of `fg` and `bg` in `[errors]`.
+- The Detached popup stays up until the link is open again, and says why the
+  last attach failed. The Connection Lost popup says which program holds the
+  port.
+- Typing while a link connects says it wasn't sent.
 - Info notifications have a plain `i`, not the `ℹ` symbol some terminals draw as
   an emoji.
+
+### Fixed
+
+- A detached link could be reopened without an attach, taking the port from
+  the program using it: after an `open` or a directory pick that failed, after
+  a replay that stopped, or when the detach came while maxicom was connecting.
+- Picking a port in the directory while another program had it could leave the
+  normal screen with no link behind it and nothing saying so.
 
 ## [0.1.8] - 2026-12-15
 

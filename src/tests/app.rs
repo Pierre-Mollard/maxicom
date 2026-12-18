@@ -1765,8 +1765,6 @@ fn command_line_replay() {
         run(&mut app, "replay-stop"),
         Some(UpdateEffect::StopReplay)
     ));
-    let detach = Action::App(AppAction::ToggleAttach);
-    assert!(matches!(app.update(detach), UpdateEffect::StopReplay));
 
     // the default `Ctrl-a L` queues `replay-stop`
     app.update(Action::App(AppAction::SetPrefix(true)));

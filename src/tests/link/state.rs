@@ -46,9 +46,9 @@ fn detached_link_waits_for_an_attach() {
         thread::sleep(Duration::from_millis(20));
     }
     link.begin_open(OpenFor::Attach);
-    assert!(!link.detached);
+    assert!(link.detached, "until it opened (MAX-327)");
     assert!(matches!(result(&mut link), (OpenFor::Attach, Ok(()))));
-    assert!(link.is_open());
+    assert!(link.is_open() && !link.detached);
 }
 
 /// A failed `open` puts the address and line that were open back, and says which they

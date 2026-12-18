@@ -84,8 +84,6 @@ impl App {
             if let Some(note) = self.begin_open(OpenFor::Start) {
                 self.show_note(note);
             }
-        } else if matches!(self.overlay(), Some(Overlay::RestoreSession(_))) {
-            self.disconnected_after_restore = true;
         } else {
             self.show_disconnected();
         }
@@ -528,9 +526,10 @@ impl App {
         }
     }
 
-    /// Why the link was lost, for its popup: the read error, none for a plain close (MAX-199)
+    /// Why the link isn't open, for its popup: why the last try to open it failed (MAX-327),
+    /// else the read error that closed it, none for a plain close (MAX-199)
     pub fn lost_reason(&self) -> Option<&str> {
-        self.lost_reason.as_deref()
+        (self.open_error.as_deref()).or(self.lost_reason.as_deref())
     }
 
     /// The form for a new link, for this machine with `[link]`'s line, or for `link` to edit
@@ -601,18 +600,10 @@ impl App {
 
     /// One turn of the link: what is waiting is read (bounded), the end of a replay said, the
     /// replies to the remote's queries sent, the break ended, the file and the mash sent on
-    /// time; then an idle link detached, or a closed one reopened and its result shown. A read
-    /// error nothing handles ends the loop
+    /// time; then an idle link detached, or a closed one reopened and its result shown, and the
+    /// link's popup kept to what the link is (MAX-327). A read error nothing handles ends the loop
     pub fn poll_link(&mut self, buffer: &mut [u8]) -> Result<LinkTurn, LinkError> {
         let mut turn = LinkTurn::default();
-        if self.disconnected_after_restore && self.overlay().is_none() {
-            self.disconnected_after_restore = false;
-            if !self.link.is_open() {
-                self.show_disconnected();
-                turn.redraw = true;
-            }
-        }
-
         if self.link.is_open() {
             self.read_link(buffer, &mut turn)?;
             turn.redraw |= turn.rx_received;
@@ -659,6 +650,7 @@ impl App {
             }
             turn.redraw = true;
         }
+        turn.redraw |= self.restore_link_popup();
         Ok(turn)
     }
 
@@ -713,10 +705,15 @@ impl App {
     /// Writes `bytes` to the link, counted and recorded (not in a replay). Not written when the
     /// link is closed, lost by this write, or the write failed: said once by its event, not per
     /// key typed into it (MAX-199). Refused while a protocol transfer owns the link, with a note
-    /// the first time (MAX-162): a key, `send`, a terminal answer would break a packet
+    /// the first time (MAX-162): a key, `send`, a terminal answer would break a packet. Typed
+    /// while a link connects, it's said not sent (MAX-327)
     pub fn transmit(&mut self, bytes: &[u8]) -> Result<(), Option<Note>> {
         if self.link_busy() {
             return Err(self.say_link_busy());
+        }
+        if !self.link.is_open() && self.link_kind().reopens() {
+            let note = Note::warn("Not sent: the link isn't open").in_slot("not-sent");
+            return Err(Some(note));
         }
         match self.write_link(bytes, true) {
             true => Ok(()),
@@ -773,6 +770,7 @@ impl App {
     /// it isn't a plain close, and a notice (MAX-199)
     fn lose_link(&mut self, reason: Option<String>) {
         self.lost_reason.clone_from(&reason);
+        self.open_error = None;
         self.show_disconnected();
         let link = self.link_kind();
         self.emit(Event::LinkLost { link, reason });
@@ -904,7 +902,9 @@ impl App {
     fn opened(&mut self, why: OpenFor) {
         self.link_lost = false;
         self.lost_reason = None;
+        self.open_error = None;
         self.write_failing = false;
+        self.close_link_popups();
         let label = self.link_label();
         // some servers take several clients: said, not refused (MAX-186); in a box of its own,
         // as the link's box says it opened right after
@@ -933,17 +933,8 @@ impl App {
             }
         }
         match why {
-            OpenFor::Start => {}
-            OpenFor::Attach => {
-                self.close_overlay();
-                let opening = |wait: &Wait| matches!(wait, Wait::LinkOpen { .. });
-                self.complete_waiting(opening, Report::default());
-            }
-            OpenFor::Retry => {
-                if let Some(Overlay::DeviceDisconnected) = self.overlay() {
-                    self.close_overlay();
-                }
-            }
+            OpenFor::Start | OpenFor::Retry => {}
+            OpenFor::Attach => self.finish_opening(Report::default),
             OpenFor::Open { previous } => {
                 let switched = previous.address != self.link.config().address;
                 let profiles = self.opening_profiles.take().unwrap_or_default();
@@ -957,9 +948,30 @@ impl App {
                 if switched || first_pick {
                     self.switch_session();
                 }
-                let opening = |wait: &Wait| matches!(wait, Wait::LinkOpen { .. });
-                self.complete_waiting(opening, Report::default());
+                self.finish_opening(Report::default);
             }
+        }
+    }
+
+    /// The jobs waiting for the link's open resumed, or failed, as `report` says. One no job
+    /// waits for, the user's key, is said all the same
+    fn finish_opening(&mut self, report: impl Fn() -> Report) {
+        let opening = |wait: &Wait| matches!(wait, Wait::LinkOpen { .. });
+        self.complete_waiting(opening, report());
+        while self.jobs.waiting(opening).is_some() {
+            self.complete_waiting(opening, report());
+        }
+    }
+
+    /// The open running dropped (MAX-327), the link back on the one before an `open`: the jobs
+    /// waiting for it fail, as `why` something else took its place
+    fn stop_opening(&mut self, why: &str) {
+        self.link.cancel_open();
+        self.opening_profiles = None;
+        self.opening_cause = None;
+        let opening = |wait: &Wait| matches!(wait, Wait::LinkOpen { .. });
+        if self.jobs.waiting(opening).is_some() {
+            self.finish_opening(|| Report::failed(format!("open stopped: {why}")));
         }
     }
 
@@ -983,11 +995,8 @@ impl App {
                     error: e.to_string(),
                     cause,
                 });
-                if matches!(self.overlay(), Some(Overlay::RestoreSession(_))) {
-                    self.disconnected_after_restore = true;
-                } else {
-                    self.show_disconnected();
-                }
+                self.open_error = held_reason(&e);
+                self.show_disconnected();
             }
             // still detached, its popup back: no quiet retries of a port held elsewhere
             OpenFor::Attach => {
@@ -996,14 +1005,12 @@ impl App {
                     cause,
                 });
                 self.link.detach();
-                if self.overlay.is_none() {
-                    self.show_detached();
-                }
-                // its toast said it, and the detached popup is back: `attach`'s job only stops
-                let failed = Report::shown(format!("attach: {e}"));
-                self.complete_waiting(|wait| matches!(wait, Wait::LinkOpen { .. }), failed);
+                self.open_error = Some(e.to_string());
+                // its toast said it, and the detached popup too: `attach`'s job only stops
+                self.finish_opening(|| Report::shown(format!("attach: {e}")));
             }
-            OpenFor::Retry => {}
+            // who holds the port, as long as it does
+            OpenFor::Retry => self.open_error = held_reason(&e),
             // nothing was open before the first pick: the link waits again (MAX-181)
             OpenFor::Open { .. } if self.device_unpicked => {
                 let error = e.to_string();
@@ -1013,12 +1020,18 @@ impl App {
                     cause,
                 });
                 self.link.detach();
-                let failed = Report::failed(format!("open: {e}"));
-                self.complete_waiting(|wait| matches!(wait, Wait::LinkOpen { .. }), failed);
+                self.finish_opening(|| Report::failed(format!("open: {e}")));
             }
-            // the retries reopen the port that was open, which the link is back on
+            // the retries reopen the port that was open, which the link is back on, lost until
+            // they do; one that was detached stays so (MAX-327)
             OpenFor::Open { .. } => {
                 self.opening_profiles = None;
+                self.link_lost = true;
+                // the same port picked again: who holds it
+                let own = self.link_address();
+                if matches!(&e, LinkError::OpenFailed { port, .. } if *port == own) {
+                    self.open_error = held_reason(&e);
+                }
                 let back = self.link_label();
                 let (error, label) = (e.to_string(), back.clone());
                 self.emit(Event::OpenFailed {
@@ -1026,8 +1039,7 @@ impl App {
                     back: Some(label),
                     cause,
                 });
-                let failed = Report::failed(format!("open: {e}, back to {back}"));
-                self.complete_waiting(|wait| matches!(wait, Wait::LinkOpen { .. }), failed);
+                self.finish_opening(|| Report::failed(format!("open: {e}, back to {back}")));
             }
         }
     }
@@ -1065,7 +1077,9 @@ impl App {
         if self.device_unpicked {
             profiles.extend(self.profiles.iter().cloned());
         }
+        self.stop_opening("another open took its place");
         self.opening_profiles = Some(profiles);
+        self.open_error = None;
         self.link.switch_to(config);
         self.publish_opening(origin);
         let message = format!("Opening {}", self.link_label());
@@ -1093,6 +1107,7 @@ impl App {
     ) -> io::Result<Vec<Note>> {
         let path = recording_raw(&path)?;
         let replay = Replay::open(&path, delay)?;
+        self.stop_opening("a replay took its place");
         self.link.set_replay(replay);
         let meta = RecordingMeta::read(&RecordingMeta::path_of(&path));
         let session = session.or(meta.as_ref().map(|meta| &meta.device));
@@ -1156,6 +1171,7 @@ impl App {
             Ok(replay) => replay,
             Err(e) => return Report::from(Note::warn(format!("Group not replayed: {e}"))),
         };
+        self.stop_opening("a replay took its place");
         self.link.set_replay(replay);
         self.emit(Event::ReplayStarted {
             path: path.display().to_string(),
@@ -1182,8 +1198,8 @@ impl App {
         Report::from(Vec::from_iter(note))
     }
 
-    /// The link the replay replaced opens again as at start, its popup if it doesn't; a replay
-    /// from the command line just stops reading
+    /// The link the replay replaced opens again as at start, its popup if it doesn't, one that was
+    /// detached left so (MAX-327); a replay from the command line just stops reading
     fn stop_replay_link(&mut self, origin: &Origin) -> Report {
         let mut notes = Vec::new();
         // a group still loading stops where it is (MAX-272)
@@ -1198,8 +1214,9 @@ impl App {
         });
         if !self.stop_replay() {
             notes.push(Note::info("Replay stopped"));
-        } else if self.device_unpicked {
-            // before a pick, the link waits again unopened: an open can reset a board (MAX-307)
+        } else if self.link.is_detached() {
+            // detached, or before a pick: the link waits again unopened, as an open can reset a
+            // board (MAX-307) or take the port from who has it now (MAX-327)
             self.link.detach();
         } else {
             notes.extend(self.begin_open(OpenFor::Start));
@@ -1212,6 +1229,9 @@ impl App {
     /// attach. The attach's result comes with the reopen's, next turn for a port: the rest of
     /// the chain waits for it (MAX-219)
     fn toggle_attach(&mut self, origin: &Origin) -> Report {
+        if self.replays_over_live_link() {
+            return self.attach_from_replay(origin);
+        }
         if !self.link_kind().reopens() {
             return Report::default();
         }
@@ -1230,6 +1250,9 @@ impl App {
     /// `attach` / `detach` (MAX-219): nothing when the link is so already. A replay has no
     /// link to set, nor has the start's directory before a pick
     fn set_attached(&mut self, origin: &Origin, attach: bool) -> Report {
+        if attach && self.replays_over_live_link() {
+            return self.attach_from_replay(origin);
+        }
         let verb = if attach { "attach" } else { "detach" };
         if !self.link_kind().reopens() {
             return Report::failed(format!("{verb}: a replay has no link"));
@@ -1239,16 +1262,31 @@ impl App {
         }
         match attach {
             true if self.link.is_open() => Report::default(),
-            false if self.link.is_detached() => Report::default(),
+            false if self.link.is_detached() && !self.link.is_switching() => Report::default(),
             true => self.attach_link(origin),
             false => self.detach_link(origin),
         }
     }
 
-    /// The link opens again, the rest of the chain waiting for its result as `open`'s does
+    /// An attach during a replay gives the live link back (MAX-166), attached even when the
+    /// replay found it detached (MAX-327)
+    fn attach_from_replay(&mut self, origin: &Origin) -> Report {
+        let mut report = self.stop_replay_link(origin);
+        if self.link.is_detached() && !self.device_unpicked {
+            report.extend(self.attach_link(origin));
+        }
+        report
+    }
+
+    /// The link opens again, the rest of the chain waiting for its result as `open`'s does; one
+    /// opening already isn't started again (MAX-327)
     fn attach_link(&mut self, origin: &Origin) -> Report {
-        let opening = self.begin_open(OpenFor::Attach);
-        self.publish_opening(origin);
+        let mut opening = None;
+        if !self.link.is_switching() {
+            self.open_error = None;
+            opening = self.begin_open(OpenFor::Attach);
+            self.publish_opening(origin);
+        }
         let until = Instant::now() + CONNECT_TIMEOUT * 2;
         Report {
             wait: Some(Wait::LinkOpen { until }),
@@ -1256,9 +1294,12 @@ impl App {
         }
     }
 
-    /// The link closes until an attach, with its popup: a reconnect running stops too
+    /// The link closes until an attach, with its popup: an open or a reconnect running stops too
     fn detach_link(&mut self, origin: &Origin) -> Report {
+        self.stop_opening("the link was detached");
         self.link.detach();
+        self.lost_reason = None;
+        self.open_error = None;
         self.show_detached();
         let cause = Cause::from(origin);
         self.emit(Event::LinkDetached { cause });
@@ -1384,14 +1425,35 @@ impl App {
 
     fn show_disconnected(&mut self) {
         self.link_lost = true;
-        self.open_overlay(Overlay::DeviceDisconnected);
+        self.show_link_popup(Overlay::DeviceDisconnected);
+    }
+
+    /// The link's popup in place of the one open, but not of a question, which it waits for:
+    /// `restore_link_popup` brings it back once answered (MAX-148, MAX-287)
+    fn show_link_popup(&mut self, popup: Overlay) {
+        let asks = matches!(
+            self.overlay,
+            Some(Overlay::RestoreSession(_) | Overlay::ClientAsk(_))
+        );
+        if !asks {
+            self.open_overlay(popup);
+        }
     }
 
     /// While the link waits (no device picked yet, detached, lost), its popup is up again
-    /// once nothing else is open: no app without its device behind a closed popup (MAX-181)
-    pub fn restore_link_popup(&mut self) {
-        if self.overlay.is_some() || self.link.is_open() {
-            return;
+    /// once nothing else is open: no app without its device behind a closed popup (MAX-181).
+    /// Checked each turn, whatever closed or opened a popup, and the one of another state
+    /// replaced (MAX-327). True when it changed
+    pub fn restore_link_popup(&mut self) -> bool {
+        let waiting = self.overlay.as_ref().is_some_and(Overlay::is_link_wait);
+        if self.overlay.is_some() && !waiting {
+            return false;
+        }
+        if self.link.is_open() {
+            if waiting {
+                self.close_overlay();
+            }
+            return waiting;
         }
         let popup = if self.device_unpicked {
             Overlay::NoDevice
@@ -1400,21 +1462,33 @@ impl App {
         } else if self.link_lost {
             Overlay::DeviceDisconnected
         } else {
-            return;
+            return false;
         };
+        if self.popup_name() == Some(popup.name()) {
+            return false;
+        }
         self.open_overlay(popup);
+        true
     }
 
     fn show_detached(&mut self) {
-        self.open_overlay(Overlay::DeviceDetached);
+        self.show_link_popup(Overlay::DeviceDetached);
     }
 
-    /// The detached and disconnected popups close when another link takes this one's place
+    /// The link's own popups close when it opens, or another takes its place
     fn close_link_popups(&mut self) {
-        if let Some(Overlay::DeviceDetached | Overlay::DeviceDisconnected) = self.overlay() {
+        if self.overlay.as_ref().is_some_and(Overlay::is_link_wait) {
             self.close_overlay();
         }
     }
+}
+
+/// Why a port didn't open, when another program holds it (MAX-327); a port that isn't there is
+/// what the lost popup says already
+fn held_reason(e: &LinkError) -> Option<String> {
+    let held = matches!(e, LinkError::OpenFailed { source, .. }
+        if source.kind() == io::ErrorKind::ResourceBusy);
+    held.then(|| e.to_string())
 }
 
 /// A note in the link's box, as the link's events go: connecting then connected, lost then

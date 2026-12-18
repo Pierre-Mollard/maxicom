@@ -12,7 +12,7 @@ use crate::{
     configs::{
         KeyBindingsConfig, KeyResolver, SettingsConfig, TextEncoding, settings::RestoreMode,
     },
-    inputs::AppAction,
+    inputs::{AppAction, LineInputAction, TerminalAction},
     link::{Address, LinkConfig, state::REOPEN_EVERY},
 };
 
@@ -1503,6 +1503,11 @@ fn failed_reattach_keeps_the_detached_popup() {
     });
     assert!(matches!(app.overlay(), Some(Overlay::DeviceDetached)));
     assert!(app.link.is_detached() && !app.link.is_open());
+    // the popup says why (MAX-327)
+    assert!(
+        app.lost_reason()
+            .is_some_and(|why| why.starts_with("could not connect"))
+    );
 
     let d = KeyEvent::from(KeyCode::Char('d'));
     app.dispatch(Action::Overlay(DialogAction::HandleKey(d)));
@@ -3058,4 +3063,300 @@ fn profiles_value_lists_the_folder() {
         ]
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Runs `line` as the user's chain, as the loop does
+fn run_line(app: &mut App, line: &str) {
+    let chain = crate::commands::parse(line).unwrap();
+    app.jobs.push(Origin::CommandLine, chain);
+    while let Some((caller, action)) = app.next_command_action(Instant::now()) {
+        app.dispatch_from(&caller, action);
+    }
+}
+
+/// Polls the link for `time`, as the loop does
+fn poll_for(app: &mut App, time: Duration) {
+    let until = Instant::now() + time;
+    while Instant::now() < until {
+        app.poll_link(&mut [0; 256]).unwrap();
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A TCP link detached, its device still there to take it: nothing may connect to it
+fn detached() -> (App, TcpListener, String) {
+    let (listener, address) = listener();
+    let (mut app, peer) = connected(&listener, &address);
+    run_line(&mut app, "detach");
+    drop(peer);
+    listener.set_nonblocking(true).unwrap();
+    (app, listener, address)
+}
+
+/// The link stayed detached past the reopen delay, its popup up, the device not touched
+#[track_caller]
+fn assert_still_detached(app: &mut App, listener: &TcpListener, address: &str) {
+    poll_for(app, REOPEN_EVERY + Duration::from_millis(200));
+    assert!(listener.accept().is_err(), "the device was opened");
+    assert!(app.link.is_detached() && !app.link.is_open());
+    assert_eq!(app.link_config().address.to_string(), address);
+    let popup = app.overlay().map(Overlay::name);
+    assert_eq!(popup, Some("device-detached"));
+}
+
+/// MAX-327: an `open` that fails from a detached link goes back to it detached: its port isn't
+/// reopened, and its popup is up, not the view of an attached link.
+/// How: `open` on a closed address; the same picked in the directory, then Esc.
+#[test]
+fn failed_open_goes_back_detached() {
+    use crate::inputs::DialogAction;
+    let (mut app, listener, address) = detached();
+    let (closed, closed_address) = self::listener();
+    drop(closed);
+    run_line(&mut app, &format!("open {closed_address}"));
+    assert_still_detached(&mut app, &listener, &address);
+
+    app.open_directory(vec![closed_address]);
+    app.dispatch(Action::Overlay(DialogAction::Confirm));
+    poll_for(&mut app, Duration::from_millis(100));
+    app.dispatch(Action::Overlay(DialogAction::Close));
+    assert_still_detached(&mut app, &listener, &address);
+}
+
+/// MAX-327: a detached link picked again while another program has it stays detached, its popup
+/// up: no view of an attached link over a closed one.
+/// How: the device gone, its own row picked in the directory, then Esc.
+#[test]
+fn picking_the_detached_link_again_fails_detached() {
+    use crate::inputs::DialogAction;
+    let (mut app, listener, address) = detached();
+    drop(listener);
+    app.open_directory(vec![address.clone()]);
+    app.dispatch(Action::Overlay(DialogAction::Confirm));
+    poll_for(&mut app, Duration::from_millis(100));
+    app.dispatch(Action::Overlay(DialogAction::Close));
+    poll_for(&mut app, REOPEN_EVERY + Duration::from_millis(200));
+    assert_eq!(app.overlay().map(Overlay::name), Some("device-detached"));
+    assert!(app.link.is_detached());
+}
+
+/// MAX-327: a replay played over a detached link gives it back detached.
+/// How: a file replayed from a detached link, then `replay-stop`.
+#[test]
+fn replay_gives_a_detached_link_back_detached() {
+    let (mut app, listener, address) = detached();
+    let path = std::env::temp_dir().join(format!("maxicom_{}_327.raw", std::process::id()));
+    std::fs::write(&path, b"replayed\r\n").unwrap();
+    run_line(&mut app, &format!("replay {}", path.display()));
+    poll_until(&mut app, "finished", App::is_replay_ended);
+    run_line(&mut app, "replay-stop");
+    let _ = std::fs::remove_file(&path);
+    assert_still_detached(&mut app, &listener, &address);
+}
+
+/// MAX-327: a detach stops the open running, whoever started it: an attach, a lost link's
+/// retry, an `open` (the link is then back on the one before).
+/// How: each started, then `detach` before its result is read.
+#[test]
+fn detach_stops_the_open_running() {
+    let (mut app, listener, address) = detached();
+    app.dispatch(Action::App(AppAction::SetAttached(true)));
+    thread::sleep(Duration::from_millis(50));
+    app.dispatch(Action::App(AppAction::SetAttached(false)));
+    while listener.accept().is_ok() {}
+    assert_still_detached(&mut app, &listener, &address);
+
+    let (other, other_address) = self::listener();
+    app.dispatch(Action::App(AppAction::Open(other_address.parse().unwrap())));
+    let _peer = other.accept().unwrap();
+    app.dispatch(Action::App(AppAction::SetAttached(false)));
+    assert_still_detached(&mut app, &listener, &address);
+
+    let (lost, lost_address) = self::listener();
+    let (mut app, peer) = connected(&lost, &lost_address);
+    drop(peer);
+    poll_until(&mut app, "lost", |app| !app.link.is_open());
+    thread::sleep(REOPEN_EVERY);
+    app.poll_link(&mut [0; 256]).unwrap();
+    let _peer = lost.accept().unwrap();
+    app.dispatch(Action::App(AppAction::SetAttached(false)));
+    lost.set_nonblocking(true).unwrap();
+    assert_still_detached(&mut app, &lost, &lost_address);
+}
+
+/// MAX-327: until an attach opened the link, its popup stays up: the view of an attached link
+/// isn't shown first.
+/// How: Enter in the popup, the link not polled yet.
+#[test]
+fn popup_stays_until_attached() {
+    use crate::inputs::DialogAction;
+    let (mut app, _listener, _) = detached();
+    app.dispatch(Action::Overlay(DialogAction::Confirm));
+    assert_eq!(app.overlay().map(Overlay::name), Some("device-detached"));
+    poll_until(&mut app, "attached", |app| app.link.is_open());
+    assert!(app.overlay().is_none());
+}
+
+/// MAX-327: an `open` that fails from an open link, whose own device went meanwhile: the popup
+/// says it's lost, not the view of an open link.
+/// How: the device gone as `open` runs on a closed address.
+#[test]
+fn failed_open_back_to_a_gone_link_says_lost() {
+    let (first, address) = listener();
+    let (mut app, _peer) = connected(&first, &address);
+    drop(first);
+    let (closed, closed_address) = listener();
+    drop(closed);
+    run_line(&mut app, &format!("open {closed_address}"));
+    poll_for(&mut app, REOPEN_EVERY + Duration::from_millis(200));
+    assert_eq!(
+        app.overlay().map(Overlay::name),
+        Some("device-disconnected")
+    );
+}
+
+/// MAX-327: no command but an attach or an `open` that works reopens a detached link, and none
+/// leaves the view without its popup, alone, after another, from the user or from a client;
+/// nor does typing, which isn't sent.
+/// How: every command that takes no argument, then some with, each run on a detached link whose
+/// device listens, its popup closed; pairs of those that change the most; keys and a paste.
+#[test]
+fn only_an_attach_leaves_detached() {
+    use crate::inputs::DialogAction;
+    // the two that attach; what ends the app, and what writes files in the user's folders
+    let skipped = [
+        "attach",
+        "toggle-attach",
+        "quit",
+        "link-save",
+        "record",
+        "record-start",
+        "record-stop",
+        "screenshot",
+        "screenshot-bytes",
+        "screenshot-text",
+    ];
+    let (mut app, listener, address) = detached();
+    app.settings_mut().api.device = crate::configs::Level::On;
+    let (closed, closed_address) = self::listener();
+    drop(closed);
+    let path = std::env::temp_dir().join(format!("maxicom_{}_327b.raw", std::process::id()));
+    std::fs::write(&path, b"replayed\r\n").unwrap();
+    let (open, replay) = (
+        format!("open {closed_address}"),
+        format!("replay {}", path.display()),
+    );
+    let client = Origin::Client {
+        conn: 1,
+        name: Some("cli".to_string()),
+    };
+
+    let check = |app: &mut App, what: &str| {
+        // what the command opened runs its course, then its popup closes
+        let start = Instant::now();
+        while app.link.is_switching() && start.elapsed() < Duration::from_secs(5) {
+            app.poll_link(&mut [0; 256]).unwrap();
+        }
+        if !app.overlay().is_some_and(Overlay::is_link_wait) {
+            app.dispatch(Action::Overlay(DialogAction::Close));
+        }
+        app.close_overlay();
+        app.poll_link(&mut [0; 256]).unwrap();
+        if app.link_kind() != LinkKind::Replay {
+            assert!(app.link.is_detached() && !app.link.is_open(), "{what}");
+            assert_eq!(app.popup_name(), Some("device-detached"), "{what}");
+        }
+    };
+    let run = |app: &mut App, origin: &Origin, line: &str| {
+        let Ok(chain) = crate::commands::parse(line) else {
+            return;
+        };
+        match origin {
+            Origin::Client { .. } => drop(app.run_for_client(origin.clone(), chain)),
+            _ => drop(app.jobs.push(origin.clone(), chain)),
+        }
+        while let Some((caller, action)) = app.next_command_action(Instant::now()) {
+            app.dispatch_from(&caller, action);
+        }
+        // a `sleep` or a `wait-for` ends with it
+        let _ = app.cancel(&Origin::Input);
+    };
+
+    let bare = (crate::commands::COMMANDS.iter().map(|spec| spec.name))
+        .filter(|name| !skipped.contains(name));
+    let with_arguments = [
+        "detach",
+        "detach; detach",
+        "send x",
+        "send-line x",
+        "send-hex 41",
+        "baud 9600",
+        "dtr on",
+        "break 10",
+        "mash x y",
+        "mode line",
+        "mode terminal",
+        "set local-echo on",
+        "search x",
+        "wait-for x",
+        &open,
+        &replay,
+        "replay-stop",
+    ];
+    for origin in [Origin::CommandLine, client] {
+        for line in bare.clone().chain(with_arguments) {
+            run(&mut app, &origin, line);
+            check(&mut app, line);
+        }
+    }
+    run(&mut app, &Origin::CommandLine, "replay-stop");
+    check(&mut app, "replay-stop");
+
+    let pairs = [
+        "detach",
+        "directory",
+        "sessions",
+        "settings",
+        "toggle-input-mode",
+        "clear-history",
+        "baud 115200",
+        "send x",
+        &open,
+        &replay,
+        "replay-stop",
+        "cancel",
+    ];
+    for first in pairs {
+        for second in pairs {
+            run(&mut app, &Origin::CommandLine, first);
+            run(&mut app, &Origin::CommandLine, second);
+            check(&mut app, &format!("{first}, then {second}"));
+        }
+    }
+    run(&mut app, &Origin::CommandLine, "replay-stop");
+    let _ = std::fs::remove_file(&path);
+
+    let sent = app.stats.tx();
+    app.dispatch(Action::TransmitRaw(b"typed".to_vec()));
+    app.dispatch(Action::LineInput(LineInputAction::Paste("a\nb\n".into())));
+    app.dispatch(Action::Terminal(TerminalAction::Paste("pasted".into())));
+    assert_eq!(app.stats.tx(), sent);
+    let said = "Not sent: the link isn't open";
+    assert!(toasts(&app).iter().any(|toast| toast == said));
+    assert_still_detached(&mut app, &listener, &address);
+}
+
+/// MAX-327: an attach during a replay over a detached link is asked for: it opens the link.
+/// How: a file replayed from a detached link, then `attach`.
+#[test]
+fn attach_during_a_replay_attaches() {
+    let (mut app, _listener, _) = detached();
+    let path = std::env::temp_dir().join(format!("maxicom_{}_327c.raw", std::process::id()));
+    std::fs::write(&path, b"replayed\r\n").unwrap();
+    run_line(&mut app, &format!("replay {}", path.display()));
+    run_line(&mut app, "attach");
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(app.popup_name(), Some("device-detached"));
+    poll_until(&mut app, "attached", |app| app.link.is_open());
+    assert!(app.overlay().is_none() && !app.link.is_detached());
 }
