@@ -398,6 +398,7 @@ fichiers](file-transfers.md#downloading).
 | `show_device_title` | `true` | Le titre de fenêtre donné par l'appareil, dans le titre de l'historique, voir [Titre de fenêtre](terminal-mode.md#window-title) |
 | `show_device_icon_name` | `false` | Le nom d'icône donné par l'appareil, dans le titre de l'historique, voir [Titre de fenêtre](terminal-mode.md#window-title) |
 | `mouse` | `true` | La souris : [Mode copie et souris](copy-mode-and-mouse.md#mouse) |
+| `set_window_title` | `true` | Le nom du lien comme titre de la fenêtre de votre terminal, voir [Le titre de la fenêtre](copy-mode-and-mouse.md#the-windows-title) |
 | `middle_click_paste` | `true` | Un clic du milieu colle la dernière copie, voir [Coller avec le clic du milieu](copy-mode-and-mouse.md#middle-click-paste) |
 | `focus_effects` | `true` | La bordure et le curseur gris quand la fenêtre n'a pas le focus, voir [Curseur](terminal-mode.md#cursor) |
 | `transfer_row` | `true` | La ligne de progression pendant l'envoi d'un fichier, voir [La ligne de progression](file-transfers.md#the-progress-row) |

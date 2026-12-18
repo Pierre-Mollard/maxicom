@@ -3371,3 +3371,16 @@ fn attach_during_a_replay_attaches() {
     poll_until(&mut app, "attached", |app| app.link.is_open());
     assert!(app.overlay().is_none() && !app.link.is_detached());
 }
+
+/// MAX-328: the window's title names the link, by its saved name when it has one, with the
+/// `maxicom:` a tmux binding matches; none with `set_window_title` off.
+#[test]
+fn the_window_title_names_the_link() {
+    let mut app = app_on("/dev/ttyUSB0");
+    assert_eq!(app.window_title().as_deref(), Some("maxicom: ttyUSB0"));
+    let saved = "[[link]]\nname = 'bench'\naddress = '/dev/ttyUSB0'\n";
+    app.set_links(Ok(toml::from_str(saved).unwrap()));
+    assert_eq!(app.window_title().as_deref(), Some("maxicom: bench"));
+    app.settings_mut().ui.set_window_title = false;
+    assert_eq!(app.window_title(), None);
+}

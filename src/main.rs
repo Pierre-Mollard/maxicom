@@ -36,6 +36,7 @@ use crate::{
     notification::ToastLevel,
     overlays::{ErrorDialog, Overlay},
     ui::{PostRenderEffect, layout::LayoutWarning, render, status_bar::CompiledStatusBar},
+    window_title::WindowTitle,
 };
 
 mod api;
@@ -62,6 +63,7 @@ mod rx_stream;
 mod terminal;
 mod transfer;
 mod ui;
+mod window_title;
 
 // 0 -- Success
 // 1 -- General failure
@@ -79,18 +81,21 @@ const IDLE_WAIT: Duration = Duration::from_millis(10);
 
 pub struct TerminalGuard {
     pub terminal: DefaultTerminal,
+    title: WindowTitle,
 }
 
 impl TerminalGuard {
     pub fn init() -> io::Result<Self> {
         let terminal = ratatui::try_init()?;
         execute!(stdout(), EnableFocusChange, EnableBracketedPaste)?;
-        Ok(Self { terminal })
+        let title = WindowTitle::default();
+        Ok(Self { terminal, title })
     }
 }
 
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
+        let _ = self.title.set(None);
         let _ = execute!(
             stdout(),
             DisableMouseCapture,
@@ -712,6 +717,8 @@ fn run_tui(app: &mut App, runtime: &mut Runtime) -> io::Result<()> {
             status_bar,
             ..
         } = &*runtime;
+        // the link changed, or a reload its setting (MAX-328)
+        let _ = guard.title.set(app.window_title());
         guard.terminal.draw(|frame| {
             post_render_effect = render(app, theme, frame, highlight_rules, status_bar);
         })?;

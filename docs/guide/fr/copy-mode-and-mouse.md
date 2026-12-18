@@ -114,6 +114,86 @@ elle, mettez `notify_copy = false` dans `[ui]` : seule une erreur du
 presse-papiers s'affiche encore. maxicom garde aussi la dernière copie pour lui,
 pour la coller avec un clic droit ou un clic du milieu.
 
+### Dans tmux {#inside-tmux}
+
+Dans tmux, `prefix [` ouvre le mode copie de tmux. Il ne voit que ce qui est à
+l'écran, pas l'historique de maxicom. Vous pouvez faire ouvrir à ces mêmes
+touches le mode copie de maxicom dans les panneaux où il tourne, et celui de
+tmux partout ailleurs, comme vim-tmux-navigator partage des touches entre vim et
+tmux. Cela marche aussi quand maxicom tourne sur un autre ordinateur, par ssh.
+
+Ajoutez ceci au `~/.tmux.conf` de l'ordinateur où vous lancez tmux, puis
+rechargez-le avec `tmux source-file ~/.tmux.conf` :
+
+```tmux
+# prefix [ and prefix PageUp go to maxicom when it runs in the pane
+maxicom_pane='#{&&:#{alternate_on},#{m:maxicom:*,#{pane_title}}}'
+bind-key '['   if-shell -F "$maxicom_pane" 'send-keys C-a ['     'copy-mode'
+bind-key PPage if-shell -F "$maxicom_pane" 'send-keys C-a PPage' 'copy-mode -u'
+```
+
+| Touche | Dans un panneau de maxicom | Dans les autres panneaux |
+| --- | --- | --- |
+| `prefix [` | Ouvre le mode copie de maxicom | Ouvre le mode copie de tmux |
+| `prefix PageUp` | Remonte maxicom d'une page | Ouvre le mode copie de tmux, une page plus haut |
+
+La molette ne demande rien : avec l'option `mouse` de tmux activée, elle fait
+déjà défiler maxicom.
+
+#### Comment tmux trouve maxicom {#how-tmux-finds-maxicom}
+
+tmux reçoit vos touches en premier et ne peut rien demander à maxicom. C'est
+donc maxicom qui le lui dit : pendant qu'il tourne, il donne au panneau le
+[titre](#the-windows-title) `maxicom:` suivi du nom du lien. Le raccourci
+vérifie deux choses :
+
+| Condition | Pourquoi |
+| --- | --- |
+| `m:maxicom:*,#{pane_title}` | Le titre du panneau commence par `maxicom:` |
+| `alternate_on` | Un programme en plein écran tourne : un shell qui aurait ce titre par hasard ne compte pas |
+
+Quand les deux sont vraies, tmux envoie `Ctrl-a [` au panneau, comme si vous
+l'aviez tapé.
+
+#### Par ssh {#over-ssh}
+
+Imaginons tmux sur votre portable, `ssh bench` dans un panneau, et maxicom sur
+le banc. tmux n'y voit que le programme `ssh`, mais le titre fait partie de ce
+que maxicom affiche : il revient donc à travers ssh. C'est pareil avec `sudo` et
+les conteneurs.
+
+- Le raccourci va sur votre portable. Le banc n'a besoin de rien dans sa config
+  tmux, seulement d'un maxicom qui donne le titre.
+- Si vous lancez aussi tmux sur le banc, maxicom y donne son titre au panneau de
+  ce tmux-là. Mettez le raccourci dans le `~/.tmux.conf` du banc, et utilisez le
+  préfixe de ce tmux.
+- Si la connexion ssh tombe pendant que maxicom tourne, le panneau peut garder
+  son titre et rester en plein écran : tmux le prend toujours pour maxicom.
+  Lancez `reset; tput rmcup` dans ce panneau : il quitte le plein écran, et les
+  touches ouvrent de nouveau le mode copie de tmux.
+
+#### Quand ça ne marche pas {#when-it-doesnt-work}
+
+| À vérifier | Que faire |
+| --- | --- |
+| Le titre | Avec maxicom ouvert, lancez `tmux list-panes -F '#{pane_title}'` depuis un autre panneau de la fenêtre. Un `maxicom: ...` doit être dans la liste |
+| `set_window_title` dans `[ui]` de maxicom | Doit valoir `true`, sa valeur par défaut, là où maxicom tourne |
+| `allow-set-title` dans tmux | Doit être activé, comme par défaut, dans les versions qui l'ont |
+| Le [préfixe](keybindings.md#the-prefix) de maxicom | Si vous l'avez changé, mettez le vôtre à la place de `C-a` |
+| La touche du mode copie de tmux | Si la vôtre n'est pas `[`, réglez celle-là à la place |
+
+### Le titre de la fenêtre {#the-windows-title}
+
+Pendant qu'il tourne, maxicom donne à la fenêtre de votre terminal, à son onglet
+ou au panneau tmux le nom du lien utilisé : `maxicom: bench-board` pour un
+[lien enregistré](saved-links.md), sinon `maxicom: ttyUSB0` d'après son adresse.
+Il change quand vous ouvrez un autre lien, et votre propre titre revient quand
+vous quittez. Un terminal qui ne sait pas garder les titres revient à celui par
+défaut.
+
+Pour ne pas toucher au titre, mettez `set_window_title = false` dans `[ui]`. Le
+raccourci tmux ci-dessus ne trouve alors plus maxicom.
+
 ### Couleurs {#colors}
 
 `[ui.selection]`, dans le thème, donne le style de la sélection. Quand le

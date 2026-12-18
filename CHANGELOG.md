@@ -31,6 +31,11 @@ what to do. Scripts and agents that use it must change:
   does the API's new `drop` method.
 - The MCP tool `busy` takes a `name`, the agent's task: two sessions of the
   same agent show apart, as `maxicom mcp (claude-code: flash tests)`.
+- maxicom sets the title of your terminal's window or tmux pane to the link,
+  `maxicom: ttyUSB0`, and gives yours back when it quits. Turn it off with
+  `set_window_title = false` in `[ui]`.
+- The guide gives the tmux bindings that make tmux's copy mode key open
+  maxicom's copy mode in its panes, over ssh too.
 
 ### Changed
 

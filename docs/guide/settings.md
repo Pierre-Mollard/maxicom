@@ -387,6 +387,7 @@ Where `download` puts what it receives. See
 | `show_device_title` | `true` | The window title the device set, in the history's title, see [Window title](terminal-mode.md#window-title) |
 | `show_device_icon_name` | `false` | The icon name the device set, in the history's title, see [Window title](terminal-mode.md#window-title) |
 | `mouse` | `true` | Mouse support: [Copy mode and mouse](copy-mode-and-mouse.md#mouse) |
+| `set_window_title` | `true` | The link's name as the title of your terminal's window, see [The window's title](copy-mode-and-mouse.md#the-windows-title) |
 | `middle_click_paste` | `true` | A middle click pastes the last copy, see [Middle-click paste](copy-mode-and-mouse.md#middle-click-paste) |
 | `focus_effects` | `true` | The gray border and cursor while the window isn't focused, see [Cursor](terminal-mode.md#cursor) |
 | `transfer_row` | `true` | The progress row while a file is sent, see [The progress row](file-transfers.md#the-progress-row) |

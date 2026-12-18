@@ -111,6 +111,84 @@ set `notify_copy = false` in `[ui]`: only a clipboard error still shows.
 maxicom also keeps the last copy itself, for a right-click or middle-click
 paste.
 
+### Inside tmux
+
+In tmux, `prefix [` opens tmux's own copy mode. It only sees what is on the
+screen, not maxicom's history. You can make the same keys open maxicom's
+copy mode in the panes where maxicom runs, and tmux's everywhere else, the
+way vim-tmux-navigator shares keys between vim and tmux. It also works when
+maxicom runs on another computer, over ssh.
+
+Add this to the `~/.tmux.conf` of the computer where you run tmux, then
+reload it with `tmux source-file ~/.tmux.conf`:
+
+```tmux
+# prefix [ and prefix PageUp go to maxicom when it runs in the pane
+maxicom_pane='#{&&:#{alternate_on},#{m:maxicom:*,#{pane_title}}}'
+bind-key '['   if-shell -F "$maxicom_pane" 'send-keys C-a ['     'copy-mode'
+bind-key PPage if-shell -F "$maxicom_pane" 'send-keys C-a PPage' 'copy-mode -u'
+```
+
+| Key | In a maxicom pane | In the other panes |
+| --- | --- | --- |
+| `prefix [` | Opens maxicom's copy mode | Opens tmux's copy mode |
+| `prefix PageUp` | Scrolls maxicom a page up | Opens tmux's copy mode, a page up |
+
+The mouse wheel needs nothing: with tmux's `mouse` option on, it already
+scrolls maxicom.
+
+#### How tmux finds maxicom
+
+tmux gets your keys first and can't ask maxicom anything, so maxicom tells
+it: while it runs, it sets the [title](#the-windows-title) of the pane to
+`maxicom:` and the link's name. The binding checks two things:
+
+| Condition | Why |
+| --- | --- |
+| `m:maxicom:*,#{pane_title}` | The pane's title starts with `maxicom:` |
+| `alternate_on` | A full-screen program is running, so a shell that happens to have such a title doesn't count |
+
+When both are true, tmux sends `Ctrl-a [` to the pane, as if you had typed
+it.
+
+#### Over ssh
+
+Say you run tmux on your laptop, `ssh bench` in a pane, and maxicom on the
+bench. tmux only sees the `ssh` program there, but the title is part of what
+maxicom prints, so it comes back through ssh. The same goes for `sudo` and
+containers.
+
+- The binding goes on your laptop. The bench needs nothing in its tmux
+  config, only a maxicom that sets the title.
+- If you also run tmux on the bench, maxicom sets the title of the pane
+  there. Put the binding in the bench's `~/.tmux.conf`, and use the prefix
+  of that tmux.
+- If the ssh connection drops while maxicom runs, the pane can keep its
+  title and stay in full screen, so tmux still takes it for maxicom. Run
+  `reset; tput rmcup` in that pane: it leaves full screen, and the keys open
+  tmux's copy mode again.
+
+#### When it doesn't work
+
+| Check | What to do |
+| --- | --- |
+| The title | With maxicom open, run `tmux list-panes -F '#{pane_title}'` from another pane of the window. It should list a `maxicom: ...` |
+| `set_window_title` in maxicom's `[ui]` | Must be `true`, the default, where maxicom runs |
+| `allow-set-title` in tmux | Must be on, the default, in the versions that have it |
+| maxicom's [prefix](keybindings.md#the-prefix) | If you changed it, put yours in place of `C-a` |
+| tmux's copy mode key | If yours isn't `[`, bind that one instead |
+
+### The window's title
+
+While it runs, maxicom sets the title of your terminal's window, tab or tmux
+pane to the link in use: `maxicom: bench-board` for a
+[saved link](saved-links.md), else `maxicom: ttyUSB0` from its address. It
+changes when you open another link, and your own title comes back when you
+quit. A terminal that can't keep titles goes back to its default one.
+
+To leave the title alone, set `set_window_title = false` in `[ui]`. The tmux
+binding above then no longer finds maxicom.
+
 ### Colors
 
 `[ui.selection]` in the theme styles the selection. While the cursor is in

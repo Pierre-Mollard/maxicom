@@ -526,6 +526,20 @@ impl App {
         }
     }
 
+    /// The title of the window maxicom runs in (MAX-328): the saved link's name, else its
+    /// device's; none with `set_window_title` off. tmux bindings match its `maxicom:`
+    pub fn window_title(&self) -> Option<String> {
+        if !self.settings().ui.set_window_title {
+            return None;
+        }
+        let link = match self.link_name() {
+            _ if self.device_unpicked => "no device".into(),
+            Some(name) => name.into(),
+            None => self.link.config().address.tag(),
+        };
+        Some(format!("maxicom: {link}"))
+    }
+
     /// Why the link isn't open, for its popup: why the last try to open it failed (MAX-327),
     /// else the read error that closed it, none for a plain close (MAX-199)
     pub fn lost_reason(&self) -> Option<&str> {

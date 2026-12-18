@@ -279,14 +279,14 @@ sur la carte](api.md#working-on-the-board) et [Narration](api.md#narration).
 ### Nommer un agent {#naming-an-agent}
 
 Deux sessions du même agent ont le même nom dans maxicom. Pour les distinguer,
-un agent peut donner à `busy` un `name` pour sa tâche, de 30 caractères au plus :
+un agent peut donner à `busy` un `name` pour sa tâche, de 30 caractères au plus :
 `flash tests` s'affiche `maxicom mcp (claude-code: flash tests)` dans le popup des
 clients, le popup de l'API, sa narration et ses notifications. Le nom de l'agent
 lui-même reste toujours devant.
 
 Ce nom dure jusqu'à ce que l'agent en donne un autre ou que sa session se
 termine, et un nom vide l'enlève. Les sous-agents qui partagent la connexion de
-leur parent partagent aussi son nom : le dernier donné s'affiche.
+leur parent partagent aussi son nom : le dernier donné s'affiche.
 
 ## Ce que l'agent peut faire {#what-the-agent-can-do}
 

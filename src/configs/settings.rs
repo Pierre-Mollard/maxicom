@@ -1161,6 +1161,9 @@ pub struct UiConfig {
     pub show_scrollbar: bool,
     pub show_status_bar: bool,
     pub mouse: bool,
+    /// The link's name as the title of the window maxicom runs in, `maxicom: ttyUSB0`
+    /// (MAX-328); off, the window keeps its own
+    pub set_window_title: bool,
     /// Off, the window always looks focused: no gray border or cursor when it loses the
     /// focus (MAX-204)
     pub focus_effects: bool,
@@ -1227,6 +1230,7 @@ impl Default for UiConfig {
             show_scrollbar: true,
             show_status_bar: true,
             mouse: true,
+            set_window_title: true,
             focus_effects: true,
             middle_click_paste: true,
             transfer_row: true,
