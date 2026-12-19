@@ -79,7 +79,7 @@ strip = true
 
 [dependencies]
 ansi-to-tui = "8.0.1"
-base64 = "0.22.1"
+base64 = "0.23.1"
 crossterm = "0.29.0"
 dirs = "7.0.0"
 interprocess = "2.4.9"
