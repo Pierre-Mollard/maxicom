@@ -21,8 +21,16 @@ what to do. Scripts and agents that use it must change:
 | `working` in `query clients` | `busy` |
 | `work_idle` in `[api]` of `config.toml` | `client_idle` |
 
+The `esp32` and `arduino` profiles no longer come with maxicom. If you have
+them already, they stay in your `profiles` folder and work as before. On a new
+computer, or for a newer version, copy them from the
+[Extras](https://pierre-mollard.github.io/maxicom/extras.html).
+
 ### Added
 
+- Extras: files offered in the repository's `extras` folder, not installed
+  with maxicom. The `esp32` and `arduino` profiles are there, with a new
+  script, `esp32-flash.sh`, that flashes an ESP32 while maxicom stays open.
 - `maxicom cli --caller <name>` and the `MAXICOM_CALLER` variable name who
   makes the calls, the terminal they come from by default. The `hello` of
   the API takes it as `caller`, and `query clients` gives it.
@@ -39,6 +47,8 @@ what to do. Scripts and agents that use it must change:
 
 ### Changed
 
+- The `profiles` folder starts empty, and `--write-config` and
+  `--reset-config` leave your profiles alone.
 - The `maxicom cli` calls of one terminal show as one client: its connection
   is said once, not at each call, and no longer in the other maxicoms
   running. A program that only sent `hello` isn't said connected.

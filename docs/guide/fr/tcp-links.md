@@ -164,7 +164,8 @@ côté de l'appareil.
 
 Sur un lien RFC 2217, le réseau est présent entre chaque changement de DTR ou
 RTS et le suivant. Sur un réseau local, cela ajoute peu à une séquence de reset
-dont les étapes `sleep` durent 50 ms ou plus, comme celle du profil ESP32 ; un
+dont les étapes `sleep` durent 50 ms ou plus, comme celle du
+[profil `esp32`](extras.md#esp32) ; un
 lien lent ou lointain peut l'allonger.
 
 ### Sessions {#sessions}

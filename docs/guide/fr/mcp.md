@@ -349,7 +349,8 @@ maxicom annule les travaux qu'il a laissés.
 
 ## Un exemple : un crash après un flash {#an-example-a-crash-after-flashing}
 
-Avec un ESP32 sur `/dev/ttyUSB0`, son maxicom avec le profil `esp32` et
+Avec un ESP32 sur `/dev/ttyUSB0`, son maxicom avec le
+[profil `esp32`](extras.md#esp32) et
 `device = "ask"`, vous demandez à l'agent de flasher le firmware qu'il vient de
 compiler et de vous dire pourquoi il plante. Il enchaîne les outils lui-même :
 

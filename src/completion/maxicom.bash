@@ -40,8 +40,8 @@ _maxicom() {
     [[ ${reply[0]} == values ]] || return 0
     # each value replaces readline's word: the end of ours, after its last = or : (the
     # characters of COMP_WORDBREAKS)
-    # e.g. typing --profile=es: readline's word is only `es`, so the value
-    # `--profile=esp32` must be given as `esp32`. cut is where readline's word starts in cur
+    # e.g. typing --profile=bo: readline's word is only `bo`, so the value
+    # `--profile=board` must be given as `board`. cut is where readline's word starts in cur
     local cut=0 i value
     # for each character of cur (${cur:i:1} is the one at i): when it is in COMP_WORDBREAKS,
     # readline's word starts after it

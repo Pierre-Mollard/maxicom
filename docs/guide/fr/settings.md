@@ -92,8 +92,7 @@ jour n'est pas touché.
 | Une nouvelle touche par défaut dans `keymap.toml` | Ajoutée si sa section n'utilise ni la touche ni son action, et citée dans la sortie. Un défaut que vous aviez retiré exprès peut revenir ainsi |
 
 Un fichier qui ne se charge pas arrête la commande avant toute mise à jour.
-`links.toml` n'est pas touché. Un profil fourni avec maxicom et absent du
-dossier `profiles` est réécrit ; ceux déjà là restent tels quels.
+`links.toml` et vos profils ne sont pas touchés.
 
 ### Réinitialiser les fichiers {#resetting-the-files}
 
@@ -111,9 +110,8 @@ affiche ce qu'elle a fait à chacun.
 
 Elle réinitialise `config.toml` (ou le fichier donné avec `--config`),
 `theme.toml`, `keymap.toml`, `highlights.toml`, `triggers.toml` et `plots.toml`,
-à leur emplacement par défaut, et les profils fournis avec maxicom, dans le
-dossier `profiles` à côté de `config.toml`. `links.toml`, vos liens enregistrés,
-et vos propres profils ne sont pas touchés.
+à leur emplacement par défaut. `links.toml`, vos liens enregistrés, et vos
+profils ne sont pas touchés.
 
 Rien n'est chargé avant : la commande marche donc quand un fichier ne se charge
 pas et bloque maxicom. Elle apporte aussi les nouveaux défauts que

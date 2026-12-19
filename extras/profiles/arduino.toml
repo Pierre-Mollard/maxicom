@@ -1,5 +1,5 @@
-# The arduino profile, written by maxicom with the profiles folder. Delete it
-# if you don't want it: --write-config writes it again, --reset-config too.
+# The arduino profile, one of maxicom's extras: copy this file into the
+# profiles folder next to config.toml (the profiles popup shows its path).
 # A link uses it with profiles = ["arduino"] in links.toml, or with
 # --profile arduino. Its plots are added to plots.toml's while the link is
 # open.

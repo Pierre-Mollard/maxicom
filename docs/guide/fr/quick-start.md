@@ -88,6 +88,6 @@ principales.
 | --- | --- |
 | Le texte s'affiche mal : lignes en escalier, lignes écrites les unes sur les autres, caractères bizarres | [Encodage et fins de ligne](encoding-and-newlines.md) |
 | Un shell sur l'appareil revient à la ligne au mauvais endroit, ou vim se dessine à la mauvaise taille | [Shells série](terminal-mode.md#serial-shells) |
-| Vous voulez une touche pour mettre un ESP32 dans son bootloader, ou pour arrêter l'autoboot de U-Boot | [Profils](profiles.md#the-profiles-that-come-with-maxicom), [Ligne de commande](command-line.md) et [Triggers](triggers.md) |
+| Vous voulez une touche pour mettre un ESP32 dans son bootloader, ou pour arrêter l'autoboot de U-Boot | [Extras](extras.md), [Profils](profiles.md), [Ligne de commande](command-line.md) et [Triggers](triggers.md) |
 | Votre appareil affiche des nombres que vous voulez voir en courbe | [Courbes](plots.md) |
 | Vous voulez d'autres touches, couleurs ou barre d'état | [Raccourcis clavier](keybindings.md), [Thème](theme.md), [Barre d'état](status-bar.md) |

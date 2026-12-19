@@ -43,7 +43,7 @@ fn default_plots() {
     assert_eq!(tagged.line_contains.as_deref(), Some("[plot]"));
     assert_eq!(tagged.window, PlotWindow::Samples(200));
 
-    let (_, arduino) = crate::configs::profiles::BUILT_IN[0];
+    let arduino = include_str!("../../../extras/profiles/arduino.toml");
     let file: crate::configs::profiles::ProfileFile = toml::from_str(arduino).unwrap();
     let plots = file.plots.unwrap();
     assert_eq!(

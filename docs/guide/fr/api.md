@@ -65,7 +65,9 @@ maxicom cli detach && idf.py flash; maxicom cli attach
 ```
 
 `detach` et `attach` touchent l'appareil : ils demandent donc `device = "on"`
-dans `[api]`, voir [Permissions](#permissions).
+dans `[api]`, voir [Permissions](#permissions). Le script
+[`esp32-flash.sh`](extras.md#flashing-an-esp32) fait la même chose, puis
+redémarre la carte : copiez-le et adaptez-le.
 
 ### Lancer une ligne de commande {#running-a-command-line}
 

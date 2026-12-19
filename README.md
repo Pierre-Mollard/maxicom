@@ -36,6 +36,7 @@
   <a href="#features">Features</a> ·
   <a href="#install">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
+  <a href="docs/guide/extras.md">Extras</a> ·
   <a href="#documentation">Documentation</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
@@ -64,6 +65,12 @@ show_borders = true
 [ui.status_bar]
 layout = "border"
 ```
+
+**Extras for your board.** maxicom isn't tied to any board or vendor. For some
+common ones, we offer ready-made files in the [`extras`](extras) folder, to
+add if you want them: profiles with log colors, reset keys and crash notices,
+and a script that flashes while maxicom stays open. See
+[Extras](docs/guide/extras.md).
 
 ## A tour
 
@@ -214,6 +221,7 @@ which GitHub also shows:
 - [Plots](docs/guide/plots.md)
 - [Triggers](docs/guide/triggers.md)
 - [Profiles](docs/guide/profiles.md)
+- [Extras](docs/guide/extras.md)
 - [Capture](docs/guide/capture.md)
 - [File transfers](docs/guide/file-transfers.md)
 - [Notifications](docs/guide/notifications.md)

@@ -3,6 +3,16 @@
 use super::*;
 use crate::configs::tests::Folder;
 
+/// The profiles offered in the repository's `extras/` (MAX-329): the app doesn't hold them, the
+/// tests check they keep up with the format
+const EXTRAS: [(&str, &str); 2] = [
+    (
+        "arduino",
+        include_str!("../../../extras/profiles/arduino.toml"),
+    ),
+    ("esp32", include_str!("../../../extras/profiles/esp32.toml")),
+];
+
 /// `text` as the profile `name` of `folder`'s `profiles` folder
 fn write(folder: &Folder, name: &str, text: &str) {
     let dir = folder.path("profiles");
@@ -266,48 +276,37 @@ fn profiles_laid_from_the_folder() {
     assert_eq!(error.name, "nope");
 }
 
-/// MAX-240 step 4: the config's load writes the built-in profiles with their folder, as real
-/// files to read and edit; once the folder is there, an edited profile stays and a deleted
-/// one stays deleted. `write_missing` (`--write-config`'s) writes the deleted one again, only
-/// that one.
-/// How: a first load, `esp32.toml` edited and `arduino.toml` deleted, a second load, then
-/// `write_missing`.
+/// MAX-329: the config's load creates the profiles folder empty, to copy profiles into, and
+/// leaves what's in it as it is.
+/// How: a first load, a profile added, a second load.
 #[test]
-fn built_in_profiles_written_with_the_folder() {
-    let folder = Folder::new("profile-built-in", "");
+fn profiles_folder_created_empty() {
+    let folder = Folder::new("profile-folder", "");
     folder.load().unwrap();
     let dir = folder.path("profiles");
-    for (name, text) in BUILT_IN {
-        assert_eq!(fs::read_to_string(file_of(&dir, name)).unwrap(), text);
-    }
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
 
-    fs::write(file_of(&dir, "esp32"), "description = \"mine\"\n").unwrap();
-    fs::remove_file(file_of(&dir, "arduino")).unwrap();
+    write(&folder, "board", "description = \"mine\"\n");
     folder.load().unwrap();
-    assert_eq!(load(&folder, "esp32").unwrap().file.description, "mine");
-    assert!(!file_of(&dir, "arduino").exists());
-
-    assert_eq!(write_missing(&dir).unwrap(), [file_of(&dir, "arduino")]);
-    let arduino = fs::read_to_string(file_of(&dir, "arduino")).unwrap();
-    assert_eq!(arduino, BUILT_IN[0].1);
-    assert_eq!(load(&folder, "esp32").unwrap().file.description, "mine");
-    assert!(write_missing(&dir).unwrap().is_empty());
+    assert_eq!(load(&folder, "board").unwrap().file.description, "mine");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
 }
 
-/// MAX-240 step 4: the built-in profiles load without a warning and lay over the default
+/// MAX-240 step 4: the extra profiles load without a warning and lay over the default
 /// config: `esp32`'s RTS reset in place of the DTR one on the same key, its bootloader on
 /// `H`, its log level lines and its armed crash trigger; `arduino`'s serial plotter plot.
 /// MAX-9: `esp32`'s `on_open` is commented out, and runs `board-reset` once uncommented.
 /// MAX-220: its crash triggers, armed, silent, rearmed, each marking `c`. MAX-247: both
 /// switch to line mode on load.
-/// How: the default files, each profile laid over them; `esp32`'s text with `on_open`
+/// How: the default files, the extras copied in the folder, each profile laid over them; `esp32`'s text with `on_open`
 /// uncommented.
 #[test]
-fn built_in_profiles_lay_over_the_defaults() {
-    let folder = Folder::new("profile-built-in-lay", "");
+fn extra_profiles_lay_over_the_defaults() {
+    let folder = Folder::new("profile-extras", "");
     let config = folder.load().unwrap();
     let dir = folder.path("profiles");
-    for (name, _) in BUILT_IN {
+    for (name, text) in EXTRAS {
+        write(&folder, name, text);
         assert!(load(&folder, name).unwrap().warnings.is_empty(), "{name}");
     }
 
@@ -350,7 +349,7 @@ fn built_in_profiles_lay_over_the_defaults() {
     );
     esp32.triggers.compile().unwrap();
     assert_eq!(load(&folder, "esp32").unwrap().file.on_open, None);
-    let (_, text) = BUILT_IN.iter().find(|(name, _)| *name == "esp32").unwrap();
+    let (_, text) = EXTRAS.iter().find(|(name, _)| *name == "esp32").unwrap();
     let uncommented = text.replace("# on_open = ", "on_open = ");
     let file: ProfileFile = toml::from_str(&uncommented).unwrap();
     let line = file.on_open.unwrap();
@@ -358,7 +357,7 @@ fn built_in_profiles_lay_over_the_defaults() {
     let names: Vec<_> = invocations.iter().map(|i| i.spec.name).collect();
     assert_eq!(names, ["dtr", "rts", "sleep", "rts"]);
 
-    for (name, _) in BUILT_IN {
+    for (name, _) in EXTRAS {
         let on_load = load(&folder, name).unwrap().file.on_load.unwrap();
         assert_eq!(on_load, "mode line", "{name}");
         crate::commands::parse(&on_load).unwrap();

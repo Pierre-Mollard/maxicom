@@ -15,7 +15,7 @@ include = [
     "src/**/*",
     "examples/**/*.rs",
     "examples/**/*.py",
-    "profiles/*.toml",
+    "extras/**/*",
     "Cargo.toml",
     "/README.md",
     "LICENSE-APACHE",

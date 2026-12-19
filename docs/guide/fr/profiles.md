@@ -17,7 +17,8 @@ par profil : le profil `board` est `profiles/board.toml`. Avec
 `--config <file>`, c'est le dossier à côté de ce fichier qui est utilisé.
 
 Le popup des profils (voir [plus bas](#the-profiles-popup)) montre le chemin du
-dossier, et `c` le copie.
+dossier, et `c` le copie. Le dossier est vide au départ : écrivez vos propres
+profils, ou copiez-en un tout prêt depuis les [Extras](extras.md).
 
 ## Ce que contient un profil {#what-a-profile-holds}
 
@@ -217,32 +218,14 @@ au lien en direct.
 `--replay <path> --profile <name>` ajoute des profils par-dessus ceux de la
 session.
 
-## Les profils fournis avec maxicom {#the-profiles-that-come-with-maxicom}
+## Des profils tout prêts {#ready-made-profiles}
 
-Quand maxicom crée le dossier `profiles`, il y écrit deux profils :
+maxicom est fourni sans profil : le dossier est vide au départ. Nous en
+proposons en plus, pour les cartes ESP32 et Arduino, à copier dans le dossier si
+vous les voulez. Voir [Extras](extras.md).
 
-| Profil | Contient |
-| --- | --- |
-| `esp32` | Les lignes de log d'ESP-IDF colorées par niveau (`E` rouge, `W` jaune, `I` bleu, `D` et `V` atténués), `Ctrl-a h` qui redémarre la carte avec RTS, `Ctrl-a H` qui lance son bootloader, une commande `usb-bootloader` pour les puces avec un port USB natif, le mode ligne au chargement (son reset en `on_open` est là, en commentaire), et à chaque crash (un panic, `abort()`, un dépassement de pile, le task watchdog, un brownout) une notification et la marque `c` sur sa ligne |
-| `arduino` | Le mode ligne au chargement, et la courbe `serial-plotter` : `temp:23.4,hum:51` ou des nombres seuls, comme les lit le serial plotter de l'IDE Arduino |
-
-Ce sont de simples fichiers : lisez-les, modifiez-les, ou copiez-en un pour
-faire le vôtre. Les commandes de reset d'`esp32` pilotent RTS et DTR : laissez
-donc le contrôle de flux désactivé sur son lien, et modifiez les séquences si le
-circuit d'auto-reset de votre carte est différent.
-
-### Les récupérer {#getting-them-back}
-
-Supprimez un profil dont vous ne voulez pas : une fois le dossier créé, maxicom
-n'y écrit plus jamais de lui-même, donc un profil supprimé le reste.
-
-| Pour | Lancez |
-| --- | --- |
-| Réécrire ceux qui manquent, sans toucher aux autres | `maxicom --write-config` |
-| Les remettre comme au départ, avec les anciens fichiers gardés en `.bak` | `maxicom --reset-config` |
-
-Un maxicom plus récent ne change pas un profil déjà écrit : `--reset-config`
-apporte sa nouvelle version.
+Le dossier est à vous : maxicom n'y ajoute, n'y change et n'y supprime jamais un
+profil, et `--write-config` et `--reset-config` non plus.
 
 ## En désactiver un {#turning-one-off}
 

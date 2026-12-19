@@ -141,14 +141,6 @@ impl Profile {
     }
 }
 
-/// The profiles maxicom comes with, as their files: written when the profiles folder is
-/// created, by `--write-config` when one is missing and by `--reset-config`. Board names
-/// live here only, never in the code
-pub const BUILT_IN: [(&str, &str); 2] = [
-    ("arduino", include_str!("../../profiles/arduino.toml")),
-    ("esp32", include_str!("../../profiles/esp32.toml")),
-];
-
 /// A profile of the folder as the profiles popup lists it: its name, its description, and
 /// whether it's on; `error` why its file doesn't read, when it doesn't
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -203,30 +195,6 @@ pub fn on_names(dir: &Path) -> Vec<String> {
         .filter(|listed| listed.enabled)
         .map(|listed| listed.name)
         .collect()
-}
-
-/// The built-in profiles written in the folder `dir` when it doesn't exist yet, as the
-/// other config files are on a first start: once there, a profile deleted stays deleted
-pub fn write_folder(dir: &Path) -> std::io::Result<()> {
-    if !dir.exists() {
-        write_missing(dir)?;
-    }
-    Ok(())
-}
-
-/// The built-in profiles missing from the folder `dir` written in it, the folder created,
-/// their files returned: `--write-config`'s, for one added since the folder was
-pub fn write_missing(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
-    let mut written = Vec::new();
-    for (name, text) in BUILT_IN {
-        let path = file_of(dir, name);
-        if !path.exists() {
-            fs::create_dir_all(dir)?;
-            fs::write(&path, text)?;
-            written.push(path);
-        }
-    }
-    Ok(written)
 }
 
 /// Whether `name` can name a profile: a bare file name, never a path (MAX-317). A replay's

@@ -15,7 +15,8 @@ profile: the profile `board` is `profiles/board.toml`. With
 `--config <file>`, the folder next to that file is used.
 
 The profiles popup (see [below](#the-profiles-popup)) shows the folder's
-path, and `c` copies it.
+path, and `c` copies it. The folder starts empty: write your own profiles, or
+copy a ready-made one from the [Extras](extras.md).
 
 ## What a profile holds
 
@@ -210,31 +211,14 @@ runs without it. Stopping the replay gives the live link its profiles back.
 
 `--replay <path> --profile <name>` adds profiles on top of the session's.
 
-## The profiles that come with maxicom
+## Ready-made profiles
 
-When maxicom creates the `profiles` folder, it writes two profiles in it:
+maxicom comes with no profile: the folder starts empty. We offer some
+additionally, for ESP32 and Arduino boards, which you copy into the folder if
+you want them. See [Extras](extras.md).
 
-| Profile | Holds |
-| --- | --- |
-| `esp32` | ESP-IDF's log lines colored by level (`E` red, `W` yellow, `I` blue, `D` and `V` dimmed), `Ctrl-a h` resetting the board through RTS, `Ctrl-a H` starting its bootloader, a `usb-bootloader` command for the chips with a native USB port, line mode on load (its `on_open` reset is there, commented out), and on each crash (a panic, `abort()`, a stack overflow, the task watchdog, a brownout) a notice and mark `c` on its line |
-| `arduino` | Line mode on load, and the `serial-plotter` plot: `temp:23.4,hum:51` or bare numbers, as the Arduino IDE's serial plotter reads them |
-
-They're plain files: read them, edit them, or copy one to start your own.
-The `esp32` reset commands drive RTS and DTR, so keep flow control off on
-its link, and edit the sequences if your board's auto-reset circuit differs.
-
-### Getting them back
-
-Delete a profile you don't want: once the folder exists, maxicom never
-writes into it on its own, so a deleted profile stays deleted.
-
-| To | Run |
-| --- | --- |
-| Write the missing ones again, the others left as they are | `maxicom --write-config` |
-| Put them back as they came, the old files kept as `.bak` | `maxicom --reset-config` |
-
-A newer maxicom doesn't change a profile already written: `--reset-config`
-brings its new version.
+The folder is yours: maxicom never adds, changes or removes a profile in it,
+and neither do `--write-config` and `--reset-config`.
 
 ## Turning one off
 

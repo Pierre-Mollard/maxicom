@@ -20,7 +20,7 @@ use crate::{
 };
 
 /// What an empty folder shows in place of the list
-const EMPTY: &str = "No profile: add a .toml file to the folder";
+const EMPTY: &str = "No profile: copy one into the folder, see Extras in the guide";
 /// Before the path
 const FOLDER_LABEL: &str = "Folder  ";
 /// A name in the list at most: a longer one is cut

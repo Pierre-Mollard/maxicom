@@ -209,10 +209,27 @@ its chapter, and in [CHANGELOG.md](CHANGELOG.md) under Unreleased.
   bootloader or a binary upload is listening.
 - **The code never names a board, a chip or a vendor.** `src/` holds generic
   mechanisms (named commands, triggers, highlights, plots, DTR / RTS); what a
-  board needs goes in a profile in `profiles/`. The code never branches on a
-  profile's name. Tests and hardware facts can name boards.
+  board needs goes in an [extra](#extras). The code never branches on a
+  profile's name. The same goes for what maxicom installs or shows by
+  default: config files, popups, completions. Tests, hardware facts and the
+  docs can name boards.
 - **Visibility is private or `pub`.** No `pub(crate)` or `pub(super)`: a
   child module already sees its parent's private items.
+
+### Extras
+
+`extras/` holds files offered next to maxicom, never installed with it:
+profiles in `extras/profiles/`, scripts in `extras/scripts/`. A new one:
+
+- helps many people, with something that isn't easy to find elsewhere: a
+  reset sequence, the crash messages of a framework;
+- was tried on the real hardware: say which board in the pull request;
+- is short and commented, since people read it to write their own;
+- has its line in `extras/README.md` and its section in the guide's Extras
+  page, in English and in French.
+
+A profile is added to `EXTRAS` in `src/tests/configs/profiles.rs` too, so the
+tests check that it still loads. Run `shellcheck` on a shell script.
 
 ### Telling the user something: reports and events
 

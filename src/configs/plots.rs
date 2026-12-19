@@ -146,7 +146,7 @@ impl<'de> Deserialize<'de> for PlotsConfig {
 impl Default for PlotsConfig {
     /// Three demos, each showing other fields: every `key=value` pair on a time axis, two
     /// named series on a fixed range with their colors, and the lines tagged `[plot]`. The
-    /// serial plotter format is the `arduino` profile's (MAX-240)
+    /// serial plotter format is the `arduino` extra profile's (MAX-240)
     fn default() -> Self {
         let plots = vec![
             ("key-value".to_string(), PlotDef::default()),

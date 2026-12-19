@@ -128,11 +128,15 @@ impl AppConfig {
         let links =
             LinksConfig::load(&Self::active_links_path(&settings)).map_err(|err| err.to_string());
 
-        // the built-in profiles, as files to read and edit, with their folder (MAX-240): a
-        // folder that can't be written is said, the rest still loads
+        // the folder to copy profiles into, empty at first (MAX-329): one that can't be
+        // created is said, the rest still loads
         let profiles_dir = Self::profiles_dir_of(path);
-        let profiles = (profiles::write_folder(&profiles_dir).err())
-            .map(|err| format!("Profiles not written in {}: {err}", profiles_dir.display()));
+        let profiles = (std::fs::create_dir_all(&profiles_dir).err()).map(|err| {
+            format!(
+                "Profiles folder {} not created: {err}",
+                profiles_dir.display()
+            )
+        });
 
         let warnings = [
             unknown_keys_warning(path, &settings_unknown),

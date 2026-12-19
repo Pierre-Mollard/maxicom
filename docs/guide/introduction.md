@@ -22,6 +22,10 @@ Beyond the basics, it gives you:
 - an [API](api.md), off by default, for your scripts and for AI agents
   through [`maxicom mcp`](mcp.md), under permissions you set.
 
+maxicom isn't tied to any board. For some common ones, ready-made profiles and
+scripts are offered separately, to add if you want them: see
+[Extras](extras.md).
+
 <p align="center">
   <img class="on-light" src="images/looks-day.gif" loading="lazy" width="100%" alt="maxicom on a board's shell in one look after another: warm, cold, pastel, phosphor and light themes, status bars with Powerline arrows, shades and tabs, with and without borders, each named under it with its setting">
   <img class="on-dark" src="images/looks-night.gif" loading="lazy" width="100%" alt="maxicom on a board's shell in one look after another: warm, cold, pastel, phosphor and light themes, status bars with Powerline arrows, shades and tabs, with and without borders, each named under it with its setting">

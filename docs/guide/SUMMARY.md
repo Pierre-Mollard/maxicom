@@ -31,6 +31,7 @@
 - [Plots](plots.md)
 - [Triggers](triggers.md)
 - [Profiles](profiles.md)
+- [Extras](extras.md)
 - [Capture](capture.md)
 - [File transfers](file-transfers.md)
 - [Notifications](notifications.md)

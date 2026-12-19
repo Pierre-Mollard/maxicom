@@ -24,6 +24,10 @@ En plus de l'essentiel, il vous donne :
 - une [API](api.md), désactivée par défaut, pour vos scripts et pour les agents
   IA avec [`maxicom mcp`](mcp.md), selon les permissions que vous donnez.
 
+maxicom n'est lié à aucune carte. Pour quelques cartes courantes, des profils et
+des scripts tout prêts sont proposés à part, à ajouter si vous le voulez : voir
+[Extras](extras.md).
+
 <p align="center">
   <img class="on-light" src="../images/looks-day.gif" loading="lazy" width="100%" alt="maxicom sur le shell d'une carte, un style après l'autre : thèmes chauds, froids, pastel, phosphore et clairs, barres d'état avec flèches Powerline, dégradés et onglets, avec et sans bordures, chacun avec son nom et son réglage en dessous">
   <img class="on-dark" src="../images/looks-night.gif" loading="lazy" width="100%" alt="maxicom sur le shell d'une carte, un style après l'autre : thèmes chauds, froids, pastel, phosphore et clairs, barres d'état avec flèches Powerline, dégradés et onglets, avec et sans bordures, chacun avec son nom et son réglage en dessous">

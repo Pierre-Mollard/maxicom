@@ -158,8 +158,8 @@ the network, not when they crossed the wire on the device's side.
 
 On an RFC 2217 link, the network sits between each DTR or RTS change and
 the next. On a local network this adds little to a reset sequence with
-`sleep` steps of 50 ms or more, such as the ESP32 profile's; a slow or distant
-link can stretch it.
+`sleep` steps of 50 ms or more, such as the
+[`esp32` profile](extras.md#esp32)'s; a slow or distant link can stretch it.
 
 ### Sessions
 

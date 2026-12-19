@@ -99,7 +99,7 @@ virgules, des espaces ou des tabulations, donne une série par colonne, nommées
 ligne est alors lue comme des paires.
 
 C'est le format des serial plotters, qui acceptent aussi `temp:23.4,hum:51` : la
-courbe `serial-plotter` du profil `arduino` lit les deux.
+courbe `serial-plotter` du [profil `arduino`](extras.md#arduino) lit les deux.
 
 ### Seulement certaines lignes {#only-some-lines}
 
@@ -242,10 +242,11 @@ Dans votre propre modèle de [barre d'état](status-bar.md) :
 | `sensors` | `temp` et `hum` seulement, de 0 à 100, sur 5 minutes | `keys`, `min` / `max`, `colors` |
 | `tagged` | Seulement les lignes avec `[plot]`, comme `[plot] err=-1.5 out=40` | `line_contains` |
 
-Le [profil](profiles.md) `arduino`, dans le dossier `profiles` à côté de
-`config.toml`, y ajoute `serial-plotter` : `temp:23.4,hum:51` ou des nombres
-seuls `23.4 51`, les 500 derniers échantillons, avec `columns` et un `window` en
-nombre. Un lien l'obtient avec `profiles = ["arduino"]` dans `links.toml`.
+Le profil `arduino`, un des [Extras](extras.md#arduino), y ajoute
+`serial-plotter` : `temp:23.4,hum:51` ou des nombres seuls `23.4 51`, les 500
+derniers échantillons, avec `columns` et un `window` en nombre. Une fois son
+fichier dans votre dossier `profiles`, un lien l'obtient avec
+`profiles = ["arduino"]` dans `links.toml`.
 
 Une façon rapide de tracer une courbe depuis votre firmware est d'afficher une
 ligne avec une étiquette :

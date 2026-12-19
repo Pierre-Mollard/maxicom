@@ -339,7 +339,8 @@ and maxicom cancels the jobs it left.
 
 ## An example: a crash after flashing
 
-With an ESP32 on `/dev/ttyUSB0`, its maxicom with the `esp32` profile and
+With an ESP32 on `/dev/ttyUSB0`, its maxicom with the
+[`esp32` profile](extras.md#esp32) and
 `device = "ask"`, you ask the agent to flash the firmware it just built and
 tell you why it crashes. It chains the tools itself:
 
