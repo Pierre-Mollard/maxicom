@@ -78,7 +78,7 @@ codegen-units = 1
 strip = true
 
 [dependencies]
-ansi-to-tui = "8.0.1"
+ansi-to-tui = "9.0.0"
 base64 = "0.22.1"
 crossterm = "0.29.0"
 dirs = "7.0.0"
