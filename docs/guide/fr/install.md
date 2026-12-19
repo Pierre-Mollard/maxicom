@@ -131,7 +131,7 @@ vérifie, et peut exiger le tag :
 
 ```bash
 gh attestation verify maxicom-x86_64-unknown-linux-musl.tar.gz \
-  --repo Pierre-Mollard/maxicom --source-ref refs/tags/v0.1.8
+  --repo Pierre-Mollard/maxicom --source-ref refs/tags/v0.1.9
 ```
 
 La vérification échoue si le fichier a changé après la compilation, ou s'il a

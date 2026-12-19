@@ -8,6 +8,8 @@ you says so in an "Upgrading" section.
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-19
+
 ### Upgrading
 
 The API command `work` is now `busy`, since it says a program is busy, not
@@ -1248,7 +1250,8 @@ The first release. Everything below is described in the
   [status bar](https://pierre-mollard.github.io/maxicom/status-bar.html),
   reloaded while it runs (`Ctrl-a r`).
 
-[Unreleased]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.8...HEAD
+[Unreleased]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.9...HEAD
+[0.1.9]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/Pierre-Mollard/maxicom/compare/v0.1.5...v0.1.6
