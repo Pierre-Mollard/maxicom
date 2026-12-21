@@ -12,6 +12,9 @@ of its repository.
 | [`profiles/esp32.toml`](#esp32) | ESP32 boards: log colors, reset and bootloader keys, crash notices |
 | [`profiles/arduino.toml`](#arduino) | Arduino boards: the serial plotter format |
 | [`scripts/esp32-flash.sh`](#flashing-an-esp32) | Flashing an ESP32 while maxicom stays open |
+| [`scripts/with-port.sh`](#lending-the-port-to-a-command) | Running any command that needs the serial port while maxicom stays open |
+| [`scripts/decode-backtrace.sh`](#decoding-a-crash) | Showing the function, file and line behind the addresses of a crash |
+| [`scripts/uboot-load.sh`](#loading-a-file-through-u-boot) | Loading a file into a board's memory through U-Boot, with no network |
 
 They're plain text files, so read them, change them, or copy one to start
 your own.
@@ -116,11 +119,110 @@ Then, with maxicom open on the board, and ESP-IDF loaded in another terminal:
 Without `-p` or the `ESPPORT` variable, `idf.py` looks for a board itself.
 Set one of them when several boards are plugged in.
 
+### Lending the port to a command
+
+`with-port.sh` does the same for any board and any tool. Give it the text to
+show in maxicom, then the command to run:
+
+```bash
+./with-port.sh "Flashing" make upload
+```
+
+maxicom detaches, the command runs, and maxicom attaches again, even when
+the command failed or you stopped it with Ctrl-C. The popup with your text
+shows until the script ends.
+
+The script ends with the command's exit code, or 1 if the command worked
+but maxicom couldn't take the port back. It doesn't reset the board: add
+that after it, for when the command worked:
+
+```bash
+./with-port.sh "Flashing" make upload && maxicom cli -q board-reset
+```
+
+`board-reset` pulses DTR, which resets most boards. You can
+[change it](keybindings.md) for yours.
+
+It needs a maxicom newer than 0.1.9. Download it the same way, with the same
+`[api]` settings as above:
+
+```bash
+curl -fLO https://raw.githubusercontent.com/Pierre-Mollard/maxicom/main/extras/scripts/with-port.sh
+chmod +x with-port.sh
+```
+
+### Decoding a crash
+
+When firmware crashes, it often prints only addresses, such as `0x400dde20`.
+`decode-backtrace.sh` finds the code behind them. Give it the ELF file your
+build made, and leave it open in a terminal next to maxicom:
+
+```bash
+./decode-backtrace.sh build/firmware.elf
+```
+
+```text
+0x400dde20: app_main at /home/me/firmware/main/main.c:25
+0x400d73de: main_task at /home/me/esp-idf/components/freertos/app_startup.c:154
+```
+
+It starts with what maxicom has already received, so you can run it after
+the crash. Then it follows the board until you press Ctrl-C.
+
+- The ELF file must be the one of the firmware on the board, built with
+  debug info (`-g`). With another build, the lines shown are wrong.
+- It looks at every address the board prints, `0x` and 8 hex digits, and
+  leaves out the ones that aren't code.
+- It needs `addr2line`, from the `binutils` package. If yours can't read the
+  file, name your toolchain's:
+  `ADDR2LINE=arm-none-eabi-addr2line ./decode-backtrace.sh build/firmware.elf`.
+
+It only reads, so `enabled = true` in `[api]` is enough. To download it:
+
+```bash
+curl -fLO https://raw.githubusercontent.com/Pierre-Mollard/maxicom/main/extras/scripts/decode-backtrace.sh
+chmod +x decode-backtrace.sh
+```
+
+### Loading a file through U-Boot
+
+When a board has no network, or its flash is broken, U-Boot can still take a
+file through the serial port. `uboot-load.sh` does the whole exchange:
+
+```bash
+./uboot-load.sh kernel.itb                        # loads it, stays in U-Boot
+./uboot-load.sh kernel.itb 'bootm ${loadaddr}'    # then boots it
+```
+
+1. It waits for U-Boot's prompt, for a minute at most. Reset the board, unless
+   it's at the prompt already: the script stops the autoboot.
+2. It starts U-Boot's `loady` and [uploads](file-transfers.md) the file.
+   maxicom shows the progress.
+3. It checks that U-Boot got the whole file.
+4. It runs your U-Boot command, if you gave one.
+
+The file goes to the board's memory, at U-Boot's `${loadaddr}`. Nothing is
+written to the flash, unless your command does it. Keep the single quotes
+around the command, or your shell replaces `${loadaddr}` itself. The script
+sends the command and doesn't wait for its result: look at it in maxicom.
+
+A serial port is slow: at 115200 baud, count about a minute and a half per
+megabyte.
+
+It needs a maxicom newer than 0.1.9, `loady` in your U-Boot, and the same
+`[api]` settings as for [flashing an ESP32](#flashing-an-esp32). If your
+U-Boot's prompt isn't `=> `, change it at the top of the script.
+
+```bash
+curl -fLO https://raw.githubusercontent.com/Pierre-Mollard/maxicom/main/extras/scripts/uboot-load.sh
+chmod +x uboot-load.sh
+```
+
 ### Writing your own
 
-The script is short and commented, to serve as a model. For another board,
-copy it and change two steps: the command that flashes, and the one that
-resets the board. [From the shell](api.md#from-the-shell-maxicom-cli) lists
+These scripts are short and commented, to serve as models. To flash another
+board with a single script, copy `esp32-flash.sh` and change two steps: the
+command that flashes, and the one that resets the board. [From the shell](api.md#from-the-shell-maxicom-cli) lists
 what `maxicom cli` can do, and [Scripting](scripting.md) goes further.
 
 ## Proposing one

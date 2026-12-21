@@ -66,7 +66,9 @@ maxicom cli detach && idf.py flash; maxicom cli attach
 `detach` and `attach` reach the device, so they need `device = "on"` in
 `[api]`, see [Permissions](#permissions). The
 [`esp32-flash.sh`](extras.md#flashing-an-esp32) script does the same and
-resets the board after, to copy and adapt.
+resets the board after, to copy and adapt, and
+[`with-port.sh`](extras.md#lending-the-port-to-a-command) does it around any
+command.
 
 ### Running a command line
 

@@ -68,6 +68,8 @@ maxicom cli detach && idf.py flash; maxicom cli attach
 dans `[api]`, voir [Permissions](#permissions). Le script
 [`esp32-flash.sh`](extras.md#flashing-an-esp32) fait la même chose, puis
 redémarre la carte : copiez-le et adaptez-le.
+[`with-port.sh`](extras.md#lending-the-port-to-a-command) le fait autour de
+n'importe quelle commande.
 
 ### Lancer une ligne de commande {#running-a-command-line}
 

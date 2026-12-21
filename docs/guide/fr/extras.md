@@ -12,6 +12,9 @@ dépôt.
 | [`profiles/esp32.toml`](#esp32) | Les cartes ESP32 : couleurs des logs, touches de reset et de bootloader, notifications de crash |
 | [`profiles/arduino.toml`](#arduino) | Les cartes Arduino : le format du serial plotter |
 | [`scripts/esp32-flash.sh`](#flashing-an-esp32) | Flasher un ESP32 pendant que maxicom reste ouvert |
+| [`scripts/with-port.sh`](#lending-the-port-to-a-command) | Lancer n'importe quelle commande qui a besoin du port série pendant que maxicom reste ouvert |
+| [`scripts/decode-backtrace.sh`](#decoding-a-crash) | Montrer la fonction, le fichier et la ligne derrière les adresses d'un crash |
+| [`scripts/uboot-load.sh`](#loading-a-file-through-u-boot) | Charger un fichier dans la mémoire d'une carte avec U-Boot, sans réseau |
 
 Ce sont de simples fichiers texte : lisez-les, modifiez-les, ou copiez-en un
 pour faire le vôtre.
@@ -117,11 +120,111 @@ terminal :
 Sans `-p` ni la variable `ESPPORT`, `idf.py` cherche une carte lui-même. Donnez
 l'un des deux quand plusieurs cartes sont branchées.
 
+### Prêter le port à une commande {#lending-the-port-to-a-command}
+
+`with-port.sh` fait la même chose pour n'importe quelle carte et n'importe quel
+outil. Donnez-lui le texte à afficher dans maxicom, puis la commande à lancer :
+
+```bash
+./with-port.sh "Flashing" make upload
+```
+
+maxicom se détache, la commande tourne, puis maxicom se rattache, même si la
+commande a échoué ou si vous l'avez arrêtée avec Ctrl-C. Le popup avec votre
+texte s'affiche jusqu'à la fin du script.
+
+Le script se termine avec le code de sortie de la commande, ou 1 si la commande a
+réussi mais que maxicom n'a pas pu reprendre le port. Il ne redémarre pas la
+carte : ajoutez-le après, pour quand la commande a réussi :
+
+```bash
+./with-port.sh "Flashing" make upload && maxicom cli -q board-reset
+```
+
+`board-reset` envoie une impulsion sur DTR, ce qui redémarre la plupart des
+cartes. Vous pouvez [la changer](keybindings.md) pour la vôtre.
+
+Il demande un maxicom plus récent que 0.1.9. Téléchargez-le de la même façon, avec les mêmes réglages `[api]` que
+ci-dessus :
+
+```bash
+curl -fLO https://raw.githubusercontent.com/Pierre-Mollard/maxicom/main/extras/scripts/with-port.sh
+chmod +x with-port.sh
+```
+
+### Décoder un crash {#decoding-a-crash}
+
+Quand un firmware plante, il n'affiche souvent que des adresses, comme
+`0x400dde20`. `decode-backtrace.sh` retrouve le code derrière elles. Donnez-lui le
+fichier ELF produit par votre build, et laissez-le ouvert dans un terminal à côté
+de maxicom :
+
+```bash
+./decode-backtrace.sh build/firmware.elf
+```
+
+```text
+0x400dde20: app_main at /home/me/firmware/main/main.c:25
+0x400d73de: main_task at /home/me/esp-idf/components/freertos/app_startup.c:154
+```
+
+Il commence par ce que maxicom a déjà reçu : vous pouvez donc le lancer après le
+crash. Il suit ensuite la carte jusqu'à ce que vous appuyiez sur Ctrl-C.
+
+- Le fichier ELF doit être celui du firmware présent sur la carte, compilé avec
+  les infos de debug (`-g`). Avec un autre build, les lignes affichées sont fausses.
+- Il regarde toutes les adresses que la carte affiche, `0x` et 8 chiffres hexa, et
+  laisse de côté celles qui ne sont pas du code.
+- Il a besoin d'`addr2line`, du paquet `binutils`. Si le vôtre ne sait pas lire le
+  fichier, nommez celui de votre toolchain :
+  `ADDR2LINE=arm-none-eabi-addr2line ./decode-backtrace.sh build/firmware.elf`.
+
+Il ne fait que lire : `enabled = true` dans `[api]` suffit. Pour le télécharger :
+
+```bash
+curl -fLO https://raw.githubusercontent.com/Pierre-Mollard/maxicom/main/extras/scripts/decode-backtrace.sh
+chmod +x decode-backtrace.sh
+```
+
+### Charger un fichier avec U-Boot {#loading-a-file-through-u-boot}
+
+Quand une carte n'a pas de réseau, ou que sa flash est abîmée, U-Boot peut encore
+recevoir un fichier par le port série. `uboot-load.sh` fait tout l'échange :
+
+```bash
+./uboot-load.sh kernel.itb                        # loads it, stays in U-Boot
+./uboot-load.sh kernel.itb 'bootm ${loadaddr}'    # then boots it
+```
+
+1. Il attend le prompt d'U-Boot, une minute au plus. Redémarrez la carte, sauf si
+   elle est déjà au prompt : le script arrête l'autoboot.
+2. Il lance le `loady` d'U-Boot et [envoie](file-transfers.md) le fichier. maxicom
+   montre la progression.
+3. Il vérifie qu'U-Boot a reçu tout le fichier.
+4. Il lance votre commande U-Boot, si vous en avez donné une.
+
+Le fichier va dans la mémoire de la carte, au `${loadaddr}` d'U-Boot. Rien n'est
+écrit dans la flash, sauf si votre commande le fait. Gardez les guillemets simples
+autour de la commande, sinon votre shell remplace `${loadaddr}` lui-même. Le
+script envoie la commande sans attendre son résultat : regardez-le dans maxicom.
+
+Un port série est lent : à 115200 bauds, comptez environ une minute et demie par
+mégaoctet.
+
+Il demande un maxicom plus récent que 0.1.9, `loady` dans votre U-Boot, et les
+mêmes réglages `[api]` que pour [flasher un ESP32](#flashing-an-esp32). Si le
+prompt de votre U-Boot n'est pas `=> `, changez-le en haut du script.
+
+```bash
+curl -fLO https://raw.githubusercontent.com/Pierre-Mollard/maxicom/main/extras/scripts/uboot-load.sh
+chmod +x uboot-load.sh
+```
+
 ### Écrire le vôtre {#writing-your-own}
 
-Le script est court et commenté, pour servir de modèle. Pour une autre carte,
-copiez-le et changez deux étapes : la commande qui flashe, et celle qui
-redémarre la carte. [Depuis le shell](api.md#from-the-shell-maxicom-cli) liste ce
+Ces scripts sont courts et commentés, pour servir de modèles. Pour flasher
+une autre carte avec un seul script, copiez `esp32-flash.sh` et changez deux
+étapes : la commande qui flashe, et celle qui redémarre la carte. [Depuis le shell](api.md#from-the-shell-maxicom-cli) liste ce
 que `maxicom cli` sait faire, et [Scripts](scripting.md) va plus loin.
 
 ## En proposer un {#proposing-one}

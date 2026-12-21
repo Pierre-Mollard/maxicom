@@ -12,6 +12,11 @@ you says so in an "Upgrading" section.
 
 - `maxicom cli -q` (or `--quiet`) prints only the values asked for and the
   errors, not what the commands say, for scripts.
+- Three new [extras](https://pierre-mollard.github.io/maxicom/extras.html):
+  `with-port.sh` runs any command that needs the serial port, a flash tool
+  for example, while maxicom stays open, `decode-backtrace.sh` shows the
+  function, file and line behind the addresses of a crash, and
+  `uboot-load.sh` loads a file into a board's memory through U-Boot.
 
 ### Changed
 
