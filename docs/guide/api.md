@@ -130,6 +130,16 @@ own, quoted for the shell as `';'` or `\;`:
 `--json` prints the reply as the API gives it, the `result` of
 [`run`](protocol.md#run) or its `error`, on one line.
 
+`-q` (or `--quiet`) leaves out what the commands say, such as `Narration
+shown`, so a script's own output stays clean. The values you ask for, the
+errors and the [exit codes](#exit-codes) stay. It changes nothing with
+`--json`:
+
+```sh
+maxicom cli -q narrate "flashing"    # prints nothing
+maxicom cli -q get baud              # prints 115200
+```
+
 ### Choosing the maxicom
 
 With one maxicom running, `maxicom cli` talks to it. With several, name one
@@ -214,7 +224,7 @@ When the program reading it stops, like `head`, `events` ends quietly.
 
 `maxicom cli rx` writes the bytes received as they came, from the oldest
 still kept. It ends by saying on stderr the offset to start from next time,
-so a script can poll without getting a byte twice:
+so a script can poll without getting a byte twice (`-q` leaves that out):
 
 ```sh
 maxicom cli rx --since 1024

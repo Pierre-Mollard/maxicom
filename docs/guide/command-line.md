@@ -606,8 +606,8 @@ See [Plots](plots.md).
 
 | Command | Does |
 | --- | --- |
-| `profile load <name>` | Lays the profile over the config, on top of the link's. The names complete. |
-| `profile unload <name>` | Takes it off |
+| `profile load <name>` | Lays the profile over the config, on top of the link's. Does nothing when it's already there. The names complete. |
+| `profile unload <name>` | Takes it off. Does nothing when it isn't there. |
 | `profile` | Says the profiles laid |
 
 A profile loaded this way lasts until the link changes: it isn't saved in

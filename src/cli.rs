@@ -66,13 +66,15 @@ impl From<Exit> for ExitCode {
 
 /// What `maxicom cli` is asked: the instance to reach (`--instance`: a pid, a saved link's
 /// name or an address; else the only one running), the socket to reach it at in place of the
-/// ones found (`--socket`, MAX-292), who calls (`--caller`, MAX-323), the reply as the wire gives it (`--json`), and what to do
+/// ones found (`--socket`, MAX-292), who calls (`--caller`, MAX-323), the reply as the wire
+/// gives it (`--json`), without what the commands say (`--quiet`, MAX-330), and what to do
 #[derive(Debug, PartialEq, Eq)]
 pub struct CliArgs {
     pub instance: Option<String>,
     pub socket: Option<String>,
     pub caller: Option<String>,
     pub json: bool,
+    pub quiet: bool,
     pub action: CliAction,
 }
 
@@ -130,7 +132,7 @@ pub fn main(args: Vec<String>) -> ExitCode {
             Ok(mut maxicom) => {
                 let connection = &mut maxicom.connection;
                 match action {
-                    CliAction::Line(line) => run(connection, &line, args.json),
+                    CliAction::Line(line) => run(connection, &line, args.json, args.quiet),
                     CliAction::Events(kinds) => events(connection, kinds),
                     CliAction::Rx { since, follow, hex } => {
                         let output = match (args.json, hex) {
@@ -138,9 +140,9 @@ pub fn main(args: Vec<String>) -> ExitCode {
                             (false, true) => RxOutput::Hex,
                             (false, false) => RxOutput::Raw,
                         };
-                        rx(connection, since, follow, output)
+                        rx(connection, since, follow, output, args.quiet)
                     }
-                    CliAction::Drop => drop_caller(connection, args.json),
+                    CliAction::Drop => drop_caller(connection, args.json, args.quiet),
                     CliAction::Help | CliAction::List => unreachable!("answered above"),
                 }
             }
@@ -279,8 +281,8 @@ fn table(rows: &[[String; 3]]) -> Vec<String> {
 }
 
 /// `run {command: line}`: its notes and values, or its error and the exit code of its kind;
-/// with `json`, its result or error as the wire gives them
-fn run(connection: &mut Connection, line: &str, json: bool) -> Exit {
+/// with `json`, its result or error as the wire gives them; with `quiet`, no notes
+fn run(connection: &mut Connection, line: &str, json: bool, quiet: bool) -> Exit {
     let reply = match connection.call("run", json!({ "command": line })) {
         Ok(reply) => reply,
         Err(_) => return gone(),
@@ -288,7 +290,7 @@ fn run(connection: &mut Connection, line: &str, json: bool) -> Exit {
     let exit = reply.as_ref().map_or_else(exit_of, |_| Exit::Done);
     match (reply, json) {
         (Ok(result), true) => print_lines([result.to_string()]),
-        (Ok(result), false) => print_lines(result_lines(&result)),
+        (Ok(result), false) => print_lines(result_lines(&result, quiet)),
         (Err(error), true) => {
             let mut object = json!({ "code": error.code, "message": error.message });
             if let Some(data) = error.data {
@@ -299,7 +301,7 @@ fn run(connection: &mut Connection, line: &str, json: bool) -> Exit {
         // what ran before it stopped, as a result's, then why (MAX-301)
         (Err(error), false) => {
             if let Some(data) = &error.data {
-                print_lines(result_lines(data));
+                print_lines(result_lines(data, quiet));
             }
             eprintln!("maxicom cli: {}", error.message);
         }
@@ -308,10 +310,10 @@ fn run(connection: &mut Connection, line: &str, json: bool) -> Exit {
 }
 
 /// `drop`: the caller's busy state and narration ended, the note saying so
-fn drop_caller(connection: &mut Connection, json: bool) -> Exit {
+fn drop_caller(connection: &mut Connection, json: bool, quiet: bool) -> Exit {
     match connection.call("drop", json!({})) {
         Ok(Ok(result)) if json => print_lines([result.to_string()]),
-        Ok(Ok(result)) => print_lines(result_lines(&result)),
+        Ok(Ok(result)) => print_lines(result_lines(&result, quiet)),
         Ok(Err(error)) => return refused(&error),
         Err(_) => return gone(),
     }
@@ -368,8 +370,14 @@ enum RxOutput {
 /// `rx`: the bytes received from offset `since` (the oldest kept when none) to the newest, by
 /// pages of `raw-since`; with `follow`, then the new ones on each `rx` notification until
 /// maxicom quits, subscribed first so none is missed. Bytes already gone past `since` are
-/// said on stderr, so is the next offset without `follow` (for the next `--since`)
-fn rx(connection: &mut Connection, since: Option<u64>, follow: bool, output: RxOutput) -> Exit {
+/// said on stderr, so is the next offset without `follow` (for the next `--since`) nor `quiet`
+fn rx(
+    connection: &mut Connection,
+    since: Option<u64>,
+    follow: bool,
+    output: RxOutput,
+    quiet: bool,
+) -> Exit {
     if follow {
         match connection.call("subscribe", json!({ "events": ["rx"] })) {
             Ok(Ok(_)) => {}
@@ -414,7 +422,7 @@ fn rx(connection: &mut Connection, since: Option<u64>, follow: bool, output: RxO
             }
         }
         if !follow {
-            if output != RxOutput::Json {
+            if output != RxOutput::Json && !quiet {
                 eprintln!("maxicom cli: next offset {next}");
             }
             return Exit::Done;
@@ -471,11 +479,14 @@ fn exit_of(error: &RpcError) -> Exit {
     }
 }
 
-/// A `run`'s result as text: its notes, then its values as the TUI shows them, each under its
-/// command as it ran when there are several (`get local-echo`)
-fn result_lines(result: &Json) -> Vec<String> {
+/// A `run`'s result as text: its notes unless `quiet`, then its values as the TUI shows them,
+/// each under its command as it ran when there are several (`get local-echo`)
+fn result_lines(result: &Json, quiet: bool) -> Vec<String> {
     let notes = (result["notes"].as_array().into_iter().flatten()).filter_map(Json::as_str);
-    let mut lines: Vec<String> = notes.map(str::to_string).collect();
+    let mut lines: Vec<String> = match quiet {
+        true => Vec::new(),
+        false => notes.map(str::to_string).collect(),
+    };
     let values: Vec<(String, Value)> = (result["values"].as_array().into_iter().flatten())
         .map(|answer| {
             let command = answer["command"].as_str().or(answer["query"].as_str());
@@ -530,6 +541,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<CliArgs, ParseError> 
     let mut socket = None;
     let mut caller = None;
     let mut json = false;
+    let mut quiet = false;
     while let Some(arg) = args.next_if(|arg| arg.starts_with('-')) {
         let (name, glued) = split_glued(&arg);
         match name {
@@ -537,6 +549,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<CliArgs, ParseError> 
             "--socket" => socket = Some(value("--socket", glued, &mut args)?),
             "--caller" => caller = Some(value("--caller", glued, &mut args)?),
             "--json" if glued.is_none() => json = true,
+            "--quiet" | "-q" if glued.is_none() => quiet = true,
             "--help" | "-h" if glued.is_none() => {
                 let action = CliAction::Help;
                 return Ok(CliArgs {
@@ -544,6 +557,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<CliArgs, ParseError> 
                     socket,
                     caller,
                     json,
+                    quiet,
                     action,
                 });
             }
@@ -577,6 +591,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<CliArgs, ParseError> 
         socket,
         caller,
         json,
+        quiet,
         action,
     })
 }
@@ -797,6 +812,8 @@ Options, before the action:
                            maxicom [default: $MAXICOM_CALLER when set, else the
                            terminal they come from]
       --json               The reply as JSON, as the API gives it
+  -q, --quiet              Only the values asked for and the errors, not what the
+                           commands say (\"Narration shown\")
   -h, --help               Print help
 "
     );

@@ -133,6 +133,16 @@ seul, protégé pour le shell en `';'` ou `\;` :
 `--json` affiche la réponse comme l'API la donne, le `result` de
 [`run`](protocol.md#run) ou son `error`, sur une seule ligne.
 
+`-q` (ou `--quiet`) enlève ce que disent les commandes, comme `Narration
+shown`, pour garder propre la sortie d'un script. Les valeurs demandées, les
+erreurs et les [codes de sortie](#exit-codes) restent. Il ne change rien avec
+`--json` :
+
+```sh
+maxicom cli -q narrate "flashing"    # n'affiche rien
+maxicom cli -q get baud              # affiche 115200
+```
+
 ### Choisir le maxicom {#choosing-the-maxicom}
 
 Avec un seul maxicom en cours, `maxicom cli` lui parle. S'il y en a plusieurs,
@@ -222,7 +232,7 @@ bruit.
 `maxicom cli rx` écrit les octets reçus tels qu'ils sont arrivés, à partir du
 plus ancien encore gardé. Il finit en disant sur stderr à quelle position
 reprendre la prochaine fois : un script peut donc interroger régulièrement sans
-recevoir un octet deux fois :
+recevoir un octet deux fois (`-q` enlève ce message) :
 
 ```sh
 maxicom cli rx --since 1024

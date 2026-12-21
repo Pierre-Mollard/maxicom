@@ -1126,8 +1126,9 @@ pub fn plot(app: &App, args: &[ArgValue]) -> Result<Action, String> {
 }
 
 /// `profile [load|unload <name>]` (MAX-240): a profile laid over the config on top of the
-/// stack, or one taken off it, for the session; alone, the stack said. Refused: a profile
-/// laid already or not laid, one that isn't there, is off or doesn't read
+/// stack, or one taken off it, for the session; alone, the stack said. A profile laid already,
+/// or not laid, changes nothing: the stack is said (MAX-330). Refused: one that isn't there,
+/// doesn't read, or is off when it's loaded
 pub fn profile(app: &App, args: &[ArgValue]) -> Result<Action, String> {
     let (action, name) = match args {
         [] => return Ok(Action::App(AppAction::ShowProfiles)),
@@ -1138,12 +1139,16 @@ pub fn profile(app: &App, args: &[ArgValue]) -> Result<Action, String> {
     let laid = app.profiles().iter().any(|own| own == name);
     let mut stack = app.profiles().to_vec();
     match action {
-        "load" if laid => return Err(format!("'{name}' is laid already")),
+        "load" if laid => return Ok(Action::App(AppAction::ShowProfiles)),
         "load" => {
             app.check_profile(name)?;
             stack.push(name.clone());
         }
-        _ if !laid => return Err(format!("'{name}' isn't laid")),
+        _ if !laid => {
+            // a misspelled name is still said
+            app.profile(name).map_err(|err| err.to_string())?;
+            return Ok(Action::App(AppAction::ShowProfiles));
+        }
         _ => stack.retain(|own| own != name),
     }
     Ok(Action::App(AppAction::LayProfiles(stack)))

@@ -19,6 +19,7 @@ fn line_of(args: &[&str]) -> String {
 
 /// MAX-285: the options come before the action, `--instance` takes its value glued or next,
 /// and `--help` stops there. MAX-292: `--socket` too. MAX-323: `--caller` too.
+/// MAX-330: `-q` and `--quiet`, the action's own word after it.
 #[test]
 fn options_before_the_action() {
     let args = parsed(&["--instance", "board", "--json", "status"]).unwrap();
@@ -43,6 +44,12 @@ fn options_before_the_action() {
     let args = parsed(&["--caller", "flash", "status"]).unwrap();
     assert_eq!(args.caller.as_deref(), Some("flash"));
     assert_eq!(parsed(&["status"]).unwrap().caller, None);
+    for quiet in ["-q", "--quiet"] {
+        let args = parsed(&[quiet, "detach"]).unwrap();
+        assert!(args.quiet);
+        assert_eq!(args.action, CliAction::Line("detach".to_string()));
+    }
+    assert!(!parsed(&["detach"]).unwrap().quiet);
     assert_eq!(action(&["--help", "whatever"]), CliAction::Help);
     assert_eq!(action(&["-h"]), CliAction::Help);
 }
@@ -146,7 +153,7 @@ fn verbs_are_not_commands() {
 
 /// MAX-285: a `run`'s result as text: its notes, then one value bare or several under their
 /// commands as they ran (two `get` told apart), as the TUI shows them; nothing for a run with
-/// neither.
+/// neither. MAX-330: quiet, the values alone.
 #[test]
 fn result_as_text() {
     let result = json!({
@@ -154,7 +161,8 @@ fn result_as_text() {
         "notes": ["Local echo on"],
         "values": [{ "query": "get", "command": "get baud", "value": 115200 }],
     });
-    assert_eq!(result_lines(&result), ["Local echo on", "115200"]);
+    assert_eq!(result_lines(&result, false), ["Local echo on", "115200"]);
+    assert_eq!(result_lines(&result, true), ["115200"]);
     let result = json!({
         "job": 4,
         "notes": [],
@@ -165,7 +173,7 @@ fn result_as_text() {
         ],
     });
     assert_eq!(
-        result_lines(&result),
+        result_lines(&result, false),
         [
             "get baud: 115200",
             "get mode: terminal",
@@ -176,7 +184,7 @@ fn result_as_text() {
         ]
     );
     let result = json!({ "job": null, "notes": [], "values": [] });
-    assert!(result_lines(&result).is_empty());
+    assert!(result_lines(&result, false).is_empty());
 }
 
 /// MAX-285: refusals by the levels or the user exit 4, a cancelled job 5, every other error

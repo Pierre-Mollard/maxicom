@@ -175,8 +175,8 @@ nouveau les mêmes profils.
 
 | Commande | Effet |
 | --- | --- |
-| `profile load <name>` | Ajoute le profil par-dessus ceux du lien. Les noms se complètent. |
-| `profile unload <name>` | Le retire |
+| `profile load <name>` | Ajoute le profil par-dessus ceux du lien. Ne fait rien s'il est déjà en cours. Les noms se complètent. |
+| `profile unload <name>` | Le retire. Ne fait rien s'il n'est pas en cours. |
 | `profile` | Dit quels profils sont en cours |
 | `profiles` | Ouvre le popup des profils |
 

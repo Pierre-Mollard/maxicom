@@ -259,6 +259,8 @@ fn cli_options_and_actions() {
             "--socket",
             "--caller",
             "--json",
+            "-q",
+            "--quiet",
             "-h",
             "--help"
         ]

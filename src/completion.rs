@@ -133,6 +133,7 @@ pub const CLI_OPTIONS: &[OptionSpec] = &[
     with("", "--socket", ArgKind::Path, "The socket to reach it at"),
     with("", "--caller", NO_SUGGESTION, "Who calls, else the terminal"),
     flag("", "--json", "The reply as the wire gives it"),
+    flag("-q", "--quiet", "Only the values and the errors"),
     flag("-h", "--help", "Print help"),
 ];
 

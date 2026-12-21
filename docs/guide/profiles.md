@@ -169,8 +169,8 @@ profiles over them.
 
 | Command | Does |
 | --- | --- |
-| `profile load <name>` | Adds the profile on top of the link's. The names complete. |
-| `profile unload <name>` | Takes it off |
+| `profile load <name>` | Adds the profile on top of the link's. Does nothing when it's already in use. The names complete. |
+| `profile unload <name>` | Takes it off. Does nothing when it isn't in use. |
 | `profile` | Says the profiles in use |
 | `profiles` | Opens the profiles popup |
 

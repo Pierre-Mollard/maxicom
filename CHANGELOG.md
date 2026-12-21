@@ -8,6 +8,16 @@ you says so in an "Upgrading" section.
 
 ## [Unreleased]
 
+### Added
+
+- `maxicom cli -q` (or `--quiet`) prints only the values asked for and the
+  errors, not what the commands say, for scripts.
+
+### Changed
+
+- `profile load` of a profile already in use, and `profile unload` of one
+  that isn't, do nothing instead of failing, so a script can repeat them.
+
 ## [0.1.9] - 2026-12-19
 
 ### Upgrading

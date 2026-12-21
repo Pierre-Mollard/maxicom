@@ -2468,9 +2468,10 @@ fn download_writes_the_file() {
 }
 
 /// MAX-240 step 5: `profile load` lays a profile on top of the stack and `profile unload` takes
-/// one off, as a stack for the loop to lay at once; `profile` alone says the stack. Refused,
-/// with the reason: a profile laid already, one not laid, one with no file, one that's off, a
-/// name missing. The names to complete are the folder's profiles that are on.
+/// one off, as a stack for the loop to lay at once; `profile` alone says the stack. A load of
+/// one laid already and an unload of one not laid change nothing and say the stack, so a
+/// script can repeat them (MAX-330). Refused, with the reason: one with no file, one that's
+/// off, a name missing. The names to complete are the folder's profiles that are on.
 /// How: a folder with `board`, `proj` and `off` (enabled = false); each line through the
 /// command line, the stack laid as the loop would.
 #[test]
@@ -2515,20 +2516,23 @@ fn profile_load_and_unload() {
     run(&mut app, "profile");
     assert_eq!(last(&app), "Profiles: board, proj");
 
+    // `board` keeps its place under `proj`
+    for line in ["profile load board", "profile unload off"] {
+        assert_eq!(run(&mut app, line), None, "{line}");
+        assert_eq!(last(&app), "Profiles: board, proj", "{line}");
+    }
+
+    let missing = format!(
+        "profile 'nope' ({}): no such file",
+        dir.join("nope.toml").display()
+    );
     for (line, error) in [
-        ("profile load board", "'board' is laid already".to_string()),
-        ("profile unload off", "'off' isn't laid".to_string()),
         (
             "profile load off",
             "'off' is off (enabled = false in its file)".to_string(),
         ),
-        (
-            "profile load nope",
-            format!(
-                "profile 'nope' ({}): no such file",
-                dir.join("nope.toml").display()
-            ),
-        ),
+        ("profile load nope", missing.clone()),
+        ("profile unload nope", missing),
         ("profile load", "load takes a profile's name".to_string()),
     ] {
         assert_eq!(run(&mut app, line), None, "{line}");

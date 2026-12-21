@@ -623,8 +623,8 @@ Voir [Courbes](plots.md).
 
 | Commande | Effet |
 | --- | --- |
-| `profile load <name>` | Pose le profil par-dessus la configuration, après ceux du lien. Les noms se complètent. |
-| `profile unload <name>` | Le retire |
+| `profile load <name>` | Pose le profil par-dessus la configuration, après ceux du lien. Ne fait rien s'il est déjà posé. Les noms se complètent. |
+| `profile unload <name>` | Le retire. Ne fait rien s'il n'est pas posé. |
 | `profile` | Dit quels profils sont posés |
 
 Un profil chargé ainsi dure jusqu'au changement de lien : il n'est pas
